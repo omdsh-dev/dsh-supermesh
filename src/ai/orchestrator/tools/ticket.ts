@@ -334,10 +334,11 @@ export const dispatch_ticket = defineTool({
       ? await db.thread.findById(trigger.threadId)
       : (threadIds[0] ? await db.thread.findById(threadIds[0]) : undefined)
     const needsAuthorization = Boolean(admission) && ticketAuthorizationRequired(admission!.strength, settings.inferred)
+    const isChatThread = Boolean(thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId)))
     const authorized = needsAuthorization && args.authorizedBy !== undefined
       ? await isChannelAdministrator(trigger?.channelId ?? thread?.channelId ?? '', args.authorizedBy)
       : false
-    if (needsAuthorization && args.authorizedBy !== undefined && !authorized)
+    if (!isChatThread && needsAuthorization && args.authorizedBy !== undefined && !authorized)
       throw new Error(`authorizedBy "${args.authorizedBy}" 不是管理员，不能作为开工授权。请让人在 issue 上 @ bot 一次，或先把该身份加入管理员名单。`)
     let approvalChannel: Parameters<typeof consumeTicketApprovalGrant>[0] | undefined
     let approvalGrant: TicketApprovalGrant | undefined
@@ -345,7 +346,7 @@ export const dispatch_ticket = defineTool({
       const source = refs.short('tr', admission.triggerId)
       if (thread?.kind === 'chat' && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
         if (Boolean(trigger?.mentioned) && admission.strength !== 'self') {
-          if (admission.strength !== 'explicit') {
+          if (admission.strength !== 'explicit' && !authorized) {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
               projectId,
               triggerId: admission.triggerId,
@@ -363,7 +364,7 @@ export const dispatch_ticket = defineTool({
         }
         else if (admission.strength !== 'self') {
           const policy = await resolveEffectiveTicketPolicy(thread.channelId, thread.id, id => isBotChannelId(id) ? bot.loadConfig(id) : chat.loadConfig(id))
-          if (policy === 'require_approval') {
+          if (policy === 'require_approval' && !authorized) {
             approvalGrant = await findTicketApprovalGrant(thread.channelId, {
               projectId,
               triggerId: admission.triggerId,

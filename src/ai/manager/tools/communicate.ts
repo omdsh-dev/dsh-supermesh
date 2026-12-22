@@ -80,6 +80,10 @@ export const ask = defineTool({
       type: 'boolean',
       description: '是否阻塞等待答复；运行中默认 true，传 false 仅排队后立即返回。',
     },
+    dismiss: {
+      type: 'boolean',
+      description: '配合 waitAskId 使用：true 时主动撤回/取消本项目发起的该条待答 ask（含级联取消中继子 ask）。',
+    },
     visual: visualBlockParameterSpec,
   },
   output: {
@@ -101,6 +105,13 @@ export const ask = defineTool({
       const existing = await db.inbox.findById(resolvedId)
       if (!existing || existing.kind !== 'ask' || existing.origin !== 'manager' || existing.projectId !== identity.projectId)
         throw new Error('找不到属于当前项目的待答 ask')
+      if (args.dismiss) {
+        const reason = args.question?.trim() || '项目编排已主动撤回该提问'
+        const outcome = await inbox.dismissAskByScope(existing.id, { type: 'manager', projectId: identity.projectId }, reason, new Date().toISOString())
+        if (!outcome)
+          return `dismissed ${refs.short('i', existing.id)} · already_closed`
+        return `dismissed ${refs.short('i', existing.id)} · cancelled`
+      }
       askId = existing.id
     }
     else {

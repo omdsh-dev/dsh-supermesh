@@ -10,7 +10,7 @@ export class Reference extends Model<DB, 'trigger'> {
 
   async listCandidates(afterTrigger: number, afterMail: number) {
     const cursor = sql<number>`rowid`
-    const [threads, triggers, projects, workers, mail, pending] = await Promise.all([
+    const [threads, triggers, projects, workers, mail, pending, recentMail] = await Promise.all([
       this.db.selectFrom('thread').select(['id', 'kind', 'channelId', 'refId']).execute(),
       this.db
         .selectFrom('trigger')
@@ -23,8 +23,9 @@ export class Reference extends Model<DB, 'trigger'> {
       this.db.selectFrom('project').select(['id', 'orchestratorSessionId']).execute(),
       this.db.selectFrom('worker').innerJoin('ticket', 'ticket.id', 'worker.ticketId').select(['worker.id', 'ticket.projectId']).execute(),
       this.db.selectFrom('inbox').select(['id', cursor.as('cursor')]).where(cursor, '>', afterMail).execute(),
-      this.db.selectFrom('inbox').select(['id', 'type', 'origin', 'kind', 'status', 'deliveryState', 'nextRetryAt', 'mainAgentId', 'projectId']).where('status', '=', 'pending').execute(),
+      this.db.selectFrom('inbox').select(['id', 'type', 'origin', 'kind', 'status', 'deliveryState', 'nextRetryAt', 'mainAgentId', 'projectId', 'workerId']).where('status', '=', 'pending').execute(),
+      this.db.selectFrom('inbox').select(['id', 'type', 'origin', 'kind', 'status', 'deliveryState', 'nextRetryAt', 'mainAgentId', 'projectId', 'workerId']).where('status', '!=', 'pending').orderBy(cursor, 'desc').limit(500).execute(),
     ])
-    return { threads, triggers, projects, workers, mail, pending }
+    return { threads, triggers, projects, workers, mail, pending, recentMail }
   }
 }

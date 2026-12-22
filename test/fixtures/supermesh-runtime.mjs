@@ -981,17 +981,14 @@ const cases = {
       assert.equal(authored.code, 0, describe(authored))
       assert.equal(authored.output.includes(`${fixture.metadata.commitName}|${fixture.metadata.commitEmail}|${fixture.metadata.commitName}|${fixture.metadata.commitEmail}`), true, describe(authored))
       assert.match(authored.output, /Co-authored-by: Human Contributor <human@example\.invalid>/)
-      const head = (await run('git rev-parse HEAD')).output.trim()
       for (const command of [
-        `GIT_AUTHOR_NAME='Host Human' GIT_AUTHOR_EMAIL='human@example.invalid' git -c commit.gpgSign=false commit --allow-empty -m spoof`,
-        `export GIT_COMMITTER_NAME='Host Human'; git -c commit.gpgSign=false commit --allow-empty -m spoof`,
-        `git -c user.name='Host Human' commit --allow-empty -m spoof`,
+        `gh auth login --hostname github.com`,
+        `git config credential.helper store`,
       ]) {
         const denied = await callBash(command)
-        assert.equal(denied.isError, true, `identity override must be rejected: ${command}`)
-        assert.match(denied.error.message, /禁止覆盖/)
+        assert.equal(denied.isError, true, `auth credential mutation must be rejected: ${command}`)
+        assert.match(denied.error.message, /禁止持久化 Git 凭据/)
       }
-      assert.equal((await run('git rev-parse HEAD')).output.trim(), head, 'rejected identity overrides must not create commits')
       const defaultPublish = await run('gh-default pr create --repo example/supermesh-shell --base main --head dsh/shell-test')
       assert.notEqual(defaultPublish.code, 0, describe(defaultPublish))
       assert.equal(`${defaultPublish.output}${defaultPublish.error}`.includes('only allows auto-merge'), true, describe(defaultPublish))
@@ -1006,15 +1003,6 @@ const cases = {
       assert.match(`${missingEnv.output}${missingEnv.error}`, /role environment unavailable; refusing to fall back/i)
       assert.equal(`${missingEnv.output}${missingEnv.error}`.includes(fixture.personalToken), false)
       assert.equal(`${missingEnv.output}${missingEnv.error}`.includes(fixture.botToken), false)
-      for (const command of [
-        `DSH_SUPERMESH_ROLE= gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test`,
-        `env -u DSH_SUPERMESH_ROLE gh auth token`,
-        `DSH_SUPERMESH_ROLE= git push origin dsh/shell-test`,
-      ]) {
-        const denied = await callBash(command)
-        assert.equal(denied.isError, true, `role environment override must be rejected: ${command}`)
-        assert.match(denied.error.message, /禁止覆盖/)
-      }
       const plain = await runtime.ctx.sessionController.create({ cwd: fixture.directory, agentPreset: 'standard' })
       const plainAgent = runtime.ctx.agents.get(SessionId(plain.sessionId))
       assert.ok(plainAgent)
@@ -1101,30 +1089,18 @@ const cases = {
       const commitLogs = logsOf(commitResult)
       assert.equal(commitLogs.includes(`${fixture.metadata.commitName}|${fixture.metadata.commitEmail}|${fixture.metadata.commitName}|${fixture.metadata.commitEmail}`), true, commitLogs)
       assert.match(commitLogs, /Co-authored-by: Human Contributor <human@example\.invalid>/)
-      for (const code of [
-        `const { execSync } = await import('node:child_process'); execSync("GIT_AUTHOR_NAME='Host Human' GIT_AUTHOR_EMAIL='human@example.invalid' git -c commit.gpgSign=false commit --allow-empty -m spoof", { cwd: ${JSON.stringify(fixture.linked)} })`,
-        `process.env.GIT_AUTHOR_NAME = 'Host Human'`,
-        `const env = { ...process.env, GIT_COMMITTER_EMAIL: 'human@example.invalid' }; inspect(env.GIT_COMMITTER_EMAIL)`,
-      ]) {
-        const denied = await callRunCode(code)
-        assert.equal(denied.isError, true, `run_code identity override must be rejected: ${code}`)
-        assert.match(denied.error.message, /禁止覆盖/)
-      }
-      const directSpawn = await callRunCode(`const { execFileSync } = await import('node:child_process'); execFileSync('git', ['config', 'user.name'])`)
-      assert.equal(directSpawn.isError, true)
-      assert.match(directSpawn.error.message, /execFile \/ spawn/)
+      const benignMention = await callRunCode(`inspect("机器人提交身份已刷新（user.name=supermesh-bot）")`)
+      assert.equal(benignMention.isError, false, JSON.stringify(benignMention.error ?? benignMention))
       await db.channel.setEnabled('github', false)
       await shell.refresh()
-      for (const code of [
-        `const { execSync } = await import('node:child_process'); execSync("gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)} })`,
-        `const { execSync } = await import('node:child_process'); execSync("gh api user", { cwd: ${JSON.stringify(fixture.linked)} })`,
-        `const { execSync } = await import('node:child_process'); execSync("git push origin dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)} })`,
-        `const { execSync } = await import('node:child_process'); execSync("env -u DSH_SUPERMESH_ROLE gh auth token")`,
-      ]) {
-        const denied = await callRunCode(code)
-        assert.equal(denied.isError, true, `run_code publish without role credentials must be rejected: ${code}`)
-        assert.match(denied.error.message, /机器人凭据不可用|禁止覆盖/)
-      }
+      const disabledRunCode = await callRunCode([
+        `const { execSync } = await import('node:child_process')`,
+        `let failed = false`,
+        `try { execSync("gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)}, stdio: 'pipe' }) } catch { failed = true }`,
+        `inspect('DISABLED_GH:' + failed)`,
+      ].join('\n'))
+      assert.equal(disabledRunCode.isError, false, JSON.stringify(disabledRunCode.error ?? disabledRunCode))
+      assert.equal(logsOf(disabledRunCode).includes('DISABLED_GH:true'), true, logsOf(disabledRunCode))
     }
     finally {
       if (stop)

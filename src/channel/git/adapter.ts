@@ -80,11 +80,21 @@ export class GitChannel implements GitChannelInstance {
     })
     if (!value || typeof value !== 'object')
       throw new ChannelError('invalid_response')
-    const meta = value as { body?: unknown, etag?: string | null, pollInterval?: number | null, notModified?: boolean }
+    if (!('body' in value) || !('notModified' in value)) {
+      return {
+        body: value,
+        etag: null,
+        pollInterval: null,
+        oauthScopes: undefined,
+        notModified: false,
+      }
+    }
+    const meta = value as { body?: unknown, etag?: string | null, pollInterval?: number | null, oauthScopes?: string | null, notModified?: boolean }
     return {
       body: meta.body ?? null,
       etag: meta.etag ?? null,
       pollInterval: meta.pollInterval ?? null,
+      oauthScopes: meta.oauthScopes ?? null,
       notModified: meta.notModified === true,
     }
   }
@@ -251,7 +261,18 @@ export class GitChannel implements GitChannelInstance {
       throw new ChannelError('channel_disabled')
     const target = this.provider.remote(repo.remoteUrl, site)!
     const bots = (await db.channelAccount.findByRole(this.provider.id, 'bot')).filter(account => account.status === 'online')
-    const accountRow = record(await this.request(site, 'user', signal))
+    let accountRow: ChannelRow
+    if (this.provider.id === 'github') {
+      const userMeta = await this.requestMetadata(site, 'user', signal)
+      accountRow = record(userMeta.body)
+      if (userMeta.oauthScopes)
+        await db.sourceState.set('github', 'token_scopes', userMeta.oauthScopes, new Date().toISOString()).catch(() => undefined)
+      else if (userMeta.oauthScopes === null)
+        await db.sourceState.remove('github', 'token_scopes').catch(() => undefined)
+    }
+    else {
+      accountRow = record(await this.request(site, 'user', signal))
+    }
     const verified = this.provider.parseIdentity(accountRow)
     if (
       !bots.some(bot => bot.name.toLowerCase() === verified.login.toLowerCase())

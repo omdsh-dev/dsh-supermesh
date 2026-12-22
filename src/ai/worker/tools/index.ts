@@ -213,8 +213,13 @@ export const ask = defineTool({
       scopeKey: askScopeKeyOf({ role: 'worker', workerId: worker.id }),
       signal: exec.signal,
     })
-    if (outcome.status === 'answered')
+    if (outcome.status === 'answered') {
+      askWait.markResolvedInProcess(askId)
+      const current = await db.inbox.findById(askId)
+      if (current && !current.answerRelayedAt)
+        await db.inbox.finishAnswer(askId, new Date().toISOString())
       return `answered ${refs.short('i', askId)} · ${outcome.answer}`
+    }
     if (outcome.status === 'dismissed')
       return `dismissed ${refs.short('i', askId)} · ${outcome.reason}`
     return `interrupted ${refs.short('i', askId)} · reason=${outcome.reason}${outcome.detail ? ` (${outcome.detail})` : ''} · 原提问保持待答，处理完新消息后可传 waitAskId="${refs.short('i', askId)}" 继续等待`

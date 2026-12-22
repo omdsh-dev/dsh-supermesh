@@ -185,18 +185,19 @@ const archiveEndedWorkers = singlet(
     if (!ticket)
       return
     const finished = closed(ticket)
-    const ctx = getServerContext<Context>(server)
-    for (const current of await db.worker.listByTicket(ticketId)) {
-      if (current.status !== 'ended' || !current.startedAt)
-        continue
-      if (!finished && !(await session.isDedicatedWorker(current.id).catch(() => false)))
-        continue
-      const archived = await archive.session(current.id, finished ? { force: true } : undefined).catch((error: unknown) => {
-        ctx.logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
-        return false
-      })
-      if (archived)
-        ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
+    const endedWorkers = (await db.worker.listByTicket(ticketId)).filter(current => current.status === 'ended' && current.startedAt)
+    if (endedWorkers.length) {
+      const ctx = getServerContext<Context>(server)
+      for (const current of endedWorkers) {
+        if (!finished && !(await session.isDedicatedWorker(current.id).catch(() => false)))
+          continue
+        const archived = await archive.session(current.id, finished ? { force: true } : undefined).catch((error: unknown) => {
+          ctx.logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
+          return false
+        })
+        if (archived)
+          ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
+      }
     }
     if (finished) {
       const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
@@ -224,10 +225,18 @@ const finish = singlet(
       }
       const answered = asks.filter(message => message.answer)
       if (answered.length) {
-        const receipts = await session.receipts(workerRow.id)
-        if (answered.some(message => !receipts.some(receipt => receipt.requestId === `supermesh:answer:${message.id}`))) {
+        if (answered.some(message => !message.answerRelayedAt)) {
           await deferWhileWaiting(workerRow)
           return
+        }
+        const needsReceipt = answered.filter(message => !askWait.wasResolvedInProcess(message.id))
+        if (needsReceipt.length) {
+          const receipts = await session.receipts(workerRow.id)
+          const missing = needsReceipt.filter(message => !receipts.some(receipt => receipt.requestId === `supermesh:answer:${message.id}`))
+          if (missing.length && !(await allAnsweredInSessionHistory(workerRow.id, missing))) {
+            await deferWhileWaiting(workerRow)
+            return
+          }
         }
       }
     }
@@ -840,6 +849,50 @@ export const worker = defineService({
     }
   },
   archiveSessions: archiveEndedWorkers,
+  async archiveWorker(workerId: string, projectId: string): Promise<{ worker: Selectable<DB['worker']>, alreadyArchived: boolean }> {
+    const current = await db.worker.findById(workerId)
+    if (!current)
+      throw new Error('Worker 不存在')
+    const ticket = await db.ticket.findById(current.ticketId)
+    if (!ticket || ticket.projectId !== projectId)
+      throw new Error('Worker 不属于当前项目')
+    if (current.status !== 'ended')
+      throw new Error(`Worker 当前状态为 ${current.status}，仅允许归档已结束（ended）的 Worker`)
+    if (session.isArchived(current.id) || !(await session.resolve(current.id)))
+      return { worker: current, alreadyArchived: true }
+    const archived = await archive.session(current.id, { force: true })
+    if (!archived && !session.isArchived(current.id))
+      throw new Error('归档 Worker 会话失败')
+    return { worker: current, alreadyArchived: false }
+  },
+  async closeTicketWithoutChanges(ticketId: string, projectId: string, summary: string): Promise<Selectable<DB['ticket']>> {
+    return withSlotLock(async () => {
+      const trimmed = summary.trim()
+      if (!trimmed)
+        throw new Error('结案摘要不能为空')
+      const ticket = await db.ticket.requireOpen(ticketId, projectId)
+      const workers = await db.worker.listByTicket(ticket.id)
+      const active = workers.find(item => item.status === 'running' || item.status === 'queued')
+      if (active)
+        throw new Error(`存在状态为 ${active.status} 的 Worker，请先 cancel 或等待其结束后再结案`)
+      const repos = await db.ticketRepository.listByTicket(ticket.id)
+      const openPr = repos.find(repo => repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed')
+      if (openPr)
+        throw new Error(`存在未关闭的 PR/MR（${openPr.prUrl}），不能无代码直接结案；请等待 PR 合并/关闭或由人工处理`)
+      const now = new Date().toISOString()
+      await db.ticket.setResultSummary(ticket.id, trimmed, now)
+      for (const repo of repos) {
+        if (repo.status !== 'merged' && repo.status !== 'closed')
+          await db.ticketRepository.setStatus(ticket.id, repo.repositoryId, 'closed', now, { mergeMethod: 'task_done', mergedAt: now, mergeError: null })
+      }
+      await deliverable.ensureForTicket(ticket.id).catch(() => undefined)
+      await db.ticket.finish(ticket.id, 'done', now, now)
+      if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId))
+        await notifyTicketReady(ticket.id).catch(() => undefined)
+      await archiveEndedWorkers(ticket.id)
+      return (await db.ticket.findById(ticket.id))!
+    })
+  },
   async stopTicket(ticketId: string, reason: string): Promise<Selectable<DB['ticket']>> {
     return withSlotLock(async () => {
       const now = new Date().toISOString()
@@ -1277,6 +1330,28 @@ async function notifyDispatchFailure(ticketId: string, reason: string, at: strin
     title: ticket.title,
     message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`,
   }).catch(() => undefined)
+}
+
+async function allAnsweredInSessionHistory(workerId: string, asks: readonly InboxRow[]): Promise<boolean> {
+  const { events } = await session.history(workerId).catch(() => ({ events: [] }))
+  if (!events.length)
+    return false
+  const refs = await references.load()
+  const toolTexts: string[] = []
+  for (const event of events) {
+    if (event.type !== 'tool/result')
+      continue
+    for (const part of event.data.message.content) {
+      if (part.type === 'text' && part.text.includes('answered '))
+        toolTexts.push(part.text)
+    }
+  }
+  if (!toolTexts.length)
+    return false
+  return asks.every((ask) => {
+    const shortId = refs.short('i', ask.id)
+    return toolTexts.some(text => text.includes(`answered ${shortId} ·`) || text.includes(`answered ${ask.id} ·`))
+  })
 }
 
 async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<void> {

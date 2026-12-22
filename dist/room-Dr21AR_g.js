@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -8,31 +8,32 @@ import { Kysely, sql } from "kysely";
 import { homedir } from "node:os";
 import { Model } from "kysely-model";
 import { Migrator } from "kysely/migration";
-import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
-import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
-import { getServerContext, getServerOptions } from "dsh-h3/utils";
-import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
+import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
+import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
+import { getServerContext, getServerOptions } from "dsh-h3/utils";
 import { agentPresetProjectionDefinition } from "@deepseek-ai/dsh-agent-preset-registry";
+import { SessionId, checkSessionLog } from "@deepseek-ai/dsh-session";
 import { ArraySessionData } from "@deepseek-ai/dsh-session-data";
 import { Session } from "@deepseek-ai/dsh-session-store";
-import { realpathNormalize } from "@deepseek-ai/dsh-workspace";
+import { WorkspaceId, realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
+import { Buffer } from "node:buffer";
 import { ApiError, MemoryRefIndexStore, MsgType, QQBot, contentSanitizer, errorHandler, messageFilter, quoteRef } from "@tencent-connect/qqbot-nodejs";
 import { parseRefIndices } from "@tencent-connect/qqbot-nodejs/protocol";
-import { Buffer } from "node:buffer";
 import { startQrConnect } from "@tencent-connect/qqbot-connector";
 import { toString } from "qrcode";
-import { ApiError as ApiError$1, MediaDownloader, MemoryStorage, MessageItemType, MessageType, NoContextError, WeChatBot, createLogger } from "@wechatbot/wechatbot";
+import { ApiError as ApiError$1, MediaDownloader, MediaType, MemoryStorage, MessageItemType, MessageType, NoContextError, WeChatBot, createLogger } from "@wechatbot/wechatbot";
 import { createStorage } from "unstorage";
 import fs from "unstorage/drivers/fs";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { StringDecoder } from "node:string_decoder";
 import { fetch as fetch$1 } from "undici";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Readable } from "node:stream";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
 // src/channel/_shared/answers.ts
 const questionReplyHint = "有多个问题时，请用「关于“问题关键词”：你的回答」。";
@@ -1538,6 +1539,90 @@ const migrations = {
         VALUES (NEW.projectId, NEW.id, NEW.slug, NEW.updatedAt)
         ON CONFLICT (projectId, repositoryId) DO UPDATE SET slug = excluded.slug;
     END;
+  `,
+	"20261221073910_refactor_ticket_model_and_media": `
+    -- Backfill ticket PR/CI and worker branch/worktree into ticket_repository before dropping redundant columns
+    UPDATE "ticket_repository"
+    SET
+        "prUrl" = COALESCE("prUrl", (SELECT "t"."prUrl" FROM "ticket" AS "t" WHERE "t"."id" = "ticket_repository"."ticketId")),
+        "prState" = COALESCE("prState", (SELECT "t"."prState" FROM "ticket" AS "t" WHERE "t"."id" = "ticket_repository"."ticketId")),
+        "ciState" = COALESCE("ciState", (SELECT "t"."ciState" FROM "ticket" AS "t" WHERE "t"."id" = "ticket_repository"."ticketId"))
+    WHERE "prUrl" IS NULL
+      AND EXISTS (
+        SELECT 1 FROM "ticket" AS "t"
+        WHERE "t"."id" = "ticket_repository"."ticketId" AND "t"."prUrl" IS NOT NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM "ticket_repository" AS "other"
+        WHERE "other"."ticketId" = "ticket_repository"."ticketId"
+          AND "other"."prUrl" = (SELECT "t"."prUrl" FROM "ticket" AS "t" WHERE "t"."id" = "ticket_repository"."ticketId")
+      )
+      AND "ticket_repository"."repositoryId" = (
+        SELECT "first"."repositoryId" FROM "ticket_repository" AS "first"
+        WHERE "first"."ticketId" = "ticket_repository"."ticketId"
+        ORDER BY "first"."createdAt" ASC, "first"."repositoryId" ASC
+        LIMIT 1
+      );
+
+    UPDATE "ticket_repository"
+    SET
+        "branch" = COALESCE("branch", (
+          SELECT "w"."branch" FROM "worker" AS "w"
+          WHERE "w"."ticketId" = "ticket_repository"."ticketId" AND "w"."branch" IS NOT NULL AND "w"."branch" != ''
+          ORDER BY "w"."createdAt" DESC, "w"."id" DESC
+          LIMIT 1
+        )),
+        "worktreePath" = COALESCE("worktreePath", (
+          SELECT "w"."worktree" FROM "worker" AS "w"
+          WHERE "w"."ticketId" = "ticket_repository"."ticketId" AND "w"."worktree" IS NOT NULL AND "w"."worktree" != ''
+          ORDER BY "w"."createdAt" DESC, "w"."id" DESC
+          LIMIT 1
+        ))
+    WHERE "branch" IS NULL
+      AND EXISTS (
+        SELECT 1 FROM "worker" AS "w"
+        WHERE "w"."ticketId" = "ticket_repository"."ticketId" AND "w"."branch" IS NOT NULL AND "w"."branch" != ''
+      );
+
+    -- CreateTable
+    CREATE TABLE "ticket_media" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "ticketId" TEXT NOT NULL,
+        "role" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'image',
+        "name" TEXT NOT NULL,
+        "mimeType" TEXT,
+        "path" TEXT NOT NULL,
+        "caption" TEXT,
+        "sourceTriggerId" TEXT,
+        "createdAt" TEXT NOT NULL,
+        CONSTRAINT "ticket_media_ticketId_fkey" FOREIGN KEY ("ticketId") REFERENCES "ticket" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    );
+
+    -- AlterTable
+    ALTER TABLE "project" ADD COLUMN "isDefault" BOOLEAN NOT NULL DEFAULT false;
+
+    -- AlterTable
+    ALTER TABLE "ticket" ADD COLUMN "deliveryMode" TEXT NOT NULL DEFAULT 'code';
+    ALTER TABLE "ticket" DROP COLUMN "prUrl";
+    ALTER TABLE "ticket" DROP COLUMN "prState";
+    ALTER TABLE "ticket" DROP COLUMN "ciState";
+
+    -- AlterTable
+    ALTER TABLE "worker" ADD COLUMN "directCheckout" BOOLEAN NOT NULL DEFAULT false;
+    UPDATE "worker" SET "directCheckout" = 1 WHERE "branch" = '';
+    ALTER TABLE "worker" DROP COLUMN "branch";
+    ALTER TABLE "worker" DROP COLUMN "worktree";
+
+    -- CreateIndex
+    CREATE INDEX "ticket_media_ticketId_role_createdAt_idx" ON "ticket_media"("ticketId", "role", "createdAt");
+
+    -- CreateIndex
+    CREATE UNIQUE INDEX "ticket_media_ticketId_role_path_key" ON "ticket_media"("ticketId", "role", "path");
+  `,
+	"20261221153316_add_project_ui_video_demo": `
+    -- AlterTable
+    ALTER TABLE "project" ADD COLUMN "uiVideoDemo" BOOLEAN;
   `
 };
 // src/database/models/channel.ts
@@ -2277,7 +2362,7 @@ var Inbox = class Inbox extends Model {
 			const model = new Inbox(trx);
 			const rows = await trx.selectFrom("inbox").selectAll().where("id", "in", [...new Set(ids)]).execute();
 			if (rows.length !== new Set(ids).size || rows.some((row) => !model.owns(inboxRow(row), scope))) throw new Error("收件箱不存在或不属于当前身份");
-			if (rows.some((row) => row.kind === "ask" && !row.answer)) throw new Error("answer_required");
+			if (rows.some((row) => row.status === "pending" && row.kind === "ask" && !row.answer)) throw new Error("answer_required");
 			const result = await trx.updateTable("inbox").set({
 				status: "done",
 				doneAt: now
@@ -2325,6 +2410,25 @@ var Inbox = class Inbox extends Model {
 			doneAt: answeredAt
 		}).where("id", "=", id).where("type", "=", "user").where("kind", "=", "ask").where("status", "=", "pending").where((eb) => eb.or([eb("deliveryState", "!=", "failed"), eb("nextRetryAt", "is not", null)])).returningAll().executeTakeFirst();
 		return row && inboxRow(row);
+	}
+	async dismissScoped(id, scope, reason, closedAt) {
+		return this.db.transaction().execute(async (trx) => {
+			const model = new Inbox(trx);
+			const row = await model.findById(id);
+			if (!row || row.kind !== "ask") return void 0;
+			const sameScope = scope.type === "manager" ? row.projectId === scope.projectId : matchesMainAgent(row.mainAgentId, scope.mainAgentId);
+			if (!(model.owns(row, scope) || row.origin === scope.type && sameScope || (scope.type === "reception" || scope.type === "orchestrator") && row.type === "user" && sameScope)) throw new Error("无权关闭或撤回该 ask");
+			if (row.status !== "pending") return void 0;
+			const updated = await trx.updateTable("inbox").set({
+				status: "cancelled",
+				closedAt,
+				closedReason: reason.trim() || "dismissed_by_agent",
+				deliveryState: "cancelled",
+				nextRetryAt: null,
+				deliveryError: null
+			}).where("id", "=", id).where("status", "=", "pending").returningAll().executeTakeFirst();
+			return updated && inboxRow(updated);
+		});
 	}
 	async dismissByUser(id, reason, closedAt) {
 		const row = await this.db.updateTable("inbox").set({
@@ -2462,12 +2566,50 @@ var Inbox = class Inbox extends Model {
 	}
 };
 // src/database/models/project.ts
+const DEFAULT_PROJECT_ID = "default_ops";
+const DEFAULT_PROJECT_NAME = "通用与运维";
 var Project = class extends Model {
 	constructor(db) {
 		super(db, "project", "id");
 	}
 	async findById(id) {
 		return this.db.selectFrom("project").selectAll().where("id", "=", id).executeTakeFirst();
+	}
+	async findDefault() {
+		const flagged = await this.db.selectFrom("project").selectAll().where("isDefault", "=", 1).orderBy("createdAt").executeTakeFirst();
+		if (flagged) return flagged;
+		return this.findById(DEFAULT_PROJECT_ID);
+	}
+	async ensureDefault() {
+		const existing = await this.findDefault();
+		if (existing) {
+			if (existing.isDefault !== 1 || existing.enabled !== 1) {
+				const updated = await this.save(existing.id, {
+					isDefault: 1,
+					enabled: 1
+				});
+				if (updated) return updated;
+			}
+			return existing;
+		}
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		await this.db.insertInto("project").values({
+			id: DEFAULT_PROJECT_ID,
+			name: DEFAULT_PROJECT_NAME,
+			enabled: 1,
+			isDefault: 1,
+			isGroup: 0,
+			uiVideoDemo: null,
+			orchestratorSessionId: null,
+			defaultMainAgentId: null,
+			createdAt: now,
+			updatedAt: now
+		}).onConflict((oc) => oc.column("id").doUpdateSet({
+			isDefault: 1,
+			enabled: 1,
+			updatedAt: now
+		})).execute();
+		return await this.findById(DEFAULT_PROJECT_ID);
 	}
 	async listAll() {
 		return this.db.selectFrom("project").selectAll().orderBy("createdAt").orderBy("id").execute();
@@ -2476,7 +2618,11 @@ var Project = class extends Model {
 		return this.db.selectFrom("project").selectAll().where("enabled", "=", 1).orderBy("createdAt").orderBy("id").execute();
 	}
 	async listVisible(enabledOnly = false) {
-		let query = this.db.selectFrom("project").selectAll().where((eb) => eb.or([eb("isGroup", "=", 1), eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id"))]));
+		let query = this.db.selectFrom("project").selectAll().where((eb) => eb.or([
+			eb("isGroup", "=", 1),
+			eb("isDefault", "=", 1),
+			eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id"))
+		]));
 		if (enabledOnly) query = query.where("enabled", "=", 1);
 		return query.orderBy("createdAt").orderBy("id").execute();
 	}
@@ -2495,6 +2641,9 @@ var Project = class extends Model {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		await this.db.insertInto("project").values({
 			enabled: 1,
+			isDefault: 0,
+			isGroup: 0,
+			uiVideoDemo: null,
 			orchestratorSessionId: null,
 			defaultMainAgentId: null,
 			createdAt: now,
@@ -2528,7 +2677,7 @@ var Project = class extends Model {
 		}).where("id", "=", id).returningAll().executeTakeFirst();
 	}
 	async remove(id) {
-		const result = await this.db.deleteFrom("project").where("id", "=", id).where("isGroup", "=", 1).where("orchestratorSessionId", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket").select("id").whereRef("ticket.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("thread").select("id").whereRef("thread.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.projectId", "=", "project.id")))).executeTakeFirst();
+		const result = await this.db.deleteFrom("project").where("id", "=", id).where("isGroup", "=", 1).where("isDefault", "=", 0).where("orchestratorSessionId", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("project_repository").select("repositoryId").whereRef("project_repository.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket").select("id").whereRef("ticket.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("thread").select("id").whereRef("thread.projectId", "=", "project.id")))).where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("id").whereRef("inbox.projectId", "=", "project.id")))).executeTakeFirst();
 		return Number(result.numDeletedRows ?? 0) > 0;
 	}
 };
@@ -2539,7 +2688,7 @@ var Reference = class extends Model {
 	}
 	async listCandidates(afterTrigger, afterMail) {
 		const cursor = sql`rowid`;
-		const [threads, triggers, projects, workers, mail, pending] = await Promise.all([
+		const [threads, triggers, projects, workers, mail, pending, recentMail] = await Promise.all([
 			this.db.selectFrom("thread").select([
 				"id",
 				"kind",
@@ -2564,8 +2713,21 @@ var Reference = class extends Model {
 				"deliveryState",
 				"nextRetryAt",
 				"mainAgentId",
-				"projectId"
-			]).where("status", "=", "pending").execute()
+				"projectId",
+				"workerId"
+			]).where("status", "=", "pending").execute(),
+			this.db.selectFrom("inbox").select([
+				"id",
+				"type",
+				"origin",
+				"kind",
+				"status",
+				"deliveryState",
+				"nextRetryAt",
+				"mainAgentId",
+				"projectId",
+				"workerId"
+			]).where("status", "!=", "pending").orderBy(cursor, "desc").limit(500).execute()
 		]);
 		return {
 			threads,
@@ -2573,7 +2735,8 @@ var Reference = class extends Model {
 			projects,
 			workers,
 			mail,
-			pending
+			pending,
+			recentMail
 		};
 	}
 };
@@ -3271,6 +3434,20 @@ var TicketRepository = class {
 			mergeError: null,
 			updatedAt
 		}).where("ticketId", "=", ticketId).where("status", "in", ["pending", "rejected"]).execute();
+	}
+	async markNoChanges(ticketId, repositoryId, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		return this.setStatus(ticketId, repositoryId, "closed", updatedAt, {
+			mergeMethod: "no_changes",
+			mergedAt: updatedAt,
+			mergeError: null
+		});
+	}
+	async resetToPending(ticketId, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		await this.db.updateTable("ticket_repository").set({
+			status: "pending",
+			mergeError: null,
+			updatedAt
+		}).where("ticketId", "=", ticketId).execute();
 	}
 	async areAllSettled(ticketId) {
 		const rows = await this.listByTicket(ticketId);
@@ -4111,6 +4288,12 @@ function inboxDisplayStatus(row) {
 }
 // src/utils/ticket-state.ts
 const CLOSED_STATUS$4 = ["done", "cancelled"];
+const CI_PRIORITY = [
+	"failing",
+	"running",
+	"pending",
+	"passing"
+];
 function isTicketClosed(status) {
 	return CLOSED_STATUS$4.includes(status);
 }
@@ -4118,24 +4301,36 @@ function latestWorker(workers) {
 	return [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
 }
 function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }) {
+	const closed = isTicketClosed(ticket.status);
+	const needsHuman = !closed && (pendingAsk || worker?.reportState === "failed" || worker?.status === "ended" && worker.endedReason === "failed");
 	return {
-		stage: deriveStage(ticket, worker, pendingAsk),
+		status: ticket.status,
+		needsHuman,
+		paused: Boolean(ticket.paused),
 		prepareError: effectivePrepareError(ticket, worker),
-		pendingAsk
+		pendingAsk: !closed && pendingAsk
 	};
 }
-function deriveStage(ticket, worker, pendingAsk) {
-	if (ticket.status === "cancelled") return "cancelled";
-	if (ticket.status === "done") return "ended";
-	if (pendingAsk) return "needs_human";
-	if (!worker) return ticket.status === "ready" ? "review" : ticket.status;
-	if (worker.reportState === "failed") return "needs_human";
-	if (worker.status === "running") return "running";
-	if (worker.status === "queued") return "queued";
-	if (worker.reportState === "ready") return "review";
-	if (ticket.status === "ready" && worker.endedReason !== "failed") return "review";
-	if (worker.endedReason === "failed") return "needs_human";
-	return ticket.status === "ready" ? "review" : ticket.status;
+function summarizeTicketPullRequests(repositories) {
+	const withPr = repositories.filter((repo) => Boolean(repo.prUrl));
+	if (!withPr.length) return {
+		prUrl: null,
+		prState: null,
+		ciState: null,
+		prCount: 0
+	};
+	const primary = withPr.find((repo) => repo.prState === "open") ?? withPr.find((repo) => repo.prState === null) ?? withPr[0];
+	let ciState = null;
+	for (const priority of CI_PRIORITY) if (withPr.some((repo) => repo.ciState === priority)) {
+		ciState = priority;
+		break;
+	}
+	return {
+		prUrl: primary.prUrl ?? null,
+		prState: primary.prState ?? null,
+		ciState,
+		prCount: withPr.length
+	};
 }
 function effectivePrepareError(ticket, worker) {
 	if (!ticket.prepareError || isTicketClosed(ticket.status)) return null;
@@ -4218,7 +4413,13 @@ var Ticket = class Ticket extends Model {
 			startedAt: sql`coalesce("startedAt", ${startedAt})`,
 			updatedAt,
 			prepareError: null
-		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$3]).where((eb) => eb.or([eb("prState", "is", null), eb("prState", "not in", ["merged", "closed"])])).execute();
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$3]).execute();
+	}
+	async setDeliveryMode(id, deliveryMode, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+		return this.db.updateTable("ticket").set({
+			deliveryMode,
+			updatedAt
+		}).where("id", "=", id).where("status", "not in", [...CLOSED_STATUS$3]).returningAll().executeTakeFirst();
 	}
 	async markReady(id, resultSummary, updatedAt = (/* @__PURE__ */ new Date()).toISOString()) {
 		const result = await this.db.updateTable("ticket").set({
@@ -4262,22 +4463,17 @@ var Ticket = class Ticket extends Model {
 		});
 	}
 	async listByPullRequest(projectId, prUrl) {
-		return this.db.selectFrom("ticket").selectAll().where("ticket.projectId", "=", projectId).where((eb) => eb.or([
-			eb("ticket.prUrl", "=", prUrl),
-			eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.ticketId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "=", prUrl)),
-			eb.exists(eb.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("ticket_thread.threadId").whereRef("ticket_thread.ticketId", "=", "ticket.id").where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").where("thread.url", "=", prUrl))
-		])).execute();
+		return this.db.selectFrom("ticket").selectAll().where("ticket.projectId", "=", projectId).where((eb) => eb.or([eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.ticketId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "=", prUrl)), eb.exists(eb.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("ticket_thread.threadId").whereRef("ticket_thread.ticketId", "=", "ticket.id").where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").where("thread.url", "=", prUrl))])).execute();
 	}
 	async ownedPullRequestUrls(ticketId) {
-		const ticket = await this.findById(ticketId);
-		if (!ticket) return [];
-		const [rows, repoRows] = await Promise.all([this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("thread.url").where("ticket_thread.ticketId", "=", ticketId).where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").execute(), this.db.selectFrom("ticket_repository").select("prUrl").where("ticketId", "=", ticketId).where("prUrl", "is not", null).where("prUrl", "!=", "").execute()]);
+		if (!await this.findById(ticketId)) return [];
+		const [rows, repoRows, source] = await Promise.all([
+			this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("thread.url").where("ticket_thread.ticketId", "=", ticketId).where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").execute(),
+			this.db.selectFrom("ticket_repository").select("prUrl").where("ticketId", "=", ticketId).where("prUrl", "is not", null).where("prUrl", "!=", "").execute(),
+			this.sourceThread(ticketId)
+		]);
 		const urls = /* @__PURE__ */ new Set();
-		if (ticket.prUrl) {
-			urls.add(ticket.prUrl);
-			const source = await this.sourceThread(ticketId);
-			if (source?.kind === "pull" && source.url) urls.add(source.url);
-		}
+		if (source?.kind === "pull" && source.url) urls.add(source.url);
 		for (const row of rows) if (row.url) urls.add(row.url);
 		for (const row of repoRows) if (row.prUrl) urls.add(row.prUrl);
 		return [...urls];
@@ -4285,16 +4481,8 @@ var Ticket = class Ticket extends Model {
 	async hasPullRequest(id) {
 		const ticket = await this.findById(id);
 		if (!ticket) return false;
-		if (ticket.prUrl) return true;
 		const repoPr = await this.db.selectFrom("ticket_repository").select("repositoryId").where("ticketId", "=", id).where("prUrl", "is not", null).where("prUrl", "!=", "").executeTakeFirst();
 		return Boolean(repoPr) || (await this.ownPullThreads(ticket)).length > 0;
-	}
-	async setPullRequest(id, prUrl, prState, ciState) {
-		await this.db.updateTable("ticket").set({
-			prUrl,
-			prState,
-			ciState
-		}).where("id", "=", id).execute();
 	}
 	async claimPullRequest(ticketId, threadId, prUrl, at) {
 		const claim = async (trx) => {
@@ -4304,8 +4492,6 @@ var Ticket = class Ticket extends Model {
 				reason: "closed"
 			};
 			const owners = /* @__PURE__ */ new Set();
-			const byUrl = await trx.selectFrom("ticket").select("ticket.id").where("ticket.id", "!=", ticketId).where("ticket.status", "!=", "cancelled").where("ticket.prUrl", "=", prUrl).execute();
-			for (const row of byUrl) owners.add(row.id);
 			const byRepo = await trx.selectFrom("ticket_repository").innerJoin("ticket", "ticket.id", "ticket_repository.ticketId").select("ticket_repository.ticketId").where("ticket_repository.ticketId", "!=", ticketId).where("ticket_repository.prUrl", "=", prUrl).where("ticket.status", "!=", "cancelled").execute();
 			for (const row of byRepo) owners.add(row.ticketId);
 			const links = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select([
@@ -4326,25 +4512,7 @@ var Ticket = class Ticket extends Model {
 				reason: "owned",
 				owner
 			};
-			const existing = await trx.selectFrom("ticket_thread").select("ownsPullRequest").where("ticketId", "=", ticketId).where("threadId", "=", threadId).executeTakeFirst();
-			const alreadyOwned = ticket.prUrl === prUrl || Boolean(existing?.ownsPullRequest);
-			let ownsAsSource = false;
-			if (!alreadyOwned && ticket.prUrl) ownsAsSource = (await trx.selectFrom("ticket_thread").select("threadId").where("ticketId", "=", ticketId).orderBy("createdAt").executeTakeFirst())?.threadId === threadId;
-			if (alreadyOwned || ownsAsSource) {
-				await new TicketThread(trx).ownPullRequest(ticketId, threadId, at);
-				return { ok: true };
-			}
-			if (ticket.prUrl) {
-				const previous = await trx.selectFrom("thread").select("id").where("url", "=", ticket.prUrl).where("kind", "=", "pull").executeTakeFirst();
-				if (previous) await new TicketThread(trx).ownPullRequest(ticketId, previous.id, at);
-			}
 			await new TicketThread(trx).ownPullRequest(ticketId, threadId, at);
-			const prState = ticket.prState === "merged" || ticket.prState === "closed" ? "open" : ticket.prState;
-			await trx.updateTable("ticket").set({
-				prUrl,
-				prState,
-				ciState: null
-			}).where("id", "=", ticketId).execute();
 			return { ok: true };
 		};
 		return this.db.isTransaction ? claim(this.db) : this.db.transaction().execute(claim);
@@ -4424,7 +4592,7 @@ var Ticket = class Ticket extends Model {
 			if (filters.mainAgentId === "default") query = query.where((eb) => eb.or([eb("ticket.mainAgentId", "is", null), eb("ticket.mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)]));
 			else query = query.where("ticket.mainAgentId", "=", filters.mainAgentId);
 		}
-		if (filters.hasPrOnly) query = query.where("ticket.prUrl", "is not", null).where("ticket.prUrl", "!=", "");
+		if (filters.hasPrOnly) query = query.where((eb) => eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "is not", null).where("ticket_repository.prUrl", "!=", "")));
 		const search = (filters.query ?? "").trim().toLowerCase();
 		if (search) {
 			const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -4432,7 +4600,7 @@ var Ticket = class Ticket extends Model {
 				sql`lower("ticket"."id") like ${pattern} escape '\\'`,
 				sql`lower("ticket"."title") like ${pattern} escape '\\'`,
 				sql`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
-				sql`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+				eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where(sql`lower(coalesce("ticket_repository"."prUrl", '')) like ${pattern} escape '\\'`)),
 				eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
 			]));
 		}
@@ -4451,7 +4619,7 @@ var Ticket = class Ticket extends Model {
 				"running",
 				"ready"
 			].includes(row.status);
-			if (filters.status === "blocked") return !CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.stage === "needs_human");
+			if (filters.status === "blocked") return !CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.needsHuman);
 			return row.status === filters.status;
 		});
 		const total = matching.length;
@@ -4553,7 +4721,7 @@ var Ticket = class Ticket extends Model {
 				return {
 					...row,
 					prepareError: state.prepareError,
-					stage: state.stage,
+					needsHuman: state.needsHuman,
 					channelName: channelById.get(row.channelId) ?? formatChannelName(row.channelId),
 					projectName: projectById.get(row.projectId) ?? null,
 					repositories: reposByTicket.get(row.id) ?? [],
@@ -4594,7 +4762,7 @@ var Ticket = class Ticket extends Model {
 				"ready"
 			].includes(row.status)) inProgress++;
 			if (row.status === "done") completed++;
-			if (!CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.stage === "needs_human")) blocked++;
+			if (!CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.needsHuman)) blocked++;
 		}
 		return {
 			all: rows.length,
@@ -4624,7 +4792,7 @@ var Ticket = class Ticket extends Model {
 			return {
 				...row,
 				attention: state.pendingAsk,
-				stage: state.stage,
+				needsHuman: state.needsHuman,
 				prepareError: state.prepareError
 			};
 		});
@@ -4644,9 +4812,9 @@ var Ticket = class Ticket extends Model {
 		creation$1 = operation.catch(() => void 0);
 		return operation;
 	}
-	async createWithThreads(projectId, title, threadIds, description, mainAgentId, repositoryIds) {
+	async createWithThreads(projectId, title, threadIds, description, mainAgentId, repositoryIds, deliveryMode = "code") {
 		if (!threadIds.length) throw new Error("至少需要一条来源话题");
-		if (!this.db.isTransaction) return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description, mainAgentId, repositoryIds));
+		if (!this.db.isTransaction) return this.withThreads(({ ticket }) => ticket.createWithThreads(projectId, title, threadIds, description, mainAgentId, repositoryIds, deliveryMode));
 		const trx = this.db;
 		const project = await trx.selectFrom("project").selectAll().where("id", "=", projectId).executeTakeFirst();
 		if (!project) throw new Error("项目不存在");
@@ -4673,15 +4841,13 @@ var Ticket = class Ticket extends Model {
 			title,
 			description: description ?? null,
 			status: "queued",
+			deliveryMode,
 			resultSummary: null,
 			workspaceDir: null,
 			createdAt: now,
 			updatedAt: now,
 			startedAt: null,
 			endedAt: null,
-			prUrl: null,
-			prState: null,
-			ciState: null,
 			prepareError: null
 		};
 		await trx.insertInto("ticket").values(row).execute();
@@ -4711,9 +4877,7 @@ var Ticket = class Ticket extends Model {
 			status: "queued",
 			endedAt: null,
 			updatedAt,
-			prepareError: null,
-			prState: null,
-			ciState: null
+			prepareError: null
 		}).where("id", "=", id).where("status", "=", "done").executeTakeFirst();
 		return Number(result.numUpdatedRows ?? 0) > 0;
 	}
@@ -4724,17 +4888,18 @@ var Ticket = class Ticket extends Model {
 		const ended = [];
 		const ticketIds = /* @__PURE__ */ new Set();
 		for (const { ticketId } of await this.db.selectFrom("ticket_thread").select("ticketId").where("threadId", "=", threadId).orderBy("createdAt").execute()) ticketIds.add(ticketId);
-		if (thread.projectId) for (const { id } of await this.db.selectFrom("ticket").select("id").where("projectId", "=", thread.projectId).where("prUrl", "=", thread.url).execute()) ticketIds.add(id);
 		for (const { ticketId } of await this.db.selectFrom("ticket_repository").select("ticketId").where("prUrl", "=", thread.url).execute()) ticketIds.add(ticketId);
 		for (const ticketId of ticketIds) {
 			const row = await this.findById(ticketId);
 			if (!row || CLOSED_STATUS$3.includes(row.status)) continue;
 			if (!await this.ownsPullRequest(row, thread)) continue;
+			await this.db.updateTable("ticket_repository").set({
+				prState: outcome,
+				status: outcome,
+				...outcome === "merged" ? { mergedAt: at } : {},
+				updatedAt: at
+			}).where("ticketId", "=", ticketId).where("prUrl", "=", thread.url).execute();
 			const closed = await this.followsDone(row);
-			if (row.prUrl) {
-				const nextState = closed ? closed.outcome : "open";
-				if (row.prState !== nextState) await this.setPullRequest(ticketId, row.prUrl, nextState, row.ciState);
-			}
 			if (!closed || await this.unfinished(ticketId, at)) continue;
 			const ticket = await this.findById(ticketId);
 			await this.end(ticket, closed.outcome, closed.at, closed.url);
@@ -4752,9 +4917,9 @@ var Ticket = class Ticket extends Model {
 	}
 	async end(ticket, outcome, at, closedUrl) {
 		await this.finish(ticket.id, "done", at, (/* @__PURE__ */ new Date()).toISOString());
-		const target = ticket.prUrl ? closedUrl ?? ticket.prUrl : ticket.id;
+		const target = closedUrl ?? ticket.id;
 		const message = `${ticket.id} 的变更请求已${outcome === "merged" ? "合并" : "关闭"}：${target}`;
-		const title = formatForgeOutcomeTitle(ticket.id, outcome, ticket.prUrl ? target : null);
+		const title = formatForgeOutcomeTitle(ticket.id, outcome, closedUrl ?? null);
 		for (const type of ["manager", "orchestrator"]) await new Inbox(this.db).enqueue({
 			id: `supermesh:${outcome}:${ticket.id}:${storedRole[type]}`,
 			type,
@@ -4785,7 +4950,6 @@ var Ticket = class Ticket extends Model {
 	}
 	async ownsPullRequest(ticket, thread) {
 		if (!thread.url || thread.kind !== "pull") return false;
-		if (ticket.prUrl === thread.url) return true;
 		if ((await this.db.selectFrom("ticket_thread").select("ownsPullRequest").where("ticketId", "=", ticket.id).where("threadId", "=", thread.id).executeTakeFirst())?.ownsPullRequest) return true;
 		if (await this.db.selectFrom("ticket_repository").select("repositoryId").where("ticketId", "=", ticket.id).where("prUrl", "=", thread.url).executeTakeFirst()) return true;
 		return (await this.sourceThread(ticket.id))?.id === thread.id;
@@ -4814,7 +4978,7 @@ var Ticket = class Ticket extends Model {
 			this.db.selectFrom("ticket_repository").select("prUrl").where("ticketId", "=", ticket.id).where("prUrl", "is not", null).where("prUrl", "!=", "").execute()
 		]);
 		const repoUrlSet = new Set(repoUrls.map((row) => row.prUrl).filter((url) => Boolean(url)));
-		return threads.filter((thread) => Boolean(thread.ownsPullRequest) || thread.id === source?.id || Boolean(ticket.prUrl && thread.url === ticket.prUrl) || Boolean(thread.url && repoUrlSet.has(thread.url)));
+		return threads.filter((thread) => Boolean(thread.ownsPullRequest) || thread.id === source?.id || Boolean(thread.url && repoUrlSet.has(thread.url)));
 	}
 	async threadClosedAt(thread) {
 		const row = await this.db.selectFrom("source_state").select("value").where("channelId", "=", thread.channelId).where("name", "=", closedName(thread.id)).executeTakeFirst();
@@ -4870,6 +5034,79 @@ var TicketLink = class {
 	}
 	async listAll() {
 		return this.db.selectFrom("ticket_link").selectAll().orderBy("createdAt").execute();
+	}
+};
+// src/database/models/ticket-media.ts
+var TicketMedia = class TicketMedia extends Model {
+	constructor(db) {
+		super(db, "ticket_media", "id");
+	}
+	async findById(id) {
+		return this.db.selectFrom("ticket_media").selectAll().where("id", "=", id).executeTakeFirst();
+	}
+	async findByTicketAndId(ticketId, id) {
+		return this.db.selectFrom("ticket_media").selectAll().where("ticketId", "=", ticketId).where("id", "=", id).executeTakeFirst();
+	}
+	async listByTicket(ticketId, role) {
+		let query = this.db.selectFrom("ticket_media").selectAll().where("ticketId", "=", ticketId);
+		if (role) query = query.where("role", "=", role);
+		return query.orderBy("createdAt").orderBy("id").execute();
+	}
+	async listByTickets(ticketIds, role) {
+		if (!ticketIds.length) return [];
+		let query = this.db.selectFrom("ticket_media").selectAll().where("ticketId", "in", [...ticketIds]);
+		if (role) query = query.where("role", "=", role);
+		return query.orderBy("createdAt").orderBy("id").execute();
+	}
+	async attach(input) {
+		const id = `tm_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+		const createdAt = input.createdAt ?? (/* @__PURE__ */ new Date()).toISOString();
+		await this.db.insertInto("ticket_media").values({
+			id,
+			ticketId: input.ticketId,
+			role: input.role,
+			kind: input.kind ?? "image",
+			name: input.name,
+			mimeType: input.mimeType ?? null,
+			path: input.path,
+			caption: input.caption ?? null,
+			sourceTriggerId: input.sourceTriggerId ?? null,
+			createdAt
+		}).onConflict((oc) => oc.columns([
+			"ticketId",
+			"role",
+			"path"
+		]).doUpdateSet({
+			name: input.name,
+			...input.mimeType !== void 0 ? { mimeType: input.mimeType } : {},
+			...input.caption !== void 0 ? { caption: input.caption } : {},
+			...input.sourceTriggerId !== void 0 ? { sourceTriggerId: input.sourceTriggerId } : {}
+		})).execute();
+		return await this.db.selectFrom("ticket_media").selectAll().where("ticketId", "=", input.ticketId).where("role", "=", input.role).where("path", "=", input.path).executeTakeFirst();
+	}
+	async attachMany(items) {
+		const results = [];
+		for (const item of items) results.push(await this.attach(item));
+		return results;
+	}
+	async replaceOutputs(ticketId, items) {
+		const run = async (trx) => {
+			await trx.deleteFrom("ticket_media").where("ticketId", "=", ticketId).where("role", "=", "output").execute();
+			const model = new TicketMedia(trx);
+			const created = [];
+			for (const item of items) created.push(await model.attach({
+				...item,
+				ticketId,
+				role: "output"
+			}));
+			return created;
+		};
+		return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run);
+	}
+	async removeByTicket(ticketId, role) {
+		let query = this.db.deleteFrom("ticket_media").where("ticketId", "=", ticketId);
+		if (role) query = query.where("role", "=", role);
+		await query.execute();
 	}
 };
 // src/database/models/topic.ts
@@ -5271,18 +5508,14 @@ function toContextThread(row) {
 		}
 	};
 }
-// src/utils/branch.ts
-function ticketBranch(ticketId) {
-	return `supermesh/${ticketId.trim().replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "ticket"}`;
-}
 // src/database/models/worker.ts
 const CLOSED_STATUS$2 = ["done", "cancelled"];
 const missingWorkingDirectory = "cannot get property \"workingDirectory\" without inject";
 function endedExecutions(db) {
-	return db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").innerJoin("project", "project.id", "ticket.projectId").selectAll("worker").where("ticket.endedAt", "is", null).where("ticket.paused", "=", 0).where((eb) => eb.or([eb("ticket.prState", "is", null), eb("ticket.prState", "not in", ["merged", "closed"])])).where("project.enabled", "=", 1).where("worker.status", "=", "ended").whereRef("worker.startedAt", "<=", "worker.endedAt").where("worker.id", "=", (eb) => eb.selectFrom("worker as latest").select("latest.id").whereRef("latest.ticketId", "=", "ticket.id").orderBy("latest.createdAt", "desc").orderBy("latest.id", "desc").limit(1)).where((eb) => eb.not(eb.exists(eb.selectFrom("worker as active").select("active.id").where("active.status", "!=", "ended").where((inner) => inner.or([inner("active.ticketId", "=", inner.ref("ticket.id")), inner("active.worktree", "=", inner.ref("worker.worktree"))])))));
+	return db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").innerJoin("project", "project.id", "ticket.projectId").selectAll("worker").where("ticket.endedAt", "is", null).where("ticket.status", "not in", [...CLOSED_STATUS$2]).where("ticket.paused", "=", 0).where("project.enabled", "=", 1).where("worker.status", "=", "ended").whereRef("worker.startedAt", "<=", "worker.endedAt").where("worker.id", "=", (eb) => eb.selectFrom("worker as latest").select("latest.id").whereRef("latest.ticketId", "=", "ticket.id").orderBy("latest.createdAt", "desc").orderBy("latest.id", "desc").limit(1)).where((eb) => eb.not(eb.exists(eb.selectFrom("worker as active").select("active.id").where("active.status", "!=", "ended").where((inner) => inner.or([inner("active.ticketId", "=", inner.ref("ticket.id")), inner.and([inner("worker.workspaceDir", "is not", null), inner("active.workspaceDir", "=", inner.ref("worker.workspaceDir"))])])))));
 }
 function failedRestores(db) {
-	return endedExecutions(db).where("ticket.status", "in", ["queued", "running"]).where((eb) => eb.or([eb("worker.reportState", "is", null), eb("worker.reportState", "=", "ready")])).where("ticket.prepareError", "=", missingWorkingDirectory).where("worker.endedReason", "=", "failed").whereRef("worker.endedAt", "=", "ticket.updatedAt").where("worker.worktree", "is not", null).where("worker.branch", "!=", "").where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.workerId", "=", "worker.id").where("inbox.kind", "=", "ask").where("inbox.status", "=", "pending"))));
+	return endedExecutions(db).where("ticket.status", "in", ["queued", "running"]).where((eb) => eb.or([eb("worker.reportState", "is", null), eb("worker.reportState", "=", "ready")])).where("ticket.prepareError", "=", missingWorkingDirectory).where("worker.endedReason", "=", "failed").whereRef("worker.endedAt", "=", "ticket.updatedAt").where("worker.workspaceDir", "is not", null).where("worker.directCheckout", "=", 0).where((eb) => eb.not(eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.workerId", "=", "worker.id").where("inbox.kind", "=", "ask").where("inbox.status", "=", "pending"))));
 }
 function directExecution(db, id) {
 	return endedExecutions(db).where("worker.id", "=", id).where("ticket.status", "in", ["running", "ready"]).where("ticket.prepareError", "is", null).where((eb) => eb.not(eb.exists(eb.selectFrom("ticket_link").innerJoin("ticket as upstream", "upstream.id", "ticket_link.relatedId").select("upstream.id").whereRef("ticket_link.ticketId", "=", "ticket.id").where("ticket_link.kind", "=", "depends").where("upstream.status", "not in", [...CLOSED_STATUS$2]))));
@@ -5306,7 +5539,7 @@ var Worker = class Worker extends Model {
 	async claimFailedRestore(previous, projectId) {
 		return this.db.transaction().execute(async (trx) => {
 			const row = await failedRestores(trx).where("worker.id", "=", previous.id).where("ticket.projectId", "=", projectId).executeTakeFirst();
-			if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.worktree !== previous.worktree || row.branch !== previous.branch) return false;
+			if (!row || row.ticketId !== previous.ticketId || row.endedAt !== previous.endedAt || row.workspaceDir !== previous.workspaceDir || row.directCheckout !== previous.directCheckout) return false;
 			await trx.updateTable("worker").set({
 				status: "running",
 				endedAt: null,
@@ -5323,13 +5556,10 @@ var Worker = class Worker extends Model {
 			return true;
 		});
 	}
-	async findRunningByBranch(branch) {
-		return this.db.selectFrom("worker").selectAll().where("branch", "=", branch).where("status", "=", "running").executeTakeFirst();
-	}
 	async start(id, startedAt) {
 		return this.db.transaction().execute(async (trx) => {
-			const worker = await trx.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select(["worker.branch", "ticket.projectId"]).where("worker.id", "=", id).executeTakeFirstOrThrow();
-			if (worker.branch === "" && await new Worker(trx).projectCheckoutBusy(worker.projectId, id)) return false;
+			const worker = await trx.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select(["worker.directCheckout", "ticket.projectId"]).where("worker.id", "=", id).executeTakeFirstOrThrow();
+			if (worker.directCheckout === 1 && await new Worker(trx).projectCheckoutBusy(worker.projectId, id)) return false;
 			await trx.updateTable("worker").set((eb) => ({
 				status: "running",
 				startedAt: eb.fn.coalesce("startedAt", eb.val(startedAt))
@@ -5338,7 +5568,7 @@ var Worker = class Worker extends Model {
 		});
 	}
 	async projectCheckoutBusy(projectId, exceptId) {
-		const running = await this.db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select("worker.id").where("ticket.projectId", "=", projectId).where("worker.id", "!=", exceptId).where("worker.branch", "=", "").where("worker.status", "=", "running").executeTakeFirst();
+		const running = await this.db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select("worker.id").where("ticket.projectId", "=", projectId).where("worker.id", "!=", exceptId).where("worker.directCheckout", "=", 1).where("worker.status", "=", "running").executeTakeFirst();
 		return Boolean(running);
 	}
 	async resume(id, at, direct) {
@@ -5347,10 +5577,10 @@ var Worker = class Worker extends Model {
 			if (!worker || worker.status !== "ended") return false;
 			if (direct) {
 				const { current } = direct;
-				if (worker.ticketId !== current.ticketId || worker.endedAt !== current.endedAt || worker.branch !== current.branch || worker.worktree !== current.worktree) return false;
+				if (worker.ticketId !== current.ticketId || worker.endedAt !== current.endedAt || worker.directCheckout !== current.directCheckout || worker.workspaceDir !== current.workspaceDir) return false;
 			}
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", worker.ticketId).executeTakeFirst();
-			if (worker.branch === "" && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id)) throw new Error("项目目录已有 Worker 在执行，请稍后再试");
+			if (worker.directCheckout === 1 && ticket && await new Worker(trx).projectCheckoutBusy(ticket.projectId, id)) throw new Error("项目目录已有 Worker 在执行，请稍后再试");
 			await trx.updateTable("worker").set({
 				status: "running",
 				endedAt: null,
@@ -5407,15 +5637,20 @@ var Worker = class Worker extends Model {
 	async claimRetry(id, at) {
 		return this.db.transaction().execute(async (trx) => {
 			const row = await trx.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select([
+				"worker.ticketId as ticketId",
 				"worker.status as workerStatus",
 				"worker.retryAt as retryAt",
 				"ticket.status as ticketStatus",
-				"ticket.paused as paused",
-				"ticket.prState as prState"
+				"ticket.paused as paused"
 			]).where("worker.id", "=", id).executeTakeFirst();
 			if (!row || row.workerStatus !== "running" || !row.retryAt || row.retryAt > at) return false;
 			if (row.paused || row.ticketStatus === "done" || row.ticketStatus === "cancelled") return false;
-			if (row.prState === "merged" || row.prState === "closed") return false;
+			const repos = await trx.selectFrom("ticket_repository").select([
+				"prUrl",
+				"prState",
+				"status"
+			]).where("ticketId", "=", row.ticketId).execute();
+			if (repos.some((repo) => Boolean(repo.prUrl)) && repos.every((repo) => repo.status === "merged" || repo.status === "closed" || repo.prState === "merged" || repo.prState === "closed")) return false;
 			const result = await trx.updateTable("worker").set({ retryAt: null }).where("id", "=", id).where("status", "=", "running").where("retryAt", "=", row.retryAt).executeTakeFirst();
 			return Number(result.numUpdatedRows ?? 0) > 0;
 		});
@@ -5435,18 +5670,10 @@ var Worker = class Worker extends Model {
 		for (const row of rows) current.set(row.ticketId, row.id);
 		return [...current.values()];
 	}
-	async listEndedWorktrees() {
-		return this.db.selectFrom("worker").selectAll().where("status", "=", "ended").where("worktree", "is not", null).execute();
-	}
-	async hasActiveWorktree(path, exceptId) {
-		const row = await this.db.selectFrom("worker").select("id").where("worktree", "=", path).where("id", "!=", exceptId).where("status", "!=", "ended").executeTakeFirst();
-		return Boolean(row);
-	}
 	async listQueued() {
 		return this.db.selectFrom("worker").selectAll().where("status", "=", "queued").orderBy("priority", "desc").orderBy("createdAt").orderBy("id").execute();
 	}
-	async queue(ticketId, projectId, branch, fresh = false, priority = "background") {
-		if (branch && !/^[\w./-]+$/.test(branch)) throw new Error("分支名只能是 ASCII");
+	async queue(ticketId, projectId, directCheckout, fresh = false, priority = "background") {
 		return this.db.transaction().execute(async (trx) => {
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).where("projectId", "=", projectId).executeTakeFirst();
 			if (!ticket || CLOSED_STATUS$2.includes(ticket.status)) throw new Error("工单不存在、已结束或不属于当前项目");
@@ -5458,7 +5685,7 @@ var Worker = class Worker extends Model {
 				if (related && !CLOSED_STATUS$2.includes(related.status)) throw new Error(`依赖的 ${related.id} 还没完成`);
 			}
 			const existing = await trx.selectFrom("worker").selectAll().where("ticketId", "=", ticketId).where("status", "!=", "ended").executeTakeFirst();
-			if (existing && branch !== void 0 && existing.branch === "" !== (branch === "")) throw new Error("Worker 已排队或运行，不能切换工作目录模式");
+			if (existing && directCheckout !== void 0 && existing.directCheckout === 1 !== directCheckout) throw new Error("Worker 已排队或运行，不能切换工作目录模式");
 			if (existing) {
 				if (priority === "human" && existing.priority !== "human") {
 					await trx.updateTable("worker").set({ priority: "human" }).where("id", "=", existing.id).execute();
@@ -5468,10 +5695,9 @@ var Worker = class Worker extends Model {
 			}
 			const previous = await trx.selectFrom("worker").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt", "desc").orderBy("id", "desc").executeTakeFirst();
 			const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.createdAt) + 1 : 0)).toISOString();
-			const nextBranch = branch ?? (previous?.branch || null);
-			const nextWorktree = nextBranch !== "" && previous?.branch === nextBranch ? previous?.worktree ?? null : null;
-			const nextWorkspaceDir = ticket.workspaceDir ?? previous?.workspaceDir ?? null;
-			const changedMode = previous?.branch === "" !== (nextBranch === "");
+			const nextDirect = directCheckout ? 1 : 0;
+			const changedMode = previous ? previous.directCheckout !== nextDirect : false;
+			const nextWorkspaceDir = changedMode ? null : ticket.workspaceDir ?? previous?.workspaceDir ?? null;
 			const queued = await trx.updateTable("ticket").set({
 				status: "queued",
 				prepareError: null,
@@ -5491,7 +5717,7 @@ var Worker = class Worker extends Model {
 					backgroundUntil: null,
 					recoveryNote: null,
 					workspaceDir: nextWorkspaceDir,
-					branch: nextBranch,
+					directCheckout: nextDirect,
 					retryAttempts: 0,
 					retryAt: null
 				}).where("id", "=", previous.id).execute();
@@ -5509,8 +5735,7 @@ var Worker = class Worker extends Model {
 				title: ticket.title,
 				endedReason: null,
 				workspaceDir: nextWorkspaceDir,
-				branch: nextBranch,
-				worktree: nextWorktree,
+				directCheckout: nextDirect,
 				reportState: null,
 				report: null,
 				reportAt: null,
@@ -5546,7 +5771,7 @@ var Worker = class Worker extends Model {
 			if (!ticket || CLOSED_STATUS$2.includes(ticket.status)) throw new Error("工单已结束或不存在");
 			const now = (/* @__PURE__ */ new Date()).toISOString();
 			await new Worker(trx).setReport(id, reportState, report, now);
-			if (reportState === "ready") await new Ticket(trx).endOnReport(ticket.id, now);
+			if (reportState === "ready" && ticket.deliveryMode === "code") await new Ticket(trx).endOnReport(ticket.id, now);
 		});
 	}
 };
@@ -5628,6 +5853,7 @@ const db = Object.assign(connection, {
 	ticket: new Ticket(connection),
 	ticketAuthorization: new TicketAuthorization(connection),
 	ticketLink: new TicketLink(connection),
+	ticketMedia: new TicketMedia(connection),
 	ticketRepository: new TicketRepository(connection),
 	ticketThread: new TicketThread(connection),
 	topic: new Topic(connection),
@@ -6554,26 +6780,45 @@ function classifyDownloadFailure(error, timeoutSignal) {
 	return "attachment_download_failed";
 }
 async function landImageAttachment(attachment, context) {
-	if (attachment.size !== void 0 && attachment.size > context.maxBytes) return null;
+	if (attachment.size !== void 0 && attachment.size > context.maxBytes) return {
+		ok: false,
+		error: "attachment_too_large"
+	};
 	const timeoutSignal = AbortSignal.timeout(context.timeoutMs);
 	const combinedSignal = context.signal ? AbortSignal.any([context.signal, timeoutSignal]) : timeoutSignal;
 	try {
 		const bytes = await downloadAttachmentBytes(attachment, context, combinedSignal);
-		if (bytes.byteLength === 0 || bytes.byteLength > context.maxBytes) return null;
+		if (bytes.byteLength === 0) return {
+			ok: false,
+			error: "attachment_empty"
+		};
+		if (bytes.byteLength > context.maxBytes) return {
+			ok: false,
+			error: "attachment_too_large"
+		};
 		const sniffed = sniffImageMagicBytes(bytes);
-		if (!sniffed) return null;
+		if (!sniffed) return {
+			ok: false,
+			error: "unsupported_image_format"
+		};
 		const sha256Prefix = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 		const fileName = `${sha256Prefix}${sniffed.ext}`;
 		return {
-			localPath: await persistAttachmentFile(context.dir, fileName, bytes),
-			fileName,
-			mimeType: sniffed.mimeType,
-			size: bytes.byteLength,
-			sha256Prefix
+			ok: true,
+			image: {
+				localPath: await persistAttachmentFile(context.dir, fileName, bytes),
+				fileName,
+				mimeType: sniffed.mimeType,
+				size: bytes.byteLength,
+				sha256Prefix
+			}
 		};
 	} catch (error) {
 		if (context.signal?.aborted) throw error;
-		return null;
+		return {
+			ok: false,
+			error: classifyDownloadFailure(error, timeoutSignal)
+		};
 	}
 }
 async function landFileAttachment(attachment, context) {
@@ -6642,17 +6887,22 @@ async function landChatAttachments(options) {
 	const maxFileBytes = options.maxFileBytes ?? 26214400;
 	const images = [];
 	const files = [];
+	const imageErrors = [];
 	for (const attachment of options.attachments) {
 		options.signal?.throwIfAborted();
 		if (attachment.kind === "image") {
-			const landed = await landImageAttachment(attachment, {
+			const outcome = await landImageAttachment(attachment, {
 				dir,
 				maxBytes: maxImageBytes,
 				timeoutMs: options.timeoutMs ?? 15e3,
 				downloadAttachment: options.downloadAttachment,
 				signal: options.signal
 			});
-			if (landed) images.push(landed);
+			if (outcome.ok) images.push(outcome.image);
+			else imageErrors.push({
+				...attachment.fileName ? { fileName: attachment.fileName } : {},
+				error: outcome.error
+			});
 			continue;
 		}
 		files.push(await landFileAttachment(attachment, {
@@ -6665,11 +6915,18 @@ async function landChatAttachments(options) {
 	}
 	return {
 		images,
-		files
+		files,
+		...imageErrors.length ? { imageErrors } : {}
 	};
 }
 function formatLandedImageLines(paths) {
 	return paths.map((path) => `[图片附件: ${path}]`).join("\n");
+}
+function formatFailedImageLines(errors) {
+	if (!errors?.length) return "";
+	return errors.map((item) => {
+		return `[图片附件下载失败: ${item.fileName ? `${sanitizeDisplayName(item.fileName)} ` : ""}（${item.error === "unsupported_image_format" ? "不支持的图片格式" : formatAttachmentFailureReason(item.error)}）]`;
+	}).join("\n");
 }
 function attachmentKindLabel(kind, landed) {
 	if (kind === "audio") return landed ? "语音附件" : "语音";
@@ -6713,6 +6970,7 @@ function formatAttachmentPreview(records, imageCount = 0) {
 const DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
 const DEFAULT_LARK_DOMAIN = "https://open.larksuite.com";
 const REQUEST_TIMEOUT_MS = 15e3;
+const FEISHU_FILE_UPLOAD_TIMEOUT_MS = 6e4;
 const TOKEN_SAFETY_MARGIN_MS = 6e4;
 const TOKEN_FALLBACK_EXPIRE_SEC = 7200;
 const TOKEN_CACHE_MAX_ENTRIES = 32;
@@ -7266,16 +7524,50 @@ async function downloadFeishuResource(credentials, messageId, fileKey, type = "i
 async function downloadFeishuAttachment(credentials, messageId, fileKey, signal, resourceType = "image") {
 	return downloadFeishuResource(credentials, messageId, fileKey, resourceType, void 0, signal);
 }
-async function uploadFeishuImage(credentials, data, signal) {
+async function uploadFeishuFile(credentials, options, signal) {
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	const path = "/open-apis/im/v1/files";
+	const fileType = options.fileType ?? "stream";
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const token = await getTenantAccessToken(credentials, signal);
+		const form = new FormData();
+		form.set("file_type", fileType);
+		form.set("file_name", options.fileName);
+		const copy = new Uint8Array(options.data.byteLength);
+		copy.set(options.data);
+		form.set("file", new Blob([copy]), options.fileName);
+		const response = await rawFetch(baseUrl, path, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}` },
+			body: form
+		}, FEISHU_FILE_UPLOAD_TIMEOUT_MS, signal);
+		try {
+			const fileKey = (await unwrapEnvelope(path, response)).data?.file_key?.trim() ?? "";
+			if (!fileKey) throw new FeishuApiError(path, -1, 200, "missing file_key in upload response", "remote_rejected");
+			return fileKey;
+		} catch (error) {
+			if (attempt === 0 && error instanceof FeishuApiError && TOKEN_INVALID_CODES.has(error.feishuCode)) {
+				invalidateTenantAccessToken(credentials);
+				continue;
+			}
+			throw error;
+		}
+	}
+	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
+}
+async function uploadFeishuImage(credentials, data, signal, fileName = "image.png") {
 	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
 	const path = "/open-apis/im/v1/images";
+	const safeName = fileName.trim() || "image.png";
+	const lower = safeName.toLowerCase();
+	const mimeType = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".gif") ? "image/gif" : "image/png";
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const token = await getTenantAccessToken(credentials, signal);
 		const form = new FormData();
 		form.set("image_type", "message");
 		const copy = new Uint8Array(data.byteLength);
 		copy.set(data);
-		form.set("image", new Blob([copy]), "image.png");
+		form.set("image", new Blob([copy], { type: mimeType }), safeName);
 		const response = await rawFetch(baseUrl, path, {
 			method: "POST",
 			headers: { authorization: `Bearer ${token}` },
@@ -7781,7 +8073,7 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
         <span class="badge badge-ticket">${escapeHtml(meta.ticketId)}</span>
         ${meta.projectName ? `<span class="badge badge-project">${escapeHtml(meta.projectName)}</span>` : ""}
       </div>
-      <span class="header-tag">交付成果</span>
+      <span class="header-tag">${meta.deliveryMode === "task" ? "任务交付" : "交付成果"}</span>
     </header>
     <div class="content">
       <h1>${escapeHtml(meta.title)}</h1>
@@ -7802,7 +8094,331 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
 </body>
 </html>`;
 }
+async function filePathToDataUri(filePath) {
+	const ext = extname(filePath).toLowerCase();
+	const mime = ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : ext === ".svg" ? "image/svg+xml" : "image/png";
+	try {
+		const bytes = await readFile(filePath);
+		if (bytes.byteLength === 0) return null;
+		return `data:${mime};base64,${bytes.toString("base64")}`;
+	} catch {
+		return null;
+	}
+}
+function renderMermaidToSvg(source) {
+	const rawLines = source.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("%%"));
+	if (!rawLines.length) return null;
+	const header = rawLines[0];
+	if (/^sequenceDiagram\b/i.test(header)) return renderSequenceDiagramSvg(rawLines.slice(1));
+	if (/^(?:flowchart|graph)\b/i.test(header)) {
+		const dir = /\b(LR|RL|BT|TD|TB)\b/i.exec(header)?.[1]?.toUpperCase() ?? "TD";
+		return renderFlowDiagramSvg(rawLines.slice(1), dir === "LR" || dir === "RL");
+	}
+	if (/^stateDiagram(?:-v2)?\b/i.test(header)) return renderFlowDiagramSvg(rawLines.slice(1), false, true);
+	return null;
+}
+function renderSequenceDiagramSvg(lines) {
+	const participants = [];
+	const labels = /* @__PURE__ */ new Map();
+	const messages = [];
+	const ensure = (id, label) => {
+		const clean = id.trim();
+		if (!clean) return;
+		if (!participants.includes(clean)) participants.push(clean);
+		if (label?.trim()) labels.set(clean, label.trim());
+	};
+	for (const line of lines) {
+		const partMatch = /^(?:participant|actor)\s+(\S+)(?:\s+as\s+(\S.*))?$/i.exec(line);
+		if (partMatch) {
+			ensure(partMatch[1], partMatch[2]);
+			continue;
+		}
+		const colonIdx = line.indexOf(":");
+		if (colonIdx <= 0) continue;
+		const leftSide = line.slice(0, colonIdx).trim();
+		const msgMatch = /^([^-\s>]+)\s*(--?>>?)\s*([^-\s>]+)$/.exec(leftSide);
+		if (msgMatch) {
+			const from = msgMatch[1];
+			const arrow = msgMatch[2];
+			const to = msgMatch[3];
+			const text = line.slice(colonIdx + 1).trim();
+			ensure(from);
+			ensure(to);
+			messages.push({
+				from,
+				to,
+				text,
+				dashed: arrow.startsWith("--")
+			});
+		}
+	}
+	if (!participants.length || !messages.length) return null;
+	const colGap = 170;
+	const padX = 80;
+	const topY = 24;
+	const boxW = 132;
+	const boxH = 38;
+	const rowGap = 46;
+	const width = Math.max(420, 160 + Math.max(0, participants.length - 1) * colGap);
+	const height = 96 + messages.length * rowGap + 30;
+	const xOf = (id) => padX + participants.indexOf(id) * colGap;
+	const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:100%;height:auto;display:block;margin:0 auto">`, `<defs><marker id="sm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/></marker></defs>`];
+	for (const id of participants) {
+		const cx = xOf(id);
+		const label = clampText(labels.get(id) ?? id, 18);
+		parts.push(`<line x1="${cx}" y1="62" x2="${cx}" y2="${height - 16}" stroke="#d4d4d8" stroke-width="1.5" stroke-dasharray="4 4"/>`);
+		parts.push(`<rect x="${cx - boxW / 2}" y="${topY}" width="${boxW}" height="${boxH}" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>`);
+		parts.push(`<text x="${cx}" y="47" text-anchor="middle" font-size="12" font-weight="600" fill="#1e3a8a">${escapeHtml(label)}</text>`);
+	}
+	messages.forEach((msg, index) => {
+		const y = 94 + index * rowGap;
+		const x1 = xOf(msg.from);
+		const x2 = xOf(msg.to);
+		const dash = msg.dashed ? " stroke-dasharray=\"5 3\"" : "";
+		if (x1 === x2) {
+			parts.push(`<path d="M ${x1} ${y - 8} C ${x1 + 48} ${y - 8}, ${x1 + 48} ${y + 14}, ${x1} ${y + 14}" fill="none" stroke="#2563eb" stroke-width="1.5"${dash} marker-end="url(#sm-arrow)"/>`);
+			if (msg.text) parts.push(`<text x="${x1 + 54}" y="${y + 6}" font-size="11" fill="#3f3f46">${escapeHtml(clampText(msg.text, 28))}</text>`);
+		} else {
+			const dir = x2 > x1 ? 1 : -1;
+			parts.push(`<line x1="${x1}" y1="${y}" x2="${x2 - dir * 6}" y2="${y}" stroke="#2563eb" stroke-width="1.5"${dash} marker-end="url(#sm-arrow)"/>`);
+			if (msg.text) parts.push(`<text x="${(x1 + x2) / 2}" y="${y - 7}" text-anchor="middle" font-size="11" fill="#3f3f46">${escapeHtml(clampText(msg.text, 34))}</text>`);
+		}
+	});
+	parts.push("</svg>");
+	return parts.join("");
+}
+function parseMermaidNodeToken(raw) {
+	const token = raw.trim();
+	if (token === "[*]") return {
+		id: "__start__",
+		label: "●",
+		shape: "circle"
+	};
+	for (const { re, shape } of [
+		{
+			re: /^([\w.-]+)\(\((.+)\)\)$/,
+			shape: "circle"
+		},
+		{
+			re: /^([\w.-]+)\{(.+)\}$/,
+			shape: "diamond"
+		},
+		{
+			re: /^([\w.-]+)\((.+)\)$/,
+			shape: "round"
+		},
+		{
+			re: /^([\w.-]+)\[(.+)\]$/,
+			shape: "rect"
+		}
+	]) {
+		const match = re.exec(token);
+		if (match) {
+			const label = match[2].trim().replace(/^["']|["']$/g, "");
+			return {
+				id: match[1],
+				label: label || match[1],
+				shape
+			};
+		}
+	}
+	const cleanId = token.replace(/^["']|["']$/g, "");
+	return {
+		id: cleanId,
+		label: cleanId,
+		shape: "rect"
+	};
+}
+function renderFlowDiagramSvg(lines, horizontal, isState = false) {
+	const nodes = /* @__PURE__ */ new Map();
+	const edges = [];
+	const upsertNode = (token) => {
+		const parsed = parseMermaidNodeToken(token);
+		const prev = nodes.get(parsed.id);
+		if (!prev || prev.label === prev.id && parsed.label !== parsed.id) nodes.set(parsed.id, parsed);
+		return parsed.id;
+	};
+	for (const line of lines) {
+		if (/^(?:subgraph|end|classDef|class|style|linkStyle|direction)\b/i.test(line)) continue;
+		const clean = line.replace(/;$/, "").trim();
+		if (isState) {
+			const arrowIdx = clean.indexOf("-->");
+			if (arrowIdx > 0) {
+				const left = clean.slice(0, arrowIdx).trim();
+				const rightRaw = clean.slice(arrowIdx + 3).trim();
+				const colonIdx = rightRaw.indexOf(":");
+				const right = (colonIdx >= 0 ? rightRaw.slice(0, colonIdx) : rightRaw).trim();
+				const label = colonIdx >= 0 ? rightRaw.slice(colonIdx + 1).trim() : "";
+				if (/^(?:\[\*\]|[\w.-]+)$/.test(left) && /^(?:\[\*\]|[\w.-]+)$/.test(right)) {
+					const from = upsertNode(left);
+					const to = upsertNode(right === "[*]" ? "__end__" : right);
+					if (right === "[*]") nodes.set("__end__", {
+						id: "__end__",
+						label: "◉",
+						shape: "circle"
+					});
+					edges.push({
+						from,
+						to,
+						...label ? { label } : {}
+					});
+					continue;
+				}
+			}
+		}
+		const arrowToken = [
+			"-.->",
+			"==>",
+			"-->"
+		].find((tok) => clean.includes(tok));
+		if (!arrowToken) continue;
+		const arrowIdx = clean.indexOf(arrowToken);
+		let leftRaw = clean.slice(0, arrowIdx).trim();
+		let rightRaw = clean.slice(arrowIdx + arrowToken.length).trim();
+		if (!leftRaw || !rightRaw) continue;
+		let label = "";
+		if (rightRaw.startsWith("|")) {
+			const endPipe = rightRaw.indexOf("|", 1);
+			if (endPipe > 1) {
+				label = rightRaw.slice(1, endPipe).trim();
+				rightRaw = rightRaw.slice(endPipe + 1).trim();
+			}
+		} else {
+			const inlineIdx = leftRaw.lastIndexOf(" -- ");
+			if (inlineIdx > 0) {
+				label = leftRaw.slice(inlineIdx + 4).trim();
+				leftRaw = leftRaw.slice(0, inlineIdx).trim();
+			}
+		}
+		if (!leftRaw || !rightRaw) continue;
+		const from = upsertNode(leftRaw);
+		const to = upsertNode(rightRaw);
+		edges.push({
+			from,
+			to,
+			...label ? { label } : {},
+			dashed: arrowToken === "-.->"
+		});
+	}
+	if (nodes.size === 0 || edges.length === 0) return null;
+	const nodeIds = [...nodes.keys()];
+	const inDegree = new Map(nodeIds.map((id) => [id, 0]));
+	const outgoing = new Map(nodeIds.map((id) => [id, []]));
+	for (const edge of edges) if (edge.from !== edge.to) {
+		outgoing.get(edge.from)?.push(edge.to);
+		inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
+	}
+	const rank = /* @__PURE__ */ new Map();
+	const queue = nodeIds.filter((id) => (inDegree.get(id) ?? 0) === 0);
+	if (!queue.length) queue.push(nodeIds[0]);
+	for (const id of queue) rank.set(id, 0);
+	let guard = 0;
+	while (queue.length && guard < nodeIds.length * 6) {
+		guard++;
+		const current = queue.shift();
+		const currentRank = rank.get(current) ?? 0;
+		for (const next of outgoing.get(current) ?? []) {
+			const nextRank = currentRank + 1;
+			if ((rank.get(next) ?? -1) < nextRank && nextRank < nodeIds.length) {
+				rank.set(next, nextRank);
+				queue.push(next);
+			}
+		}
+	}
+	for (const id of nodeIds) if (!rank.has(id)) rank.set(id, 0);
+	const layers = /* @__PURE__ */ new Map();
+	for (const id of nodeIds) {
+		const r = rank.get(id) ?? 0;
+		const list = layers.get(r);
+		if (list) list.push(id);
+		else layers.set(r, [id]);
+	}
+	const sortedRanks = [...layers.keys()].sort((a, b) => a - b);
+	const boxW = horizontal ? 156 : 176;
+	const boxH = 44;
+	const gapX = horizontal ? 72 : 34;
+	const gapY = horizontal ? 28 : 56;
+	const pad = 28;
+	const maxPerLayer = Math.max(...sortedRanks.map((r) => layers.get(r).length));
+	const width = horizontal ? 56 + sortedRanks.length * boxW + Math.max(0, sortedRanks.length - 1) * gapX : Math.max(380, 56 + maxPerLayer * boxW + Math.max(0, maxPerLayer - 1) * gapX);
+	const height = horizontal ? Math.max(220, 56 + maxPerLayer * boxH + Math.max(0, maxPerLayer - 1) * gapY) : 56 + sortedRanks.length * boxH + Math.max(0, sortedRanks.length - 1) * gapY;
+	const pos = /* @__PURE__ */ new Map();
+	for (const [layerIndex, r] of sortedRanks.entries()) {
+		const items = layers.get(r);
+		if (horizontal) {
+			const startY = (height - (items.length * boxH + Math.max(0, items.length - 1) * gapY)) / 2;
+			const x = pad + layerIndex * (boxW + gapX);
+			items.forEach((id, idx) => {
+				pos.set(id, {
+					x,
+					y: startY + idx * (boxH + gapY)
+				});
+			});
+		} else {
+			const startX = (width - (items.length * boxW + Math.max(0, items.length - 1) * gapX)) / 2;
+			const y = pad + layerIndex * (boxH + gapY);
+			items.forEach((id, idx) => {
+				pos.set(id, {
+					x: startX + idx * (boxW + gapX),
+					y
+				});
+			});
+		}
+	}
+	const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:100%;height:auto;display:block;margin:0 auto">`, `<defs><marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#3b82f6"/></marker></defs>`];
+	for (const edge of edges) {
+		const p1 = pos.get(edge.from);
+		const p2 = pos.get(edge.to);
+		if (!p1 || !p2) continue;
+		const dash = edge.dashed ? " stroke-dasharray=\"5 3\"" : "";
+		let d;
+		let lx;
+		let ly;
+		if (horizontal) {
+			const sx = p1.x + boxW;
+			const sy = p1.y + boxH / 2;
+			const tx = p2.x;
+			const ty = p2.y + boxH / 2;
+			const midX = (sx + tx) / 2;
+			d = `M ${sx} ${sy} C ${midX} ${sy}, ${midX} ${ty}, ${tx} ${ty}`;
+			lx = midX;
+			ly = (sy + ty) / 2 - 6;
+		} else {
+			const sx = p1.x + boxW / 2;
+			const sy = p1.y + boxH;
+			const tx = p2.x + boxW / 2;
+			const ty = p2.y;
+			const midY = (sy + ty) / 2;
+			d = `M ${sx} ${sy} C ${sx} ${midY}, ${tx} ${midY}, ${tx} ${ty}`;
+			lx = (sx + tx) / 2;
+			ly = midY - 4;
+		}
+		parts.push(`<path d="${d}" fill="none" stroke="#3b82f6" stroke-width="1.6"${dash} marker-end="url(#fl-arrow)"/>`);
+		if (edge.label) {
+			const label = clampText(edge.label, 22);
+			parts.push(`<rect x="${lx - Math.min(84, label.length * 4.5 + 8)}" y="${ly - 11}" width="${Math.min(168, label.length * 9 + 16)}" height="16" rx="4" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>`);
+			parts.push(`<text x="${lx}" y="${ly + 1}" text-anchor="middle" font-size="10.5" fill="#52525b">${escapeHtml(label)}</text>`);
+		}
+	}
+	for (const [id, node] of nodes) {
+		const p = pos.get(id);
+		if (!p) continue;
+		const cx = p.x + boxW / 2;
+		const cy = p.y + boxH / 2;
+		const label = clampText(node.label, 22);
+		if (node.shape === "circle") parts.push(`<circle cx="${cx}" cy="${cy}" r="18" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>`);
+		else if (node.shape === "diamond") parts.push(`<polygon points="${cx},${p.y} ${p.x + boxW},${cy} ${cx},${p.y + boxH} ${p.x},${cy}" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>`);
+		else {
+			const rx = node.shape === "round" ? 20 : 8;
+			parts.push(`<rect x="${p.x}" y="${p.y}" width="${boxW}" height="${boxH}" rx="${rx}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>`);
+		}
+		parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(label)}</text>`);
+	}
+	parts.push("</svg>");
+	return parts.join("");
+}
 function buildMermaidCardHtml(visual) {
+	const svg = renderMermaidToSvg(visual.diagram);
 	return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -7816,19 +8432,25 @@ function buildMermaidCardHtml(visual) {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   }
   .card {
-    max-width: 780px;
+    max-width: 820px;
     border: 1px solid #e4e4e7;
     border-radius: 12px;
     padding: 18px 20px;
-    background: #fafafa;
+    background: #ffffff;
   }
-  .title { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
-  .caption { font-size: 12px; color: #71717a; margin: 0 0 12px; }
+  .title { font-size: 15px; font-weight: 600; margin: 0 0 6px; color: #0f172a; }
+  .caption { font-size: 12px; color: #71717a; margin: 0 0 14px; }
+  .diagram-canvas {
+    padding: 14px;
+    border-radius: 8px;
+    background: #fafafa;
+    border: 1px solid #e4e4e7;
+  }
   pre {
     margin: 0;
     padding: 14px;
     border-radius: 8px;
-    background: #ffffff;
+    background: #fafafa;
     border: 1px solid #e4e4e7;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
@@ -7842,10 +8464,163 @@ function buildMermaidCardHtml(visual) {
   <div class="card">
     <h1 class="title">${escapeHtml(visual.title)}</h1>
     ${visual.caption ? `<p class="caption">${escapeHtml(visual.caption)}</p>` : ""}
-    <pre>${escapeHtml(visual.diagram)}</pre>
+    ${svg ? `<div class="diagram-canvas">${svg}</div>` : `<pre>${escapeHtml(visual.diagram)}</pre>`}
   </div>
 </body>
 </html>`;
+}
+async function rasterizeSvgToPng(svgPath, outPngPath, timeoutMs = 12e3) {
+	const chromium = await loadPlaywrightChromium();
+	if (!chromium) return false;
+	let svgText;
+	try {
+		svgText = await readFile(svgPath, "utf8");
+	} catch {
+		return false;
+	}
+	if (!svgText.trim()) return false;
+	let browser = null;
+	try {
+		browser = await Promise.race([chromium.launch({ headless: true }), new Promise((_resolve, reject) => setTimeout(() => reject(/* @__PURE__ */ new Error("chromium_launch_timeout")), timeoutMs))]);
+		const page = await browser.newPage({
+			viewport: {
+				width: 960,
+				height: 640
+			},
+			deviceScaleFactor: 2
+		});
+		try {
+			const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>body{margin:0;padding:16px;background:#fff;display:inline-block;}svg{max-width:920px;height:auto;display:block;}</style></head><body>${svgText}</body></html>`;
+			await page.setContent(html, {
+				waitUntil: "load",
+				timeout: timeoutMs
+			});
+			const png = await page.screenshot({
+				fullPage: true,
+				type: "png",
+				timeout: timeoutMs
+			});
+			await writeFile(outPngPath, png);
+			return true;
+		} finally {
+			await page.close().catch(() => void 0);
+		}
+	} catch {
+		return false;
+	} finally {
+		if (browser) await browser.close().catch(() => void 0);
+	}
+}
+async function renderCompositeSummaryImage(input, outPngPath, timeoutMs = 15e3) {
+	const chromium = await loadPlaywrightChromium();
+	if (!chromium) return false;
+	const loadEntries = async (items, maxCount) => {
+		const result = [];
+		for (const item of (items ?? []).slice(0, maxCount)) {
+			const uri = await filePathToDataUri(item.path);
+			if (uri) result.push({
+				dataUri: uri,
+				label: clampText(item.label?.trim() || "", 48)
+			});
+		}
+		return result;
+	};
+	const [inputs, outputs] = await Promise.all([loadEntries(input.inputImages, 3), loadEntries(input.outputImages, 4)]);
+	const highlights = (input.highlights ?? []).slice(0, 5);
+	const modeLabel = input.badgeText || (input.deliveryMode === "task" ? "任务交付" : "代码交付");
+	const renderGallery = (sectionTitle, items) => {
+		if (!items.length) return "";
+		const cols = items.length === 1 ? "grid-1" : "grid-2";
+		const cards = items.map((item) => `
+      <figure class="img-card">
+        <img src="${item.dataUri}" alt="${escapeHtml(item.label || sectionTitle)}" />
+        ${item.label ? `<figcaption>${escapeHtml(item.label)}</figcaption>` : ""}
+      </figure>
+    `).join("");
+		return `<section class="section"><h2 class="section-title">${escapeHtml(sectionTitle)}</h2><div class="img-grid ${cols}">${cards}</div></section>`;
+	};
+	const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #f4f4f5; color: #18181b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  .poster { width: 760px; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 14px; overflow: hidden; }
+  .header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; background: #fafafa; border-bottom: 1px solid #e4e4e7; }
+  .badges { display: flex; gap: 8px; align-items: center; }
+  .badge { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+  .badge-id { background: #18181b; color: #ffffff; }
+  .badge-proj { background: #eff6ff; color: #1d4ed8; }
+  .badge-mode { font-size: 12px; font-weight: 600; color: #059669; }
+  .body { padding: 20px 22px 22px; }
+  h1 { margin: 0 0 10px; font-size: 18px; line-height: 1.35; color: #09090b; }
+  .headline { margin: 0 0 14px; padding: 11px 14px; background: #f8fafc; border-left: 3px solid #2563eb; border-radius: 6px; font-size: 13.5px; line-height: 1.55; color: #27272a; }
+  .section { margin-top: 16px; }
+  .section-title { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: #52525b; letter-spacing: 0.02em; }
+  ul.highlights { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; color: #3f3f46; }
+  .img-grid { display: grid; gap: 10px; }
+  .img-grid.grid-1 { grid-template-columns: 1fr; }
+  .img-grid.grid-2 { grid-template-columns: 1fr 1fr; }
+  .img-card { margin: 0; border: 1px solid #e4e4e7; border-radius: 8px; overflow: hidden; background: #fafafa; }
+  .img-card img { width: 100%; max-height: 360px; object-fit: contain; display: block; background: #ffffff; }
+  .img-card figcaption { padding: 6px 10px; font-size: 11.5px; color: #52525b; border-top: 1px solid #f4f4f5; }
+  .footer { display: flex; justify-content: space-between; padding: 10px 22px; background: #fafafa; border-top: 1px solid #e4e4e7; font-size: 11.5px; color: #71717a; }
+</style>
+</head>
+<body>
+  <article class="poster">
+    <header class="header">
+      <div class="badges">
+        <span class="badge badge-id">${escapeHtml(input.ticketId)}</span>
+        ${input.projectName ? `<span class="badge badge-proj">${escapeHtml(input.projectName)}</span>` : ""}
+      </div>
+      <span class="badge-mode">${escapeHtml(modeLabel)}</span>
+    </header>
+    <div class="body">
+      <h1>${escapeHtml(clampText(input.title, 120))}</h1>
+      <p class="headline">${escapeHtml(clampText(input.headline, 240))}</p>
+      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map((item) => `<li>${escapeHtml(clampText(item, 120))}</li>`).join("")}</ul></section>` : ""}
+      ${renderGallery("交付成果图", outputs)}
+      ${renderGallery("工单发起图片", inputs)}
+    </div>
+    <footer class="footer">
+      <span>${escapeHtml(input.ticketId)}</span>
+      <span>SuperMesh</span>
+    </footer>
+  </article>
+</body>
+</html>`;
+	let browser = null;
+	try {
+		browser = await Promise.race([chromium.launch({ headless: true }), new Promise((_resolve, reject) => setTimeout(() => reject(/* @__PURE__ */ new Error("chromium_launch_timeout")), timeoutMs))]);
+		const page = await browser.newPage({
+			viewport: {
+				width: 800,
+				height: 640
+			},
+			deviceScaleFactor: 2
+		});
+		try {
+			await page.setContent(html, {
+				waitUntil: "load",
+				timeout: timeoutMs
+			});
+			const png = await page.screenshot({
+				fullPage: true,
+				type: "png",
+				timeout: timeoutMs
+			});
+			await writeFile(outPngPath, png);
+			return true;
+		} finally {
+			await page.close().catch(() => void 0);
+		}
+	} catch {
+		return false;
+	} finally {
+		if (browser) await browser.close().catch(() => void 0);
+	}
 }
 async function loadPlaywrightChromium() {
 	for (const name of ["playwright", "playwright-core"]) try {
@@ -7928,9 +8703,165 @@ async function renderDeliveryVisualExports(pkg, filesDir, meta, options) {
 function defineService(service) {
 	return service;
 }
+// src/service/ticket-media.ts
+const IMAGE_LINE_RE = /\[图片附件:([^\]]+)\]/g;
+const IMAGE_MIME_BY_EXT = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif": "image/gif",
+	".svg": "image/svg+xml"
+};
+const UPLOADS_ROOT = resolve(join(DSH_PLUGIN_HOME, "uploads"));
+function isSafeSegment(value) {
+	const trimmed = value.trim();
+	return Boolean(trimmed) && trimmed !== "." && trimmed !== ".." && !/[/\\\0]/.test(trimmed);
+}
+function mimeForImagePath(filePath) {
+	return IMAGE_MIME_BY_EXT[extname(filePath).toLowerCase()] ?? null;
+}
+async function fileExists(filePath) {
+	return access$1(filePath).then(() => true, () => false);
+}
+function extractImagePathsFromText(text) {
+	if (!text) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const paths = [];
+	for (const match of text.matchAll(IMAGE_LINE_RE)) {
+		const raw = match[1]?.trim();
+		if (!raw || !isAbsolute(raw) || seen.has(raw)) continue;
+		seen.add(raw);
+		paths.push(raw);
+	}
+	return paths;
+}
+function chatUploadUrlFromPath(localPath) {
+	const resolved = resolve(localPath);
+	const rel = relative(UPLOADS_ROOT, resolved);
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+	const parts = rel.split(sep).filter(Boolean);
+	if (parts.length !== 2 || !isSafeSegment(parts[0]) || !isSafeSegment(parts[1])) return null;
+	return `/api/supermesh/chat/upload/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`;
+}
+const ticketMedia = defineService({
+	async list(ticketId, role) {
+		return db.ticketMedia.listByTicket(ticketId, role);
+	},
+	async ingestFromText(ticketId, text, options) {
+		const paths = extractImagePathsFromText(text);
+		if (!paths.length) return [];
+		const attached = [];
+		for (const filePath of paths) {
+			const mimeType = mimeForImagePath(filePath);
+			if (!mimeType || !await fileExists(filePath)) continue;
+			attached.push(await db.ticketMedia.attach({
+				ticketId,
+				role: "input",
+				kind: "image",
+				name: basename(filePath),
+				mimeType,
+				path: filePath,
+				sourceTriggerId: options?.sourceTriggerId ?? null,
+				createdAt: options?.createdAt
+			}));
+		}
+		return attached;
+	},
+	async ingestFromTriggers(ticketId, threadIds, triggerIds) {
+		const triggers = [];
+		const seenTrigger = /* @__PURE__ */ new Set();
+		const addTrigger = (row) => {
+			if (!row || seenTrigger.has(row.id)) return;
+			seenTrigger.add(row.id);
+			triggers.push(row);
+		};
+		if (triggerIds?.length) for (const id of triggerIds) addTrigger(await db.trigger.findById(id));
+		const resolvedThreads = threadIds?.length ? [...new Set(threadIds)] : (await db.ticketThread.listSubscriptionsByTicket(ticketId)).map((link) => link.threadId);
+		for (const threadId of resolvedThreads) {
+			const rows = await db.trigger.listByThread(threadId, 30);
+			for (const row of rows) if (row.human === 1) addTrigger(row);
+		}
+		triggers.sort((left, right) => left.at.localeCompare(right.at) || left.id.localeCompare(right.id));
+		const attached = [];
+		for (const trigger of triggers) {
+			const items = await ticketMedia.ingestFromText(ticketId, trigger.text, {
+				sourceTriggerId: trigger.id,
+				createdAt: trigger.at
+			});
+			attached.push(...items);
+		}
+		return attached;
+	},
+	async syncOutputsFromDeliverables(ticketId, pkg) {
+		if (!pkg) {
+			await db.ticketMedia.removeByTicket(ticketId, "output");
+			return [];
+		}
+		const filesDir = join(ticketArtifactsDir(ticketId), "files");
+		const outputs = [];
+		const seen = /* @__PURE__ */ new Set();
+		const pushFile = async (fileName, caption, mimeType) => {
+			const trimmed = fileName?.trim();
+			if (!trimmed || !isSafeSegment(trimmed)) return;
+			const fullPath = join(filesDir, trimmed);
+			if (seen.has(fullPath) || !await fileExists(fullPath)) return;
+			const resolvedMime = mimeType ?? mimeForImagePath(fullPath);
+			if (!resolvedMime) return;
+			seen.add(fullPath);
+			outputs.push({
+				kind: "image",
+				name: trimmed,
+				mimeType: resolvedMime,
+				path: fullPath,
+				caption,
+				createdAt: pkg.createdAt
+			});
+		};
+		for (const visual of pkg.visuals) if (visual.kind === "image") await pushFile(visual.fileName, visual.caption ? `${visual.title} · ${visual.caption}` : visual.title, visual.mimeType);
+		else if (visual.kind === "compare") {
+			await pushFile(visual.beforeFileName, `${visual.title} (${visual.beforeLabel})`, visual.beforeMimeType);
+			await pushFile(visual.afterFileName, `${visual.title} (${visual.afterLabel})`, visual.afterMimeType);
+		} else if (visual.kind === "mermaid") await pushFile(visual.renderedFileName, visual.caption ? `${visual.title} · ${visual.caption}` : visual.title, "image/png");
+		return db.ticketMedia.replaceOutputs(ticketId, outputs);
+	},
+	async readMediaFile(ticketId, mediaId) {
+		const row = await db.ticketMedia.findByTicketAndId(ticketId, mediaId);
+		if (!row) return null;
+		const resolved = resolve(row.path);
+		const allowedRoot = resolve(DSH_PLUGIN_HOME);
+		if (!resolved.startsWith(`${allowedRoot}${sep}`) && !mimeForImagePath(resolved)) return null;
+		try {
+			return {
+				bytes: await readFile(resolved),
+				mimeType: row.mimeType || mimeForImagePath(resolved) || "application/octet-stream",
+				fileName: row.name
+			};
+		} catch {
+			return null;
+		}
+	},
+	async readUploadFile(channelId, fileName) {
+		if (!isSafeSegment(channelId) || !isSafeSegment(fileName)) return null;
+		const fullPath = resolve(UPLOADS_ROOT, channelId, fileName);
+		if (!fullPath.startsWith(`${UPLOADS_ROOT}${sep}`)) return null;
+		const mimeType = mimeForImagePath(fullPath);
+		if (!mimeType) return null;
+		try {
+			return {
+				bytes: await readFile(fullPath),
+				mimeType,
+				fileName
+			};
+		} catch {
+			return null;
+		}
+	}
+});
 // src/service/deliverable.ts
-const execGit = promisify(execFile);
+const execGit$1 = promisify(execFile);
 const MAX_ARTIFACT_BYTES = 20971520;
+const MAX_VIDEO_ARTIFACT_BYTES = 104857600;
 const MAX_PREVIEW_CHARS = 24e3;
 const MAX_HIGHLIGHTS = 8;
 const MAX_METRICS = 8;
@@ -7987,7 +8918,11 @@ const MIME_BY_EXT = {
 	".html": "text/html; charset=utf-8",
 	".htm": "text/html; charset=utf-8",
 	".json": "application/json; charset=utf-8",
-	".csv": "text/csv; charset=utf-8"
+	".csv": "text/csv; charset=utf-8",
+	".mp4": "video/mp4",
+	".m4v": "video/mp4",
+	".webm": "video/webm",
+	".mov": "video/quicktime"
 };
 const IMAGE_EXTS = /* @__PURE__ */ new Set([
 	".png",
@@ -7996,6 +8931,12 @@ const IMAGE_EXTS = /* @__PURE__ */ new Set([
 	".webp",
 	".gif",
 	".svg"
+]);
+const VIDEO_EXTS = /* @__PURE__ */ new Set([
+	".mp4",
+	".m4v",
+	".webm",
+	".mov"
 ]);
 const PREVIEWABLE_TEXT_EXTS = /* @__PURE__ */ new Set([
 	".md",
@@ -8028,9 +8969,9 @@ function resolveSourcePath(rawPath, workspaceDir) {
 	if (resolved.startsWith(`${dshSecretsRoot}/`) || resolved === dshSecretsRoot) return null;
 	return resolved;
 }
-async function copyManagedFile(filesDir, sourcePath, prefix, allowedExtensions) {
+async function copyManagedFile(filesDir, sourcePath, prefix, allowedExtensions, maxBytes = MAX_ARTIFACT_BYTES) {
 	const info = await stat(sourcePath).catch(() => null);
-	if (!info || !info.isFile() || info.size <= 0 || info.size > MAX_ARTIFACT_BYTES) return null;
+	if (!info || !info.isFile() || info.size <= 0 || info.size > maxBytes) return null;
 	const ext = extname(sourcePath).toLowerCase();
 	if (allowedExtensions && !allowedExtensions.has(ext)) return null;
 	const fileName = `${prefix}-${basename(sourcePath, ext).replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "file"}-${randomUUID().slice(0, 6)}${ext}`;
@@ -8046,8 +8987,29 @@ function inferArtifactKind(pathOrUrl, explicit) {
 	const ext = extname(pathOrUrl).toLowerCase();
 	if (ext === ".pdf") return "pdf";
 	if (ext === ".html" || ext === ".htm") return "html";
+	if (VIDEO_EXTS.has(ext)) return "video";
 	if (ext === ".md" || ext === ".markdown" || ext === ".txt") return "report";
 	return "file";
+}
+async function statManagedFile(filesDir, fileName) {
+	if (!isSafeFileName(fileName)) return null;
+	const fullPath = join(filesDir, fileName);
+	const info = await stat(fullPath).catch(() => null);
+	if (!info || !info.isFile()) return null;
+	return {
+		fullPath,
+		fileName,
+		mimeType: mimeForFile(fileName),
+		size: info.size
+	};
+}
+function openManagedFileStream(filesDir, fileName, range) {
+	if (!isSafeFileName(fileName)) return null;
+	const fullPath = join(filesDir, fileName);
+	return range ? createReadStream(fullPath, {
+		start: range.start,
+		end: range.end
+	}) : createReadStream(fullPath);
 }
 const KNOWN_VERIFICATION_RUNNERS = /* @__PURE__ */ new Set([
 	"node",
@@ -8188,7 +9150,7 @@ function sanitizeChangeOverview(input) {
 }
 async function gitChangedFiles(cwd, baseBranch, headBranch) {
 	const run = async (args) => {
-		const { stdout } = await execGit("git", args, {
+		const { stdout } = await execGit$1("git", args, {
 			cwd,
 			timeout: 15e3,
 			maxBuffer: 4194304,
@@ -8460,14 +9422,23 @@ const deliverable = defineService({
 				if (!resolved) continue;
 				const copied = await copyManagedFile(filesDir, resolved, `img-${id}`, IMAGE_EXTS);
 				if (!copied) continue;
+				let finalFileName = copied.fileName;
+				let finalMimeType = copied.mimeType;
+				if (extname(finalFileName).toLowerCase() === ".svg" && options?.renderExports !== false) {
+					const pngName = `${finalFileName.slice(0, -4)}.png`;
+					if (await rasterizeSvgToPng(join(filesDir, finalFileName), join(filesDir, pngName)).catch(() => false)) {
+						finalFileName = pngName;
+						finalMimeType = "image/png";
+					}
+				}
 				visuals.push({
 					id,
 					kind: "image",
 					title,
 					...caption ? { caption } : {},
-					fileName: copied.fileName,
-					mimeType: copied.mimeType,
-					url: safeArtifactUrl(ticketId, copied.fileName)
+					fileName: finalFileName,
+					mimeType: finalMimeType,
+					url: safeArtifactUrl(ticketId, finalFileName)
 				});
 			} else if (raw.kind === "compare" && raw.beforePath && raw.afterPath) {
 				const resolvedBefore = resolveSourcePath(raw.beforePath, options?.workspaceDir);
@@ -8475,6 +9446,26 @@ const deliverable = defineService({
 				if (!resolvedBefore || !resolvedAfter) continue;
 				const [beforeCopied, afterCopied] = await Promise.all([copyManagedFile(filesDir, resolvedBefore, `before-${id}`, IMAGE_EXTS), copyManagedFile(filesDir, resolvedAfter, `after-${id}`, IMAGE_EXTS)]);
 				if (!beforeCopied || !afterCopied) continue;
+				let beforeFileName = beforeCopied.fileName;
+				let beforeMimeType = beforeCopied.mimeType;
+				let afterFileName = afterCopied.fileName;
+				let afterMimeType = afterCopied.mimeType;
+				if (options?.renderExports !== false) {
+					if (extname(beforeFileName).toLowerCase() === ".svg") {
+						const pngName = `${beforeFileName.slice(0, -4)}.png`;
+						if (await rasterizeSvgToPng(join(filesDir, beforeFileName), join(filesDir, pngName)).catch(() => false)) {
+							beforeFileName = pngName;
+							beforeMimeType = "image/png";
+						}
+					}
+					if (extname(afterFileName).toLowerCase() === ".svg") {
+						const pngName = `${afterFileName.slice(0, -4)}.png`;
+						if (await rasterizeSvgToPng(join(filesDir, afterFileName), join(filesDir, pngName)).catch(() => false)) {
+							afterFileName = pngName;
+							afterMimeType = "image/png";
+						}
+					}
+				}
 				visuals.push({
 					id,
 					kind: "compare",
@@ -8482,12 +9473,12 @@ const deliverable = defineService({
 					...caption ? { caption } : {},
 					beforeLabel: raw.beforeLabel?.trim() || "改动前",
 					afterLabel: raw.afterLabel?.trim() || "改动后",
-					beforeFileName: beforeCopied.fileName,
-					afterFileName: afterCopied.fileName,
-					beforeMimeType: beforeCopied.mimeType,
-					afterMimeType: afterCopied.mimeType,
-					beforeUrl: safeArtifactUrl(ticketId, beforeCopied.fileName),
-					afterUrl: safeArtifactUrl(ticketId, afterCopied.fileName)
+					beforeFileName,
+					afterFileName,
+					beforeMimeType,
+					afterMimeType,
+					beforeUrl: safeArtifactUrl(ticketId, beforeFileName),
+					afterUrl: safeArtifactUrl(ticketId, afterFileName)
 				});
 			} else if (raw.kind === "mermaid" && raw.diagram?.trim()) visuals.push({
 				id,
@@ -8515,7 +9506,8 @@ const deliverable = defineService({
 			}
 			const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir);
 			if (!resolved) continue;
-			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`);
+			const maxBytes = kind === "video" || VIDEO_EXTS.has(extname(resolved).toLowerCase()) ? MAX_VIDEO_ARTIFACT_BYTES : MAX_ARTIFACT_BYTES;
+			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`, void 0, maxBytes);
 			if (!copied) continue;
 			let previewText;
 			if (PREVIEWABLE_TEXT_EXTS.has(extname(copied.fileName).toLowerCase())) {
@@ -8566,6 +9558,7 @@ const deliverable = defineService({
 			};
 		}
 		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => void 0);
 		return pkg;
 	},
 	async load(ticketId) {
@@ -8577,6 +9570,12 @@ const deliverable = defineService({
 		} catch {
 			return null;
 		}
+	},
+	async statArtifactFile(ticketId, fileName) {
+		return statManagedFile(filesDirOf(ticketId), fileName);
+	},
+	createArtifactStream(ticketId, fileName, range) {
+		return openManagedFileStream(filesDirOf(ticketId), fileName, range);
 	},
 	async readArtifactFile(ticketId, fileName) {
 		if (!isSafeFileName(fileName)) return null;
@@ -8611,7 +9610,8 @@ const deliverable = defineService({
 			ticketId,
 			title: ticket.title,
 			projectName: project?.name,
-			summary: ticket.resultSummary ?? void 0
+			summary: ticket.resultSummary ?? void 0,
+			deliveryMode: ticket.deliveryMode
 		});
 		for (const visual of pkg.visuals) if (visual.kind === "mermaid") {
 			const renderedFile = rendered.mermaidFiles.get(visual.id);
@@ -8627,6 +9627,7 @@ const deliverable = defineService({
 		};
 		delete pkg.exportedPdf;
 		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => void 0);
 		return pkg;
 	},
 	async ensureForTicket(ticketId, options) {
@@ -8637,9 +9638,12 @@ const deliverable = defineService({
 			deliverable.load(ticketId),
 			db.worker.listByTicket(ticketId)
 		]);
-		const summary = ticket.resultSummary?.trim() || workers.at(-1)?.report?.trim() || ticket.title;
-		const autoOverview = existing?.changeOverview ? void 0 : await synthesizeChangeOverviewFromRepos(ticketId, summary).catch(() => void 0);
-		if (existing && !autoOverview) return existing;
+		const summary = ticket.resultSummary?.trim() || latestWorker(workers)?.report?.trim() || ticket.title;
+		const autoOverview = existing?.changeOverview || ticket.deliveryMode === "task" ? void 0 : await synthesizeChangeOverviewFromRepos(ticketId, summary).catch(() => void 0);
+		if (existing && !autoOverview) {
+			await ticketMedia.syncOutputsFromDeliverables(ticketId, existing).catch(() => void 0);
+			return existing;
+		}
 		const filesDir = filesDirOf(ticketId);
 		await mkdir(filesDir, { recursive: true });
 		const pkg = existing ? {
@@ -8661,7 +9665,8 @@ const deliverable = defineService({
 				ticketId,
 				title: ticket.title,
 				projectName: project?.name,
-				summary
+				summary,
+				deliveryMode: ticket.deliveryMode
 			}).catch(() => ({ mermaidFiles: /* @__PURE__ */ new Map() }));
 			if ("exportedImageFile" in rendered && rendered.exportedImageFile) pkg.exportedImage = {
 				fileName: rendered.exportedImageFile,
@@ -8671,6 +9676,7 @@ const deliverable = defineService({
 		}
 		delete pkg.exportedPdf;
 		await writeFile(manifestPath(ticketId), JSON.stringify(pkg, null, 2), "utf8");
+		await ticketMedia.syncOutputsFromDeliverables(ticketId, pkg).catch(() => void 0);
 		return pkg;
 	},
 	async saveVisualPackage(visualId, input, options) {
@@ -8749,7 +9755,8 @@ const deliverable = defineService({
 			}
 			const resolved = resolveSourcePath(pathOrUrl, options?.workspaceDir);
 			if (!resolved) continue;
-			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`);
+			const maxBytes = kind === "video" || VIDEO_EXTS.has(extname(resolved).toLowerCase()) ? MAX_VIDEO_ARTIFACT_BYTES : MAX_ARTIFACT_BYTES;
+			const copied = await copyManagedFile(filesDir, resolved, `art-${id}`, void 0, maxBytes);
 			if (!copied) continue;
 			let previewText;
 			if (PREVIEWABLE_TEXT_EXTS.has(extname(copied.fileName).toLowerCase())) {
@@ -8812,6 +9819,12 @@ const deliverable = defineService({
 			return null;
 		}
 	},
+	async statVisualArtifactFile(visualId, fileName) {
+		return statManagedFile(join(visualPackageDir(visualId), "files"), fileName);
+	},
+	createVisualArtifactStream(visualId, fileName, range) {
+		return openManagedFileStream(join(visualPackageDir(visualId), "files"), fileName, range);
+	},
 	async readVisualArtifactFile(visualId, fileName) {
 		if (!isSafeFileName(fileName)) return null;
 		const fullPath = join(visualPackageDir(visualId), "files", fileName);
@@ -8834,6 +9847,12 @@ const UPLOADABLE_IMAGE_EXTS = /* @__PURE__ */ new Set([
 	".webp",
 	".gif"
 ]);
+const DELIVERABLE_VIDEO_EXTS = /* @__PURE__ */ new Set([
+	".mp4",
+	".m4v",
+	".webm",
+	".mov"
+]);
 const CHANGE_MODULE_ACTION_LABELS = {
 	added: "新增",
 	modified: "调整",
@@ -8854,8 +9873,18 @@ async function readDeliverableAsset(id, fileName) {
 	if (fromVisual && fromVisual.bytes.byteLength > 0) return fromVisual;
 	return null;
 }
+async function statDeliverableAsset(id, fileName) {
+	const fromTicket = await deliverable.statArtifactFile(id, fileName).catch(() => null);
+	if (fromTicket && fromTicket.size > 0) return fromTicket;
+	const fromVisual = await deliverable.statVisualArtifactFile(id, fileName).catch(() => null);
+	if (fromVisual && fromVisual.size > 0) return fromVisual;
+	return null;
+}
 function isUploadableDeliverableImage(fileName) {
 	return UPLOADABLE_IMAGE_EXTS.has(extname(fileName.trim()).toLowerCase());
+}
+function isDeliverableVideoFile(fileName) {
+	return DELIVERABLE_VIDEO_EXTS.has(extname(fileName.trim()).toLowerCase());
 }
 function collectDeliverableImageFiles(pkg, maxCount, options) {
 	if (!pkg || maxCount <= 0) return [];
@@ -8889,6 +9918,29 @@ function collectNonCardDeliverableImageFiles(pkg, maxVisualCount = 2) {
 	const visualFiles = collectDeliverableImageFiles(pkg, maxVisualCount, { includeExportedImage: false });
 	for (const fileName of visualFiles) push(fileName);
 	return result;
+}
+function collectDeliverableVideoFiles(pkg) {
+	if (!pkg) return [];
+	const result = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const artifact of pkg.artifacts) {
+		const fileName = artifact.fileName?.trim();
+		if (!fileName || seen.has(fileName)) continue;
+		if (artifact.kind !== "video" && !isDeliverableVideoFile(fileName)) continue;
+		seen.add(fileName);
+		result.push({
+			fileName,
+			title: artifact.title?.trim() || fileName,
+			...artifact.mimeType ? { mimeType: artifact.mimeType } : {}
+		});
+	}
+	return result;
+}
+function formatDeliverableVideoFallbackText(failures, resultUrl) {
+	const list = failures.map((item) => item.reason ? `${item.title}（${item.reason}）` : item.title).join("、");
+	const trimmedUrl = resultUrl?.trim();
+	if (trimmedUrl) return `演示视频未能直接发送（${list}），请前往结果页查看或下载：${trimmedUrl}`;
+	return `演示视频未能直接发送（${list}），请前往结果页查看或下载。`;
 }
 function formatDeliveryMetricLine(metric) {
 	const valuePart = metric.before ? `${metric.before} → ${metric.value}` : metric.value;
@@ -8972,9 +10024,15 @@ function formatVisualPackageSummaryLines(pkg, options) {
 function summarizeDeliverableAttachments(pkg) {
 	if (!pkg) return null;
 	const imageCount = collectDeliverableImageFiles(pkg, 24).length;
-	const otherArtifactCount = pkg.artifacts.filter((artifact) => !(artifact.kind === "pdf" || artifact.fileName && extname(artifact.fileName).toLowerCase() === ".pdf")).length;
+	const videoCount = pkg.artifacts.filter((artifact) => artifact.kind === "video" || Boolean(artifact.fileName && isDeliverableVideoFile(artifact.fileName))).length;
+	const otherArtifactCount = pkg.artifacts.filter((artifact) => {
+		const isPdf = artifact.kind === "pdf" || Boolean(artifact.fileName && extname(artifact.fileName).toLowerCase() === ".pdf");
+		const isVideo = artifact.kind === "video" || Boolean(artifact.fileName && isDeliverableVideoFile(artifact.fileName));
+		return !isPdf && !isVideo;
+	}).length;
 	const parts = [];
 	if (imageCount > 0) parts.push(`${imageCount} 张成果图`);
+	if (videoCount > 0) parts.push(`${videoCount} 段演示视频`);
 	if (otherArtifactCount > 0) parts.push(`${otherArtifactCount} 份产物附件`);
 	return parts.length > 0 ? `已附带 ${parts.join(" / ")}` : null;
 }
@@ -10468,11 +11526,16 @@ async function landInboundAttachments(ctx, message, signal) {
 	});
 	return {
 		imagePaths: landed.images.map((item) => item.localPath),
-		files: landed.files
+		files: landed.files,
+		...landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}
 	};
 }
 function formatInboundAttachmentLines(landed) {
-	return [formatLandedImageLines(landed.imagePaths), formatAttachmentLines(landed.files)].filter(Boolean).join("\n");
+	return [
+		formatLandedImageLines(landed.imagePaths),
+		formatFailedImageLines(landed.imageErrors),
+		formatAttachmentLines(landed.files)
+	].filter(Boolean).join("\n");
 }
 async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, newInboxId, doneAt) {
 	const pending = await db.inbox.listPending(ctx.targetRole);
@@ -11049,7 +12112,9 @@ function placeholderThread(id, at) {
 	return null;
 }
 const FEISHU_IMAGE_CACHE_LIMIT = 256;
+const FEISHU_VIDEO_MAX_BYTES = 31457280;
 const feishuImageKeyCache = /* @__PURE__ */ new Map();
+const feishuAskPreservedImages = /* @__PURE__ */ new Map();
 function rememberImageKey(cacheKey, imageKey) {
 	if (feishuImageKeyCache.has(cacheKey)) feishuImageKeyCache.delete(cacheKey);
 	else while (feishuImageKeyCache.size >= FEISHU_IMAGE_CACHE_LIMIT) {
@@ -11058,6 +12123,20 @@ function rememberImageKey(cacheKey, imageKey) {
 		feishuImageKeyCache.delete(oldest);
 	}
 	feishuImageKeyCache.set(cacheKey, imageKey);
+}
+function rememberFeishuAskImages(askId, images) {
+	const key = askId.trim();
+	if (!key || !images.length) return;
+	if (feishuAskPreservedImages.has(key)) feishuAskPreservedImages.delete(key);
+	else while (feishuAskPreservedImages.size >= FEISHU_IMAGE_CACHE_LIMIT) {
+		const oldest = feishuAskPreservedImages.keys().next().value;
+		if (oldest === void 0) break;
+		feishuAskPreservedImages.delete(oldest);
+	}
+	feishuAskPreservedImages.set(key, [...images]);
+}
+function getFeishuAskImages(askId) {
+	return feishuAskPreservedImages.get(askId.trim()) ?? [];
 }
 async function prepareFeishuVisualMedia(credentials, pkg, signal, existingKeys) {
 	const keys = { ...existingKeys ?? {} };
@@ -11078,22 +12157,113 @@ async function prepareFeishuVisualMedia(credentials, pkg, signal, existingKeys) 
 		const file = await readDeliverableAsset(pkg.ticketId, fileName);
 		if (!file || file.bytes.byteLength === 0) continue;
 		try {
-			const imageKey = await uploadFeishuImage(credentials, file.bytes, signal);
+			const imageKey = await uploadFeishuImage(credentials, file.bytes, signal, file.fileName);
 			if (imageKey) {
 				rememberImageKey(cacheKey, imageKey);
 				keys[fileName] = imageKey;
 			}
-		} catch {}
+		} catch (error) {
+			console.warn(`[feishu] upload deliverable image failed (${fileName}):`, error instanceof Error ? error.message : String(error));
+		}
+	}
+	return keys;
+}
+async function prepareFeishuInputImages(credentials, inputImages, signal, existingKeys) {
+	const keys = { ...existingKeys ?? {} };
+	if (!inputImages?.length) return keys;
+	const baseUrl = resolveFeishuBaseUrl(credentials.domain);
+	const appId = credentials.appId.trim();
+	for (const item of inputImages.slice(0, 4)) {
+		if (signal?.aborted) break;
+		if (!item.path || keys[item.path] || !isUploadableDeliverableImage(item.name || item.path)) continue;
+		const cacheKey = `${baseUrl}\0${appId}\0input\0${item.path}`;
+		const cached = feishuImageKeyCache.get(cacheKey);
+		if (cached) {
+			keys[item.path] = cached;
+			continue;
+		}
+		try {
+			const bytes = await readFile(item.path);
+			if (bytes.byteLength === 0) continue;
+			const imageKey = await uploadFeishuImage(credentials, bytes, signal, item.name || basename(item.path));
+			if (imageKey) {
+				rememberImageKey(cacheKey, imageKey);
+				keys[item.path] = imageKey;
+			}
+		} catch (error) {
+			console.warn(`[feishu] upload input image failed (${item.name || item.path}):`, error instanceof Error ? error.message : String(error));
+		}
 	}
 	return keys;
 }
 async function prepareFeishuDeliverableMedia(credentials, cardData, signal) {
-	if (!cardData.deliverables) return cardData;
-	const keys = await prepareFeishuVisualMedia(credentials, cardData.deliverables, signal, cardData.feishuImageKeys);
-	return Object.keys(keys).length > 0 ? {
-		...cardData,
-		feishuImageKeys: keys
-	} : cardData;
+	const [outputKeys, inputKeys] = await Promise.all([cardData.deliverables ? prepareFeishuVisualMedia(credentials, cardData.deliverables, signal, cardData.feishuImageKeys) : Promise.resolve(cardData.feishuImageKeys ?? {}), cardData.inputImages?.length ? prepareFeishuInputImages(credentials, cardData.inputImages, signal, cardData.feishuInputImageKeys) : Promise.resolve(cardData.feishuInputImageKeys ?? {})]);
+	const next = { ...cardData };
+	if (Object.keys(outputKeys).length > 0) next.feishuImageKeys = outputKeys;
+	if (Object.keys(inputKeys).length > 0) next.feishuInputImageKeys = inputKeys;
+	return next;
+}
+async function deliverFeishuVideoArtifacts(options) {
+	if (options.signal?.aborted) return;
+	const videos = collectDeliverableVideoFiles(options.pkg);
+	if (videos.length === 0) return;
+	const failures = [];
+	for (const [index, video] of videos.entries()) {
+		if (options.signal?.aborted) return;
+		const fileStat = await statDeliverableAsset(options.pkg.ticketId, video.fileName);
+		if (!fileStat) continue;
+		if (fileStat.size > FEISHU_VIDEO_MAX_BYTES) {
+			const sizeMb = (fileStat.size / 1048576).toFixed(1);
+			failures.push({
+				title: video.title,
+				fileName: video.fileName,
+				reason: `${sizeMb} MB，超过 30 MB 上限`
+			});
+			continue;
+		}
+		const bytes = await readFile(fileStat.fullPath).catch(() => null);
+		if (!bytes || bytes.byteLength === 0) continue;
+		const isMp4 = extname(video.fileName).toLowerCase() === ".mp4";
+		if (isMp4) try {
+			const fileKey = await uploadFeishuFile(options.credentials, {
+				fileName: video.fileName,
+				data: bytes,
+				fileType: "mp4"
+			}, options.signal);
+			const sent = await options.sendMedia(fileKey, `${options.inboxId}:video:${index}`);
+			options.onSent?.(sent.messageId);
+			continue;
+		} catch (error) {
+			if (options.signal?.aborted) return;
+			console.warn(`[feishu] deliverable video media send failed (${video.fileName}), falling back to file:`, error instanceof Error ? error.message : String(error));
+		}
+		try {
+			const fileKey = await uploadFeishuFile(options.credentials, {
+				fileName: video.fileName,
+				data: bytes,
+				fileType: "stream"
+			}, options.signal);
+			const inboxKey = isMp4 ? `${options.inboxId}:video:${index}:file` : `${options.inboxId}:video:${index}`;
+			const sent = await options.sendFile(fileKey, inboxKey);
+			options.onSent?.(sent.messageId);
+		} catch (error) {
+			if (options.signal?.aborted) return;
+			console.warn(`[feishu] deliverable video send failed (${video.fileName}):`, error instanceof Error ? error.message : String(error));
+			failures.push({
+				title: video.title,
+				fileName: video.fileName
+			});
+		}
+	}
+	if (failures.length > 0 && !options.signal?.aborted) {
+		const fallbackText = formatDeliverableVideoFallbackText(failures, options.resultUrl);
+		try {
+			const sent = await options.sendText(fallbackText, `${options.inboxId}:video:fallback`);
+			options.onSent?.(sent.messageId);
+		} catch (error) {
+			console.warn(`[feishu] deliverable video fallback notice failed:`, error instanceof Error ? error.message : String(error));
+		}
+	}
 }
 // src/channel/chat/providers/feishu/names.ts
 const NAME_TTL_MS = 864e5;
@@ -12031,7 +13201,7 @@ function buildFeishuCardCallbackResponse(action, result) {
 				decidedBy: actor,
 				decidedOrigin: "channel",
 				createdAt: (/* @__PURE__ */ new Date()).toISOString()
-			}, actor ? `已允许建单 · 操作人：${actor}` : "已允许建单")
+			}, actor ? `已允许建单 · 操作人：${actor}` : "已允许建单", getFeishuAskImages(action.askId))
 		}
 	};
 	if (result.status === "rejected") return {
@@ -12051,7 +13221,7 @@ function buildFeishuCardCallbackResponse(action, result) {
 				decidedBy: actor,
 				decidedOrigin: "channel",
 				createdAt: (/* @__PURE__ */ new Date()).toISOString()
-			}, actor ? `已忽略建单请求 · 操作人：${actor}` : "已忽略建单请求")
+			}, actor ? `已忽略建单请求 · 操作人：${actor}` : "已忽略建单请求", getFeishuAskImages(action.askId))
 		}
 	};
 	if (action.decision === "ask_dismiss") {
@@ -12078,7 +13248,8 @@ function buildFeishuCardCallbackResponse(action, result) {
 				data: buildFeishuAskClosedCard({
 					question: result.question || "",
 					status: "dismissed",
-					note
+					note,
+					preservedImages: getFeishuAskImages(action.askId)
 				})
 			}
 		};
@@ -12092,7 +13263,7 @@ function buildFeishuCardCallbackResponse(action, result) {
 			},
 			card: {
 				type: "raw",
-				data: buildFeishuAskAnsweredCard(result.question || "", selected, actor)
+				data: buildFeishuAskAnsweredCard(result.question || "", selected, actor, getFeishuAskImages(action.askId))
 			}
 		};
 	}
@@ -12109,7 +13280,7 @@ function buildFeishuCardCallbackResponse(action, result) {
 			},
 			...result.summary ? { card: {
 				type: "raw",
-				data: buildFeishuApprovalDecisionCard(result.summary, statusText)
+				data: buildFeishuApprovalDecisionCard(result.summary, statusText, getFeishuAskImages(action.askId))
 			} } : {}
 		};
 	}
@@ -12192,8 +13363,26 @@ async function sendOutboundRequest(request, credentials, signal) {
 	let msgType;
 	let content;
 	let preparedResultCard = request.resultCard;
+	const fallbackImageKeys = [];
+	const sentImagePaths = [];
+	const collectImageEntries = (keys, labelPrefix) => {
+		const entries = [];
+		for (const [key, imageKey] of Object.entries(keys)) {
+			if (!fallbackImageKeys.includes(imageKey)) fallbackImageKeys.push(imageKey);
+			entries.push({
+				imageKey,
+				caption: labelPrefix ? `${labelPrefix} · ${key.split(/[/\\]/).pop() ?? ""}` : void 0
+			});
+		}
+		return entries;
+	};
 	if (request.kind === "result" && request.resultCard) {
 		preparedResultCard = await prepareFeishuDeliverableMedia(credentials, request.resultCard, signal);
+		if (preparedResultCard.feishuImageKeys) collectImageEntries(preparedResultCard.feishuImageKeys);
+		if (preparedResultCard.feishuInputImageKeys) {
+			collectImageEntries(preparedResultCard.feishuInputImageKeys);
+			for (const path of Object.keys(preparedResultCard.feishuInputImageKeys)) sentImagePaths.push(path);
+		}
 		msgType = "interactive";
 		content = buildFeishuResultCard(preparedResultCard);
 	} else if (request.kind === "repo_add" && request.repoAction) {
@@ -12201,24 +13390,33 @@ async function sendOutboundRequest(request, credentials, signal) {
 		content = buildFeishuRepoAddCard(request.repoAction);
 	} else if (request.kind === "approval" && request.approval) {
 		msgType = "interactive";
-		if (request.visualPackage) {
-			const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
-			content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question, {
-				visualPackage: request.visualPackage,
-				feishuImageKeys: visualImageKeys
-			});
-		} else content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question);
+		const [visualImageKeys, inputImageKeys] = await Promise.all([request.visualPackage ? prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys) : Promise.resolve({}), request.inputImages?.length ? prepareFeishuInputImages(credentials, request.inputImages, signal, request.feishuInputImageKeys) : Promise.resolve({})]);
+		const preserved = [...collectImageEntries(visualImageKeys), ...collectImageEntries(inputImageKeys, "发起附图")];
+		if (preserved.length > 0) rememberFeishuAskImages(request.approval.askId, preserved);
+		for (const path of Object.keys(inputImageKeys)) sentImagePaths.push(path);
+		if (request.visualPackage || Object.keys(inputImageKeys).length > 0) content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question, {
+			visualPackage: request.visualPackage,
+			feishuImageKeys: visualImageKeys,
+			inputImages: request.inputImages,
+			feishuInputImageKeys: inputImageKeys
+		});
+		else content = buildFeishuApprovalCard(request.approval, request.rawMessage || request.approval.question);
 	} else if (request.kind === "ask") {
 		msgType = "interactive";
-		if (request.visualPackage) {
-			const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
-			content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text, void 0, {
-				visualPackage: request.visualPackage,
-				feishuImageKeys: visualImageKeys
-			});
-		} else content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text);
+		const [visualImageKeys, inputImageKeys] = await Promise.all([request.visualPackage ? prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys) : Promise.resolve({}), request.inputImages?.length ? prepareFeishuInputImages(credentials, request.inputImages, signal, request.feishuInputImageKeys) : Promise.resolve({})]);
+		const preserved = [...collectImageEntries(visualImageKeys), ...collectImageEntries(inputImageKeys, "关联发起图片")];
+		if (preserved.length > 0) rememberFeishuAskImages(request.inboxId, preserved);
+		for (const path of Object.keys(inputImageKeys)) sentImagePaths.push(path);
+		if (request.visualPackage || Object.keys(inputImageKeys).length > 0) content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text, void 0, {
+			visualPackage: request.visualPackage,
+			feishuImageKeys: visualImageKeys,
+			inputImages: request.inputImages,
+			feishuInputImageKeys: inputImageKeys
+		});
+		else content = buildFeishuAskCard(request.inboxId, request.rawMessage || request.text);
 	} else if (request.visualPackage) {
 		const visualImageKeys = await prepareFeishuVisualMedia(credentials, request.visualPackage, signal, request.feishuImageKeys);
+		collectImageEntries(visualImageKeys);
 		msgType = "interactive";
 		content = buildFeishuRichReplyCard(request.text, {
 			mentionUserIds: request.mentionUserIds,
@@ -12248,50 +13446,64 @@ async function sendOutboundRequest(request, credentials, signal) {
 			inboxId: inboxKey
 		}, signal);
 	};
+	const sendFallbackImages = async () => {
+		for (const [index, imageKey] of fallbackImageKeys.slice(0, 6).entries()) {
+			if (signal?.aborted) break;
+			try {
+				rememberFeishuOwnMessage((await dispatchOnce("image", { image_key: imageKey }, `${request.inboxId}:img:${index}`)).messageId);
+			} catch (imgError) {
+				console.warn(`[feishu] fallback image send failed (${request.inboxId}#${index}):`, imgError instanceof Error ? imgError.message : String(imgError));
+			}
+		}
+	};
+	let sent;
+	let usedFallback = false;
 	try {
-		const sent = await dispatchOnce(msgType, content, request.inboxId);
+		sent = await dispatchOnce(msgType, content, request.inboxId);
 		rememberFeishuOwnMessage(sent.messageId);
-		return {
-			remoteId: sent.messageId,
-			...sent.threadId ? { platformThreadId: sent.threadId } : {},
-			...sent.rootId ? { rootId: sent.rootId } : {}
-		};
 	} catch (error) {
 		if (msgType === "interactive" && isFeishuCardRejectionError(error)) {
 			console.warn(`[feishu] interactive card rejected (code=${error.feishuCode}, kind=${request.kind}, inbox=${request.inboxId}): ${error.message}`);
 			const { stripped, removed } = stripFormsFromFeishuCard(content);
+			let retried = null;
 			if (removed) try {
-				const retried = await dispatchOnce("interactive", stripped, `${request.inboxId}:noform`);
+				retried = await dispatchOnce("interactive", stripped, `${request.inboxId}:noform`);
 				rememberFeishuOwnMessage(retried.messageId);
-				return {
-					remoteId: retried.messageId,
-					...retried.threadId ? { platformThreadId: retried.threadId } : {},
-					...retried.rootId ? { rootId: retried.rootId } : {}
-				};
 			} catch (retryError) {
 				if (retryError instanceof FeishuApiError) console.warn(`[feishu] stripped interactive card rejected (code=${retryError.feishuCode}, inbox=${request.inboxId}): ${retryError.message}`);
 			}
-			const fallback = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
-			rememberFeishuOwnMessage(fallback.messageId);
-			return {
-				remoteId: fallback.messageId,
-				...fallback.threadId ? { platformThreadId: fallback.threadId } : {},
-				...fallback.rootId ? { rootId: fallback.rootId } : {},
-				usedFallback: true
-			};
-		}
-		if (msgType !== "text" && error instanceof FeishuApiError && error.feishuCode === FEISHU_FORMAT_ERROR_CODE) {
-			const fallback = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
-			rememberFeishuOwnMessage(fallback.messageId);
-			return {
-				remoteId: fallback.messageId,
-				...fallback.threadId ? { platformThreadId: fallback.threadId } : {},
-				...fallback.rootId ? { rootId: fallback.rootId } : {},
-				usedFallback: true
-			};
-		}
-		throw error;
+			if (retried) sent = retried;
+			else {
+				sent = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
+				rememberFeishuOwnMessage(sent.messageId);
+				await sendFallbackImages();
+				usedFallback = true;
+			}
+		} else if (msgType !== "text" && error instanceof FeishuApiError && error.feishuCode === FEISHU_FORMAT_ERROR_CODE) {
+			sent = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
+			rememberFeishuOwnMessage(sent.messageId);
+			await sendFallbackImages();
+			usedFallback = true;
+		} else throw error;
 	}
+	if (request.kind === "result" && request.resultCard?.deliverables) await deliverFeishuVideoArtifacts({
+		credentials,
+		pkg: request.resultCard.deliverables,
+		resultUrl: request.resultCard.resultUrl,
+		inboxId: request.inboxId,
+		sendMedia: (fileKey, inboxKey) => dispatchOnce("media", { file_key: fileKey }, inboxKey),
+		sendFile: (fileKey, inboxKey) => dispatchOnce("file", { file_key: fileKey }, inboxKey),
+		sendText: (text, inboxKey) => dispatchOnce("text", { text }, inboxKey),
+		onSent: (messageId) => rememberFeishuOwnMessage(messageId),
+		signal
+	});
+	return {
+		remoteId: sent.messageId,
+		...sent.threadId ? { platformThreadId: sent.threadId } : {},
+		...sent.rootId ? { rootId: sent.rootId } : {},
+		...sentImagePaths.length > 0 ? { sentImagePaths } : {},
+		...usedFallback ? { usedFallback: true } : {}
+	};
 }
 function sortHistoryChronologically(items) {
 	return [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
@@ -12421,7 +13633,7 @@ const feishuDriver = {
 				await updateFeishuMessage(credentials, messageId, card, signal);
 			},
 			buildApprovalDecisionCard(summary, statusText) {
-				return buildFeishuApprovalDecisionCard(summary, statusText);
+				return buildFeishuApprovalDecisionCard(summary, statusText, getFeishuAskImages(summary.askId));
 			},
 			prepareResultCard(data, credentials, signal) {
 				return prepareFeishuDeliverableMedia(credentials, data, signal);
@@ -12928,7 +14140,7 @@ function collectQqAvailableMergeMethods(repositories) {
 function buildQqResultKeyboard(data) {
 	const mergeButtons = [];
 	const secondaryButtons = [];
-	if (data.status === "ready") {
+	if (data.status === "ready" && data.deliveryMode !== "task") {
 		if (data.repositories.length === 0) {
 			const mergePayload = {
 				t: "result",
@@ -13085,7 +14297,8 @@ function buildQqResultKeyboard(data) {
 	return { content: { rows: combined.length === 0 ? [] : combined.length <= 4 ? [{ buttons: combined }] : [...mergeButtons.length ? [{ buttons: mergeButtons }] : [], ...secondaryButtons.length ? [{ buttons: secondaryButtons }] : []] } };
 }
 function formatQqResultMarkdown(data) {
-	const lines = [`**【${data.status === "ready" ? "结果待验收" : RESULT_STATUS_LABELS[data.status] ?? data.status}】${data.ticketId} · ${data.title}**`];
+	const isTask = data.deliveryMode === "task";
+	const lines = [`**【${data.status === "ready" ? "结果待验收" : data.status === "done" && isTask ? "任务已完成" : RESULT_STATUS_LABELS[data.status] ?? data.status}】${data.ticketId} · ${data.title}**`];
 	if (data.projectName) lines.push(`项目：${data.projectName}`);
 	const pkg = data.deliverables ?? null;
 	const headline = pkg?.headline?.trim() || data.summary.trim().slice(0, 600);
@@ -13110,7 +14323,7 @@ function formatQqResultMarkdown(data) {
 		for (const artifact of urlArtifacts.slice(0, 3)) parts.push(`[${artifact.title}](${artifact.url})`);
 		lines.push("", parts.join(" · "));
 	}
-	if (data.repositories.length > 0) {
+	if (!isTask && data.repositories.length > 0) {
 		lines.push("");
 		for (const repo of data.repositories) {
 			const status = REPO_STATUS_LABELS[repo.status] ?? repo.status;
@@ -13121,7 +14334,8 @@ function formatQqResultMarkdown(data) {
 	}
 	lines.push("");
 	lines.push(isAbsoluteHttpUrl(data.resultUrl) ? `[查看完整结果](${data.resultUrl})` : `结果页：\`${data.resultUrl}\``);
-	if (data.status === "ready") lines.push("> 可点击下方按钮操作，或回复「合入」「拒绝：<原因>」「放弃」。");
+	if (data.status === "ready" && !isTask) lines.push("> 可点击下方按钮操作，或回复「合入」「拒绝：<原因>」「放弃」。");
+	else if (data.status === "done" && isTask) lines.push("> 如需补充修改或继续处理，可回复「修改：<你的意见>」。");
 	return lines.join("\n");
 }
 function formatQqResultFallbackText(data) {
@@ -13667,6 +14881,7 @@ const TOKEN_TIMEOUT_MS = 1e4;
 const CONNECT_READY_TIMEOUT_MS = 3e4;
 const DEFAULT_TOKEN_BASE_URL = "https://bots.qq.com";
 const QQ_ADMIN_ID_RE = /^[0-9a-f]{32}$/i;
+const QQ_VIDEO_MAX_BYTES = 104857600;
 const QQ_GONE_CODES = /* @__PURE__ */ new Set([
 	304003,
 	304004,
@@ -13677,6 +14892,7 @@ const msgIdCache = new MsgIdCache();
 const replyLimiter = new ReplyLimiter();
 const ownMessageIds = /* @__PURE__ */ new Set();
 const refStore = new MemoryRefIndexStore(500);
+const markdownRejectedApps = /* @__PURE__ */ new Set();
 function addOwnMessageId(id) {
 	const trimmed = id?.trim();
 	if (!trimmed || ownMessageIds.has(trimmed)) return;
@@ -13793,6 +15009,15 @@ async function sendWithBotInner(bot, appId, request, signal) {
 	});
 	const { target, extra } = toSdkReplyTarget(resolved);
 	async function sendMarkdownWithFallback(markdownContent, keyboard, fallbackText) {
+		if (markdownRejectedApps.has(appId)) return {
+			...recordOutboundMessage(await bot.send({
+				target,
+				msgType: MsgType.TEXT,
+				content: sanitizeQqPlainText(fallbackText),
+				...extra ? { extra } : {}
+			}), appId, fallbackText),
+			usedFallback: true
+		};
 		try {
 			return recordOutboundMessage(await bot.send({
 				target,
@@ -13804,6 +15029,7 @@ async function sendWithBotInner(bot, appId, request, signal) {
 		} catch (error) {
 			signal?.throwIfAborted();
 			if (!shouldFallbackApprovalToText(error)) throw error;
+			markdownRejectedApps.add(appId);
 			const retry = toSdkReplyTarget(resolveReplyTarget({
 				scope: qqScope,
 				targetId: request.chatId,
@@ -13822,42 +15048,219 @@ async function sendWithBotInner(bot, appId, request, signal) {
 			};
 		}
 	}
-	async function sendVisualImages(pkg) {
-		if (!pkg) return;
-		const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2);
-		for (const fileName of imageFiles) {
-			if (signal?.aborted) break;
-			const imgResolved = resolveReplyTarget({
+	async function sendQuotaSafeImage(options) {
+		if (signal?.aborted) return [];
+		const inputList = (options.inputImages ?? []).filter((item) => Boolean(item.path));
+		const outputList = (options.outputImages ?? []).filter((item) => Boolean(item.path));
+		const pkgVisualFiles = options.pkg ? collectDeliverableImageFiles(options.pkg, 4, { includeExportedImage: false }) : [];
+		const exportedFile = options.pkg?.exportedImage?.fileName;
+		const totalRealImages = inputList.length + Math.max(outputList.length, pkgVisualFiles.length);
+		if (totalRealImages === 0 && !exportedFile) return [];
+		const imgResolved = resolveReplyTarget({
+			scope: qqScope,
+			targetId: request.chatId,
+			explicitMsgId: request.replyToMessageId,
+			cache: msgIdCache,
+			limiter: replyLimiter
+		});
+		if (imgResolved.mode !== "passive") {
+			console.warn(`[qq] passive reply budget exhausted for ${request.chatId}, skipped image delivery`);
+			return [];
+		}
+		const sendBytes = async (bytes, label, recordPath) => {
+			try {
+				const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+				const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer });
+				if (sentImg.message) recordOutboundMessage(sentImg.message, appId, label);
+				return recordPath ? [recordPath] : [];
+			} catch (err) {
+				console.warn(`[qq] sendImage failed (${label}):`, err instanceof Error ? err.message : String(err));
+				return [];
+			}
+		};
+		if (totalRealImages === 1) {
+			if (outputList.length === 1) {
+				const bytes = await readFile(outputList[0].path).catch(() => null);
+				if (bytes?.byteLength) return sendBytes(bytes, outputList[0].name || "output.png", outputList[0].path);
+			} else if (pkgVisualFiles.length === 1 && options.pkg) {
+				const asset = await readDeliverableAsset(options.pkg.ticketId, pkgVisualFiles[0]);
+				if (asset?.bytes.byteLength) return sendBytes(asset.bytes, asset.fileName);
+			} else if (inputList.length === 1) {
+				const bytes = await readFile(inputList[0].path).catch(() => null);
+				if (bytes?.byteLength) return sendBytes(bytes, inputList[0].name || "input.png", inputList[0].path);
+			}
+		}
+		if (totalRealImages >= 2) {
+			const compositeDir = join(DSH_ARTIFACTS_HOME, "_composite");
+			await mkdir(compositeDir, { recursive: true }).catch(() => void 0);
+			const compositePath = join(compositeDir, `qq-${randomUUID().slice(0, 12)}.png`);
+			try {
+				if (await renderCompositeSummaryImage({
+					ticketId: options.ticketId,
+					title: options.title,
+					projectName: options.projectName,
+					deliveryMode: options.deliveryMode,
+					badgeText: options.badgeText,
+					headline: options.headline,
+					highlights: options.highlights,
+					inputImages: inputList.map((item) => ({
+						path: item.path,
+						label: item.caption || item.name
+					})),
+					outputImages: outputList.map((item) => ({
+						path: item.path,
+						label: item.caption || item.name
+					}))
+				}, compositePath)) {
+					const bytes = await readFile(compositePath).catch(() => null);
+					if (bytes?.byteLength) return await sendBytes(bytes, "composite-summary.png");
+				}
+			} finally {
+				await rm(compositePath, { force: true }).catch(() => void 0);
+			}
+		}
+		if (outputList[0]) {
+			const bytes = await readFile(outputList[0].path).catch(() => null);
+			if (bytes?.byteLength) return sendBytes(bytes, outputList[0].name || "output.png", outputList[0].path);
+		}
+		if (pkgVisualFiles[0] && options.pkg) {
+			const asset = await readDeliverableAsset(options.pkg.ticketId, pkgVisualFiles[0]);
+			if (asset?.bytes.byteLength) return sendBytes(asset.bytes, asset.fileName);
+		}
+		if (exportedFile && options.pkg) {
+			const asset = await readDeliverableAsset(options.pkg.ticketId, exportedFile);
+			if (asset?.bytes.byteLength) return sendBytes(asset.bytes, asset.fileName);
+		}
+		if (inputList[0]) {
+			const bytes = await readFile(inputList[0].path).catch(() => null);
+			if (bytes?.byteLength) return sendBytes(bytes, inputList[0].name || "input.png", inputList[0].path);
+		}
+		return [];
+	}
+	async function sendDeliverableVideos(pkg, resultUrl) {
+		if (signal?.aborted) return;
+		const videos = collectDeliverableVideoFiles(pkg);
+		if (videos.length === 0) return;
+		const failures = [];
+		for (const video of videos) {
+			if (signal?.aborted) return;
+			const fileStat = await statDeliverableAsset(pkg.ticketId, video.fileName);
+			if (!fileStat) continue;
+			if (fileStat.size > QQ_VIDEO_MAX_BYTES) {
+				const sizeMb = (fileStat.size / 1048576).toFixed(1);
+				failures.push({
+					title: video.title,
+					fileName: video.fileName,
+					reason: `${sizeMb} MB，超过 100 MB 上限`
+				});
+				continue;
+			}
+			const videoTarget = toSdkReplyTarget(resolveReplyTarget({
 				scope: qqScope,
 				targetId: request.chatId,
 				explicitMsgId: request.replyToMessageId,
 				cache: msgIdCache,
 				limiter: replyLimiter
-			});
-			if (imgResolved.mode !== "passive") break;
-			const file = await readDeliverableAsset(pkg.ticketId, fileName);
-			if (!file || file.bytes.byteLength === 0) continue;
+			})).target;
+			const ext = extname(video.fileName).toLowerCase();
 			try {
-				const sentImg = await bot.sendImage(toSdkReplyTarget(imgResolved).target, { buffer: file.bytes });
-				if (sentImg.message) recordOutboundMessage(sentImg.message, appId, fileName);
-			} catch {}
+				const sentMedia = ext === ".mp4" ? await bot.sendVideo(videoTarget, { localPath: fileStat.fullPath }) : await bot.sendFile(videoTarget, { localPath: fileStat.fullPath }, { fileName: video.fileName });
+				if (sentMedia.message) recordOutboundMessage(sentMedia.message, appId, video.title || video.fileName);
+			} catch (err) {
+				if (ext === ".mp4" && err instanceof ApiError && err.httpStatus >= 400 && err.httpStatus < 500 && err.httpStatus !== 401 && err.httpStatus !== 429 && !isQqGoneError(err)) try {
+					const fallbackMedia = await bot.sendFile(videoTarget, { localPath: fileStat.fullPath }, { fileName: video.fileName });
+					if (fallbackMedia.message) recordOutboundMessage(fallbackMedia.message, appId, video.title || video.fileName);
+					continue;
+				} catch (fileErr) {
+					console.warn(`[qq] sendFile video fallback failed (${video.fileName}):`, fileErr instanceof Error ? fileErr.message : String(fileErr));
+				}
+				else console.warn(`[qq] deliverable video send failed (${video.fileName}):`, err instanceof Error ? err.message : String(err));
+				failures.push({
+					title: video.title,
+					fileName: video.fileName
+				});
+			}
+		}
+		if (failures.length > 0 && !signal?.aborted) {
+			const fallbackTarget = toSdkReplyTarget(resolveReplyTarget({
+				scope: qqScope,
+				targetId: request.chatId,
+				explicitMsgId: request.replyToMessageId,
+				cache: msgIdCache,
+				limiter: replyLimiter
+			}));
+			const fallbackText = sanitizeQqPlainText(formatDeliverableVideoFallbackText(failures, resultUrl));
+			try {
+				recordOutboundMessage(await bot.send({
+					target: fallbackTarget.target,
+					msgType: MsgType.TEXT,
+					content: fallbackText,
+					...fallbackTarget.extra ? { extra: fallbackTarget.extra } : {}
+				}), appId, fallbackText);
+			} catch (err) {
+				console.warn("[qq] deliverable video fallback notice failed:", err instanceof Error ? err.message : String(err));
+			}
 		}
 	}
 	if (request.kind === "result" && request.resultCard) {
 		const primary = await sendMarkdownWithFallback(formatQqResultMarkdown(request.resultCard), buildQqResultKeyboard(request.resultCard), formatQqResultFallbackText(request.resultCard));
-		if (request.resultCard.deliverables) await sendVisualImages(request.resultCard.deliverables);
-		return primary;
+		const sentImagePaths = await sendQuotaSafeImage({
+			ticketId: request.resultCard.ticketId,
+			title: request.resultCard.title,
+			projectName: request.resultCard.projectName,
+			deliveryMode: request.resultCard.deliveryMode,
+			headline: request.resultCard.deliverables?.headline || request.resultCard.summary || request.resultCard.title,
+			highlights: request.resultCard.deliverables?.highlights,
+			pkg: request.resultCard.deliverables,
+			inputImages: request.resultCard.inputImages,
+			outputImages: request.resultCard.outputImages
+		});
+		if (request.resultCard.deliverables) await sendDeliverableVideos(request.resultCard.deliverables, request.resultCard.resultUrl);
+		return sentImagePaths.length > 0 ? {
+			...primary,
+			sentImagePaths
+		} : primary;
 	}
 	if (request.kind === "repo_add" && request.repoAction) return sendMarkdownWithFallback(formatQqRepoAddMarkdown(request.repoAction), buildQqRepoAddKeyboard(request.repoAction), formatQqRepoAddFallbackText(request.repoAction));
 	if (request.kind === "approval" && request.approval) {
 		const primary = await sendMarkdownWithFallback(formatQqApprovalMarkdown(request.approval, request.rawMessage || request.text, request.visualPackage), buildQqApprovalKeyboard(request.approval), formatQqApprovalFallbackText(request.approval, request.rawMessage || request.text, request.visualPackage));
-		if (request.visualPackage) await sendVisualImages(request.visualPackage);
-		return primary;
+		const sentImagePaths = await sendQuotaSafeImage({
+			ticketId: request.approval.askId,
+			title: request.approval.title || "建单确认",
+			badgeText: "建单确认",
+			headline: request.approval.summary || request.rawMessage || request.text,
+			highlights: request.visualPackage?.highlights,
+			pkg: request.visualPackage,
+			inputImages: request.inputImages
+		});
+		return sentImagePaths.length > 0 ? {
+			...primary,
+			sentImagePaths
+		} : primary;
 	}
-	if (request.visualPackage) {
-		const primary = await sendMarkdownWithFallback(formatQqVisualMarkdown(request.text, request.visualPackage), { content: { rows: [] } }, formatQqVisualFallbackText(request.text, request.visualPackage));
-		await sendVisualImages(request.visualPackage);
-		return primary;
+	if (request.visualPackage || request.inputImages?.length) {
+		const resolvedPrimary = await (request.visualPackage ? await sendMarkdownWithFallback(formatQqVisualMarkdown(request.text, request.visualPackage), { content: { rows: [] } }, formatQqVisualFallbackText(request.text, request.visualPackage)) : (() => {
+			const content = sanitizeQqPlainText(request.text);
+			return bot.send({
+				target,
+				msgType: MsgType.TEXT,
+				content,
+				...extra ? { extra } : {}
+			}).then((response) => recordOutboundMessage(response, appId, content));
+		})());
+		const sentImagePaths = await sendQuotaSafeImage({
+			ticketId: request.inboxId,
+			title: request.visualPackage?.headline || "附图通知",
+			badgeText: "附图详情",
+			headline: request.visualPackage?.headline || request.text,
+			highlights: request.visualPackage?.highlights,
+			pkg: request.visualPackage,
+			inputImages: request.inputImages
+		});
+		return sentImagePaths.length > 0 ? {
+			...resolvedPrimary,
+			sentImagePaths
+		} : resolvedPrimary;
 	}
 	const content = sanitizeQqPlainText(request.text);
 	return recordOutboundMessage(await bot.send({
@@ -14745,6 +16148,7 @@ var WechatStateStore = class {
 // src/channel/chat/providers/wechat/driver.ts
 const DEFAULT_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com";
 const OWN_MESSAGE_ID_LIMIT = 256;
+const WECHAT_VIDEO_MAX_BYTES = 104857600;
 function resolveBaseUrl(credentials) {
 	return credentials.domain?.trim().replace(/\/+$/, "") || DEFAULT_ILINK_BASE_URL;
 }
@@ -14784,6 +16188,19 @@ function isWechatSessionExpiredError(error) {
 }
 function isWechatGoneError(_error) {
 	return false;
+}
+async function sendAsWechatFile(bot, userId, bytes, fileName) {
+	const uploaded = await bot.upload({
+		data: bytes,
+		userId,
+		mediaType: MediaType.FILE
+	});
+	const payload = bot.createMessage(userId).file({
+		media: uploaded.media,
+		fileName,
+		size: bytes.length
+	}).build();
+	return bot.sendRaw(payload);
 }
 function createWechatDriver(options) {
 	const stateStore = new WechatStateStore({
@@ -14829,16 +16246,92 @@ function createWechatDriver(options) {
 		await bot.contextStore?.load();
 		return bot;
 	}
-	async function deliverWechatVisualMedia(bot, userId, pkg, signal) {
-		if (!pkg) return;
-		const imageFiles = collectNonCardDeliverableImageFiles(pkg, 2);
-		for (const fileName of imageFiles) {
-			if (signal?.aborted) return;
-			const file = await readDeliverableAsset(pkg.ticketId, fileName);
-			if (!file || file.bytes.byteLength === 0) continue;
+	async function deliverWechatVisualMedia(bot, userId, pkg, inputImages, signal) {
+		const sentPaths = [];
+		let failedCount = 0;
+		if (pkg) {
+			const imageFiles = collectNonCardDeliverableImageFiles(pkg, 3);
+			for (const fileName of imageFiles) {
+				if (signal?.aborted) return {
+					sentPaths,
+					failedCount
+				};
+				const file = await readDeliverableAsset(pkg.ticketId, fileName);
+				if (!file || file.bytes.byteLength === 0) continue;
+				try {
+					addOwnMessageId((await bot.send(userId, { image: file.bytes })).messageId);
+				} catch (err) {
+					failedCount++;
+					console.warn(`[wechat] deliverable image send failed (${fileName}):`, err instanceof Error ? err.message : String(err));
+				}
+			}
+		}
+		for (const img of (inputImages ?? []).slice(0, 2)) {
+			if (signal?.aborted) return {
+				sentPaths,
+				failedCount
+			};
+			if (!img.path) continue;
+			const bytes = await readFile(img.path).catch(() => null);
+			if (!bytes || bytes.byteLength === 0) continue;
 			try {
-				addOwnMessageId((await bot.send(userId, { image: file.bytes })).messageId);
-			} catch {}
+				addOwnMessageId((await bot.send(userId, { image: bytes })).messageId);
+				sentPaths.push(img.path);
+			} catch (err) {
+				failedCount++;
+				console.warn(`[wechat] input image send failed (${img.name || img.path}):`, err instanceof Error ? err.message : String(err));
+			}
+		}
+		return {
+			sentPaths,
+			failedCount
+		};
+	}
+	async function deliverWechatVideoArtifacts(bot, userId, pkg, resultUrl, signal) {
+		if (signal?.aborted) return;
+		const videos = collectDeliverableVideoFiles(pkg);
+		if (videos.length === 0) return;
+		const failures = [];
+		for (const video of videos) {
+			if (signal?.aborted) return;
+			const fileStat = await statDeliverableAsset(pkg.ticketId, video.fileName);
+			if (!fileStat) continue;
+			if (fileStat.size > WECHAT_VIDEO_MAX_BYTES) {
+				const sizeMb = (fileStat.size / 1048576).toFixed(1);
+				failures.push({
+					title: video.title,
+					fileName: video.fileName,
+					reason: `${sizeMb} MB，超过 100 MB 上限`
+				});
+				continue;
+			}
+			const bytes = await readFile(fileStat.fullPath).catch(() => null);
+			if (!bytes || bytes.byteLength === 0) continue;
+			if (extname(video.fileName).toLowerCase() === ".mp4") try {
+				addOwnMessageId((await bot.send(userId, { video: bytes })).messageId);
+				continue;
+			} catch (err) {
+				if (signal?.aborted) return;
+				console.warn(`[wechat] deliverable video send failed (${video.fileName}), falling back to file:`, err instanceof Error ? err.message : String(err));
+			}
+			try {
+				addOwnMessageId((await sendAsWechatFile(bot, userId, bytes, video.fileName)).messageId);
+			} catch (err) {
+				if (signal?.aborted) return;
+				console.warn(`[wechat] deliverable video file send failed (${video.fileName}):`, err instanceof Error ? err.message : String(err));
+				failures.push({
+					title: video.title,
+					fileName: video.fileName
+				});
+			}
+		}
+		if (failures.length > 0 && !signal?.aborted) {
+			const fallbackText = formatDeliverableVideoFallbackText(failures, resultUrl);
+			try {
+				addOwnMessageId((await bot.send(userId, fallbackText)).messageId);
+			} catch (err) {
+				console.warn("[wechat] deliverable video fallback notice failed:", err instanceof Error ? err.message : String(err));
+			}
 		}
 	}
 	async function sendTextWithBot(bot, request, signal) {
@@ -14853,9 +16346,19 @@ function createWechatDriver(options) {
 			const remoteId = (await bot.send(request.chatId, text)).messageId?.trim() || `wechat:${randomUUID()}`;
 			addOwnMessageId(remoteId);
 			const mediaPkg = request.kind === "result" ? request.resultCard?.deliverables : request.visualPackage;
-			if (mediaPkg) await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, signal).catch(() => void 0);
+			const inputImages = request.kind === "result" ? request.resultCard?.inputImages : request.inputImages;
+			let sentImagePaths = [];
+			if (mediaPkg || inputImages?.length) {
+				const outcome = await deliverWechatVisualMedia(bot, request.chatId, mediaPkg, inputImages, signal);
+				sentImagePaths = outcome.sentPaths;
+				if (outcome.failedCount > 0 && request.resultCard?.resultUrl) await bot.send(request.chatId, `部分图片（${outcome.failedCount} 张）发送失败，请前往结果页查看：${request.resultCard.resultUrl}`).catch(() => void 0);
+			}
+			if (request.kind === "result" && request.resultCard?.deliverables) await deliverWechatVideoArtifacts(bot, request.chatId, request.resultCard.deliverables, request.resultCard.resultUrl, signal);
 			bot.stopTyping(request.chatId).catch(() => void 0);
-			return { remoteId };
+			return {
+				remoteId,
+				...sentImagePaths.length > 0 ? { sentImagePaths } : {}
+			};
 		} catch (error) {
 			if (isWechatSessionExpiredError(error)) activeRuntime?.markSessionExpired();
 			throw formatWechatSendError(error);
@@ -14923,7 +16426,13 @@ function createWechatDriver(options) {
 				signal?.throwIfAborted();
 				const descriptor = decodeWechatMediaKey(attachment.fileKey);
 				if (!descriptor) throw new Error("wechat_attachment_descriptor_missing");
-				const buffer = await downloader.download(descriptor.media, descriptor.aeskey);
+				const downloadPromise = downloader.download(descriptor.media, descriptor.aeskey);
+				const buffer = signal ? await Promise.race([downloadPromise, new Promise((_resolve, reject) => {
+					const onAbort = () => reject(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("attachment_timeout"));
+					if (signal.aborted) onAbort();
+					else signal.addEventListener("abort", onAbort, { once: true });
+				})]) : await downloadPromise;
+				if (buffer.byteLength > 10485760) throw new Error("attachment_too_large");
 				return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 			} },
 			proactive: {
@@ -15173,12 +16682,12 @@ const modelCatalog = defineService({ async list() {
 // src/service/memory.types.ts
 const DEFAULT_MEMORY_LIMITS = {
 	maxEntries: 40,
-	maxEntryChars: 200,
+	maxEntryChars: 500,
 	maxTotalChars: 8e3
 };
 const MEMORY_LIMIT_BOUNDS = {
 	maxEntries: [5, 200],
-	maxEntryChars: [50, 500],
+	maxEntryChars: [50, 1e3],
 	maxTotalChars: [1e3, 32e3]
 };
 // src/storage/index.ts
@@ -15234,6 +16743,7 @@ const defaults = {
 	autoMergeMaxLines: 200,
 	autoArchiveWorkers: false,
 	inboxPush: true,
+	uiVideoDemo: false,
 	deliveryMaxAttempts: 3,
 	deliveryRetryCeilingSeconds: 60,
 	collectIntervalSeconds: 60,
@@ -15260,6 +16770,10 @@ let cachedPublicBaseUrl = null;
 const setting = defineService({
 	publicBaseUrl() {
 		return cachedPublicBaseUrl;
+	},
+	resolveUiVideoDemo(projectRow, current) {
+		if (projectRow?.uiVideoDemo === null || projectRow?.uiVideoDemo === void 0) return current.uiVideoDemo;
+		return Boolean(projectRow.uiVideoDemo);
 	},
 	async load() {
 		const value = await storage.getItem("setting.json");
@@ -15326,7 +16840,7 @@ function valid(value, allowEmpty = false) {
 	if (!allowEmpty && entries.length === 0) return false;
 	return entries.every(([key, entry]) => {
 		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
-		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush") return typeof entry === "boolean";
+		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush" || key === "uiVideoDemo") return typeof entry === "boolean";
 		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
 		if (key === "defaultModel") return validDefaultModel(entry);
 		if (key === "models") return validModels(entry, allowEmpty);
@@ -17479,6 +18993,7 @@ const chat = defineService({
 			const resolvedThreadId = msg.threadId ?? notifyRun?.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
 			const rawSenderName = msg.senderName || msg.senderId;
 			const resolvedSenderName = !msg.isBot && (!msg.senderName || msg.senderName === msg.senderId || isOpaqueIdentifier(msg.senderName)) ? resolvedMsgUserNames.get(msg.senderId) ?? rawSenderName : rawSenderName;
+			const imageUrls = msg.imagePaths?.map((filePath) => chatUploadUrlFromPath(filePath)).filter((url) => Boolean(url));
 			return {
 				messageId: msg.messageId,
 				senderId: msg.senderId,
@@ -17489,6 +19004,7 @@ const chat = defineService({
 				status,
 				...msg.kind ? { kind: msg.kind } : {},
 				...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+				...imageUrls?.length ? { imageUrls } : {},
 				...msg.attachments?.length ? { attachments: msg.attachments } : {},
 				...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
 				...msg.rootId ? { rootId: msg.rootId } : {},
@@ -17934,7 +19450,26 @@ const chat = defineService({
 // src/service/admission.ts
 const CLOSED_TICKET_STATUS = /* @__PURE__ */ new Set(["done", "cancelled"]);
 async function isChannelAdministrator(channelId, name) {
-	return administrator.isAdministrator(channelId, name);
+	if (await administrator.isAdministrator(channelId, name)) return true;
+	const raw = name?.trim();
+	if (!raw || !isChatChannelId(channelId)) return false;
+	const target = raw.toLowerCase();
+	const [config, adminIdentities, members] = await Promise.all([
+		chat.loadConfig(channelId).catch(() => null),
+		administrator.identities(channelId),
+		readChatKnownMembers(channelId).catch(() => [])
+	]);
+	const adminAccounts = new Set(adminIdentities.map((item) => item.trim().toLowerCase()).filter(Boolean));
+	const adminUserIds = new Set(adminAccounts);
+	for (const binding of config?.access.bindings ?? []) {
+		if (!adminAccounts.has(binding.account.trim().toLowerCase())) continue;
+		for (const userId of binding.userIds) {
+			const normalized = userId.trim().toLowerCase();
+			if (normalized) adminUserIds.add(normalized);
+		}
+	}
+	if (adminUserIds.has(target)) return true;
+	return members.some((member) => member.senderName.trim().toLowerCase() === target && adminUserIds.has(member.senderId.trim().toLowerCase()));
 }
 async function ownAccount(trigger) {
 	const name = (trigger.actorName ?? "").toLowerCase();
@@ -18058,6 +19593,7 @@ async function latestTriggerStrength(threadIds, triggerId) {
 const waitersByAskId = /* @__PURE__ */ new Map();
 const waitersByScope = /* @__PURE__ */ new Map();
 const waitersBySession = /* @__PURE__ */ new Map();
+const resolvedInProcess = /* @__PURE__ */ new Set();
 function addToIndex(map, key, waiter) {
 	let set = map.get(key);
 	if (!set) {
@@ -18103,11 +19639,14 @@ const askWait = defineService({
 			askId: params.askId,
 			reason: existing.answer?.trim() || "提问已关闭/忽略"
 		};
-		if (existing.answer?.trim()) return {
-			status: "answered",
-			askId: params.askId,
-			answer: existing.answer.trim()
-		};
+		if (existing.answer?.trim()) {
+			resolvedInProcess.add(params.askId);
+			return {
+				status: "answered",
+				askId: params.askId,
+				answer: existing.answer.trim()
+			};
+		}
 		if (!isOpenAsk(existing)) return {
 			status: "interrupted",
 			askId: params.askId,
@@ -18174,6 +19713,7 @@ const askWait = defineService({
 	resolveAnswered(askId, answer) {
 		const set = waitersByAskId.get(askId);
 		if (!set || set.size === 0) return false;
+		resolvedInProcess.add(askId);
 		const list = [...set];
 		for (const waiter of list) settle(waiter, {
 			status: "answered",
@@ -18181,6 +19721,12 @@ const askWait = defineService({
 			answer
 		});
 		return true;
+	},
+	markResolvedInProcess(askId) {
+		resolvedInProcess.add(askId);
+	},
+	wasResolvedInProcess(askId) {
+		return resolvedInProcess.has(askId);
 	},
 	resolveDismissed(askId, reason = "提问已关闭/忽略") {
 		const set = waitersByAskId.get(askId);
@@ -19435,6 +20981,9 @@ const sources = {
 };
 let triggerCursor = 0;
 let mailCursor = 0;
+function matchesMainAgentScope(rowMainAgentId, scopeMainAgentId) {
+	return (rowMainAgentId?.trim() || "default") === (scopeMainAgentId?.trim() || "default");
+}
 const references = defineService({
 	scope(identity) {
 		if (identity.role === "reception") return {
@@ -19452,18 +21001,40 @@ const references = defineService({
 		return null;
 	},
 	async load(identity) {
-		const { threads, triggers, projects, workers, mail, pending } = await db.reference.listCandidates(triggerCursor, mailCursor);
+		const { threads, triggers, projects, workers, mail, pending, recentMail } = await db.reference.listCandidates(triggerCursor, mailCursor);
 		const linked = identity?.role === "worker" && identity.ticketId ? new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map((link) => link.threadId)) : /* @__PURE__ */ new Set();
 		const hidden = /* @__PURE__ */ new Set();
 		const chats = /* @__PURE__ */ new Set();
 		const scope = identity && references.scope(identity);
-		const owned = new Set(pending.filter((row) => scope && db.inbox.owns({
-			...row,
-			type: roles$2[row.type],
-			origin: roles$2[row.origin]
-		}, scope)).map((row) => row.id));
+		const accessible = /* @__PURE__ */ new Set();
+		for (const row of [...pending, ...recentMail]) {
+			const normalized = {
+				...row,
+				type: roles$2[row.type],
+				origin: roles$2[row.origin]
+			};
+			if (!identity) {
+				accessible.add(row.id);
+				continue;
+			}
+			if (identity.role === "worker") {
+				if (normalized.origin === "worker" && row.workerId === identity.workerId) accessible.add(row.id);
+				continue;
+			}
+			if (!scope) continue;
+			if (db.inbox.owns(normalized, scope)) {
+				accessible.add(row.id);
+				continue;
+			}
+			const sameScope = scope.type === "manager" ? row.projectId === scope.projectId : matchesMainAgentScope(row.mainAgentId, scope.mainAgentId);
+			if (normalized.origin === scope.type && sameScope) {
+				accessible.add(row.id);
+				continue;
+			}
+			if ((scope.type === "reception" || scope.type === "orchestrator") && normalized.type === "user" && row.kind === "ask" && sameScope) accessible.add(row.id);
+		}
 		const refs = new ShortIds(history, (kind, id) => {
-			if (kind === "i") return !identity || owned.has(id);
+			if (kind === "i") return !identity || accessible.has(id);
 			if (kind === "tr" || kind === "m") return !hidden.has(sources[kind].get(id) ?? "");
 			return true;
 		});
@@ -19499,6 +21070,18 @@ const references = defineService({
 		return refs;
 	}
 });
+// src/utils/branch.ts
+/**
+* 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
+* 标题本身没有可用的 ASCII 时用任务号的短摘要兜底。
+* PR 归哪张票只看会话证据，分支名不参与匹配。
+*/
+function worktreeBranch(title, ticketId) {
+	const slug = title.normalize("NFKD").replace(/[\u0300-\u036F]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "");
+	if (slug.length >= 3) return `dsh/${slug}`;
+	const digest = createHash("sha256").update(ticketId).digest("hex").slice(0, 6);
+	return `dsh/${slug ? `${slug}-${digest}` : `task-${digest}`}`;
+}
 // src/utils/remove-tree.ts
 function isMissing(error) {
 	return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -19703,7 +21286,7 @@ const worktree = defineService({
 		const entries = [];
 		for (const repo of repos) {
 			controller$2.signal.throwIfAborted();
-			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch);
+			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? "");
 			entries.push(prepared);
 		}
 		return {
@@ -19776,11 +21359,11 @@ const worktree = defineService({
 		return worktree.removeRepoWorktree(directory, target);
 	})
 });
-async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch) {
+async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "") {
 	const root = await realpath(repo.directory);
 	const targetPath = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : ticketRepoWorktreeDir(ticketId, repo.slug);
 	const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
-	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || ticketBranch(ticketId);
+	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId);
 	return serializeRepo(root, async () => {
 		controller$2.signal.throwIfAborted();
 		await mkdir(dirname(targetPath), { recursive: true });
@@ -20095,6 +21678,7 @@ async function readOriginFromConfig(configPath) {
 	return originUrl;
 }
 // src/service/repository.ts
+const ensuringDefaultWorkspace = /* @__PURE__ */ new Map();
 function validateDisplayName(value, fallback) {
 	const name = (value ?? fallback).trim();
 	if (!name || name.length > 200 || [...name].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) throw new Error("invalid_repository_name");
@@ -20153,12 +21737,20 @@ function normalizeRemoteUrl(raw, gitlabHost) {
 	if (!trimmed) return null;
 	return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed;
 }
+async function findRepositoryByNormalizedRemote(remoteUrl, gitlabHost) {
+	const target = remoteUrl.toLowerCase();
+	return (await db.repository.listAll()).find((repo) => {
+		const normalized = normalizeRemoteUrl(repo.remoteUrl, gitlabHost);
+		return Boolean(normalized && normalized.toLowerCase() === target);
+	});
+}
 async function persistCreatedRepository(input) {
 	const now = (/* @__PURE__ */ new Date()).toISOString();
+	const shouldRegister = input.registerWorkspace !== false;
 	const existingByDir = await db.repository.findByDirectory(input.directory);
 	if (existingByDir) {
 		if (existingByDir.projectId !== input.projectId) throw new Error("repository_already_registered");
-		const workspaceId = existingByDir.workspaceId ?? await registerWorkspaceIfAvailable(input.directory, input.name);
+		const workspaceId = existingByDir.workspaceId ?? (shouldRegister ? await registerWorkspaceIfAvailable(input.directory, input.name) : null);
 		return await db.repository.save(existingByDir.id, {
 			name: input.name,
 			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
@@ -20214,7 +21806,7 @@ async function persistCreatedRepository(input) {
 			});
 		}
 	}
-	if (!created.workspaceId) {
+	if (shouldRegister && !created.workspaceId) {
 		const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name);
 		if (workspaceId) {
 			const withWorkspace = await db.repository.save(created.id, {
@@ -20251,10 +21843,13 @@ const repository = defineService({
 			};
 		}
 		const gitlabHost = await gitlabChannelHost$1();
+		const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
+		if (!input.projectId?.trim() && remoteUrl) {
+			if (await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)) throw new Error("repository_remote_already_registered");
+		}
 		const repoName = validateDisplayName(input.name, basename(facts.directory));
 		const project = await resolveOrCreateProject(input, repoName);
 		const slug = await allocateSlug(project.id, input.slug || repoName);
-		const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
 		const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
 		return {
 			project,
@@ -20273,7 +21868,12 @@ const repository = defineService({
 		const rawUrl = input.url?.trim();
 		if (!rawUrl) throw new Error("invalid_repository_remote");
 		const gitlabHost = await gitlabChannelHost$1();
-		const fallbackName = (/^file:\/\//i.test(rawUrl) ? null : parseCloneRemote(rawUrl, gitlabHost))?.name ?? basename(rawUrl.replace(/\.git$/i, ""));
+		const isFileUrl = /^file:\/\//i.test(rawUrl);
+		const normalizedInputRemote = isFileUrl ? null : normalizeRemoteUrl(rawUrl, gitlabHost);
+		if (normalizedInputRemote) {
+			if (await findRepositoryByNormalizedRemote(normalizedInputRemote, gitlabHost)) throw new Error("repository_remote_already_registered");
+		}
+		const fallbackName = (isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost))?.name ?? basename(rawUrl.replace(/\.git$/i, ""));
 		const repoName = validateDisplayName(input.name, fallbackName);
 		const project = await resolveOrCreateProject(input, repoName);
 		const slug = await allocateSlug(project.id, input.slug || repoName);
@@ -20343,6 +21943,39 @@ const repository = defineService({
 		const updated = target === void 0 && patch.removeProjectId === void 0 ? await db.repository.save(id, changes) : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim());
 		if (!updated) throw new Error("repository_not_found");
 		return updated;
+	},
+	async ensureDefaultWorkspace(projectId, signal) {
+		const existingEnabled = await db.repository.listEnabledByProject(projectId);
+		if (existingEnabled.length) return existingEnabled[0];
+		const inflight = ensuringDefaultWorkspace.get(projectId);
+		if (inflight) return inflight;
+		const task = (async () => {
+			const enabledAgain = await db.repository.listEnabledByProject(projectId);
+			if (enabledAgain.length) return enabledAgain[0];
+			if (!await db.project.findById(projectId)) throw new Error("project_not_found");
+			const existingWorkspace = (await db.repository.listByProject(projectId)).find((repo) => repo.slug === "workspace" && repo.sourceKind === "init");
+			if (existingWorkspace) {
+				await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || "main", signal);
+				return await db.repository.save(existingWorkspace.id, { enabled: 1 }) ?? existingWorkspace;
+			}
+			const slug = await allocateSlug(projectId, "workspace");
+			const targetDir = managedRepoDir(projectId, slug);
+			const initialized = await worktree.init(targetDir, "main", signal);
+			return persistCreatedRepository({
+				projectId,
+				name: "workspace",
+				slug,
+				directory: initialized.directory,
+				remoteUrl: null,
+				defaultBranch: initialized.defaultBranch,
+				sourceKind: "init",
+				registerWorkspace: false
+			});
+		})().finally(() => {
+			if (ensuringDefaultWorkspace.get(projectId) === task) ensuringDefaultWorkspace.delete(projectId);
+		});
+		ensuringDefaultWorkspace.set(projectId, task);
+		return task;
 	},
 	async remove(id) {
 		return db.repository.remove(id);
@@ -20867,6 +22500,45 @@ const inbox = defineService({
 		return {
 			inbox: row,
 			...repoAction ? { repoAction } : {}
+		};
+	},
+	async dismissAskByScope(id, scope, reason = "已撤回该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const row = await db.inbox.dismissScoped(id, scope, reason, at);
+		if (!row) return void 0;
+		askWait.resolveDismissed(id, reason);
+		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
+		const allowedTargets = row.type === "user" ? /* @__PURE__ */ new Set([
+			"reception",
+			"orchestrator",
+			"manager",
+			"user"
+		]) : row.type === "reception" ? /* @__PURE__ */ new Set([
+			"user",
+			"reception",
+			"orchestrator",
+			"manager"
+		]) : /* @__PURE__ */ new Set([
+			"user",
+			"reception",
+			"orchestrator",
+			"manager"
+		]);
+		const cascaded = [];
+		for (const related of relatedOpen) {
+			if (!allowedTargets.has(related.type)) continue;
+			const cancelled = await db.inbox.dismissScoped(related.id, {
+				type: related.type === "user" ? scope.type === "manager" ? "orchestrator" : scope.type : related.type,
+				mainAgentId: related.mainAgentId,
+				projectId: related.projectId ?? void 0
+			}, "parent_ask_dismissed", at).catch(() => void 0);
+			if (cancelled) {
+				askWait.resolveDismissed(related.id, reason);
+				cascaded.push(cancelled);
+			}
+		}
+		return {
+			inbox: row,
+			related: cascaded
 		};
 	},
 	async dismissAskByUser(id, reason = "用户已关闭该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
@@ -21775,6 +23447,9 @@ let stopped$2 = false;
 const factsCache = /* @__PURE__ */ new Map();
 const FACTS_TTL_MS = 3e4;
 const COLLECTION_STATE = "collection_status";
+function encodeNullableBoolean(value) {
+	return value === null ? null : value ? 1 : 0;
+}
 const project = defineService({
 	start() {
 		if (syncing) throw new Error("project_busy");
@@ -21819,6 +23494,12 @@ const project = defineService({
 			};
 		}));
 	},
+	async ensureDefault(signal) {
+		const combined = signal ? AbortSignal.any([controller$1.signal, signal]) : controller$1.signal;
+		const defaultProject = await db.project.ensureDefault();
+		await repository.ensureDefaultWorkspace(defaultProject.id, combined);
+		return defaultProject;
+	},
 	async create(input) {
 		const name = input.name.trim();
 		if (!name || name.length > 200) throw new Error("invalid_project_name");
@@ -21828,6 +23509,7 @@ const project = defineService({
 			name,
 			isGroup: 1,
 			enabled: input.enabled === false ? 0 : 1,
+			uiVideoDemo: encodeNullableBoolean(input.uiVideoDemo ?? null),
 			defaultMainAgentId: input.defaultMainAgentId ?? null
 		});
 	},
@@ -21836,12 +23518,14 @@ const project = defineService({
 		const updated = await db.project.save(id, {
 			...patch.name !== void 0 ? { name: patch.name.trim() } : {},
 			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
+			...patch.uiVideoDemo !== void 0 ? { uiVideoDemo: encodeNullableBoolean(patch.uiVideoDemo) } : {},
 			...patch.defaultMainAgentId !== void 0 ? { defaultMainAgentId: patch.defaultMainAgentId } : {}
 		});
 		if (!updated) throw new Error("project_not_found");
 		return updated;
 	},
 	async remove(id) {
+		if ((await db.project.findById(id))?.isDefault) throw new Error("cannot_delete_default_project");
 		return db.project.remove(id);
 	},
 	async addRepository(remoteUrl, name, signal) {
@@ -21878,6 +23562,7 @@ function isIgnoredWorkspacePath(candidate) {
 }
 async function synchronize() {
 	factsCache.clear();
+	await project.ensureDefault(controller$1.signal).catch(() => void 0);
 	const registry = getServerContext(server).workspaceRegistry;
 	const gitlabHost = await gitlabChannelHost();
 	await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost);
@@ -22029,11 +23714,19 @@ var GitChannel = class {
 			...signal ? { signal } : {}
 		});
 		if (!value || typeof value !== "object") throw new ChannelError("invalid_response");
+		if (!("body" in value) || !("notModified" in value)) return {
+			body: value,
+			etag: null,
+			pollInterval: null,
+			oauthScopes: void 0,
+			notModified: false
+		};
 		const meta = value;
 		return {
 			body: meta.body ?? null,
 			etag: meta.etag ?? null,
 			pollInterval: meta.pollInterval ?? null,
+			oauthScopes: meta.oauthScopes ?? null,
 			notModified: meta.notModified === true
 		};
 	}
@@ -22165,7 +23858,13 @@ var GitChannel = class {
 		if (!(await db.channel.findById(this.provider.id))?.enabled) throw new ChannelError("channel_disabled");
 		const target = this.provider.remote(repo.remoteUrl, site);
 		const bots = (await db.channelAccount.findByRole(this.provider.id, "bot")).filter((account) => account.status === "online");
-		const accountRow = record$2(await this.request(site, "user", signal));
+		let accountRow;
+		if (this.provider.id === "github") {
+			const userMeta = await this.requestMetadata(site, "user", signal);
+			accountRow = record$2(userMeta.body);
+			if (userMeta.oauthScopes) await db.sourceState.set("github", "token_scopes", userMeta.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
+			else if (userMeta.oauthScopes === null) await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
+		} else accountRow = record$2(await this.request(site, "user", signal));
 		const verified = this.provider.parseIdentity(accountRow);
 		if (!bots.some((bot) => bot.name.toLowerCase() === verified.login.toLowerCase()) || this.provider.verifyAccountActive && !this.provider.verifyAccountActive(accountRow)) throw new ChannelError("account_mismatch");
 		const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal);
@@ -22439,7 +24138,18 @@ function isStaleChangeRequestSnapshot(previous, updatedAt, state) {
 }
 async function isSettledChangeRequest(ticketIds) {
 	if (!ticketIds.length) return false;
-	return (await Promise.all(ticketIds.map((id) => db.ticket.findById(id)))).every((ticket) => !!ticket && ["done", "cancelled"].includes(ticket.status) && !!ticket.prState && ["merged", "closed"].includes(ticket.prState));
+	const [tickets, repoLinks] = await Promise.all([Promise.all(ticketIds.map((id) => db.ticket.findById(id))), db.ticketRepository.listByTickets(ticketIds)]);
+	const reposByTicket = /* @__PURE__ */ new Map();
+	for (const row of repoLinks) {
+		const list = reposByTicket.get(row.ticketId);
+		if (list) list.push(row);
+		else reposByTicket.set(row.ticketId, [row]);
+	}
+	return tickets.every((ticket) => {
+		if (!ticket || !["done", "cancelled"].includes(ticket.status)) return false;
+		const withPr = (reposByTicket.get(ticket.id) ?? []).filter((repo) => Boolean(repo.prUrl));
+		return withPr.length > 0 && withPr.every((repo) => repo.prState === "merged" || repo.prState === "closed");
+	});
 }
 async function syncChangeRequestState(input) {
 	const { projectId, repositoryId, thread, title, state, ciState, skipClosedTickets = false, closedAt, onClosed } = input;
@@ -22447,27 +24157,21 @@ async function syncChangeRequestState(input) {
 	const owners = thread.url ? await db.ticket.listByPullRequest(projectId, thread.url) : [];
 	if (thread.url) {
 		for (const ticket of owners) {
+			if (skipClosedTickets && ["done", "cancelled"].includes(ticket.status)) continue;
 			await db.ticketThread.ownPullRequest(ticket.id, thread.id, now());
-			if (repositoryId && await db.ticketRepository.find(ticket.id, repositoryId)) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === void 0 ? ticket.ciState : ciState);
+			if (repositoryId) {
+				const repoRow = await db.ticketRepository.find(ticket.id, repositoryId);
+				if (repoRow) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === void 0 ? repoRow.ciState : ciState);
+			}
 		}
-		for (const link of await db.ticketRepository.listByPullRequest(thread.url)) await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === void 0 ? link.ciState : ciState);
+		for (const link of await db.ticketRepository.listByPullRequest(thread.url)) {
+			const owner = owners.find((ticket) => ticket.id === link.ticketId) ?? await db.ticket.findById(link.ticketId);
+			if (skipClosedTickets && owner && ["done", "cancelled"].includes(owner.status)) continue;
+			await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === void 0 ? link.ciState : ciState);
+		}
 	}
 	const subscriptions = await db.ticketThread.listTicketIds(thread.id);
-	const primary = owners.filter((ticket) => ticket.prUrl === thread.url && !(skipClosedTickets && ["done", "cancelled"].includes(ticket.status)));
-	if (state === "open") {
-		for (const ticket of primary) await db.ticket.setPullRequest(ticket.id, thread.url, "open", ciState === void 0 ? ticket.ciState : ciState);
-		return subscriptions;
-	}
-	if (closedAt && onClosed) {
-		await onClosed(projectId, thread, state, closedAt);
-		for (const ticket of primary) {
-			const current = await db.ticket.findById(ticket.id);
-			if (!current) continue;
-			await db.ticket.setPullRequest(current.id, thread.url, current.prState ?? state, ciState === void 0 ? current.ciState : ciState);
-		}
-		return subscriptions;
-	}
-	for (const ticket of primary) await db.ticket.setPullRequest(ticket.id, thread.url, state, ciState === void 0 ? ticket.ciState : ciState);
+	if (state !== "open" && closedAt && onClosed) await onClosed(projectId, thread, state, closedAt);
 	return subscriptions;
 }
 async function recordChangeRequestCiRevision(input) {
@@ -23004,6 +24708,7 @@ async function resolveGitProviderForResource(value, host) {
 // src/service/shell.ts
 const directory = join(DSH_PLUGIN_HOME, "role-cli");
 const bin = join(directory, "bin");
+const pctBin = join(directory, "pct-bin");
 const gitconfig = join(directory, "gitconfig");
 const tokens = [
 	"GH_TOKEN",
@@ -23036,9 +24741,22 @@ const cleared = [
 ];
 const ROLE_MARKER = "DSH_SUPERMESH_ROLE";
 const AUTO_MERGE_REJECT = "gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.";
+const ROLE_ENV_REJECT = "Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.";
+const SHELL_TOOL_NAMES = /* @__PURE__ */ new Set([
+	"pwsh",
+	"bash",
+	"run_code"
+]);
+const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i;
+const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i;
+const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i;
+const CLI_PUBLISH_OPERATION = /(?:^|[\s'"`(,[\]])(?:pr\s+(?:create|merge|edit|close|comment|review)|mr\s+(?:create|merge|edit|close|note|approve)|api(?=[\s'"`),\]&|;]|$)|repo\s+(?:create|delete|edit|fork)|release\s+create|issue\s+create|auth\s+(?:login|logout|refresh|switch|setup-git))/i;
+const CLI_SPAWN_PUBLISH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`](?:gh|glab)['"`][^\n]*?['"`](?:api|create|merge|auth|repo)['"`]/i;
 let restore;
 let writing$2 = Promise.resolve();
 let basePath = "";
+let roleProviderEnvironment = {};
+let providerReady = {};
 function cliNamesPattern() {
 	const names = listGitProviders().map((provider) => escapeRegex$1(provider.cliName));
 	return names.length ? names.join("|") : "gh|glab";
@@ -23065,25 +24783,33 @@ const shell = defineService({
 		};
 		try {
 			disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
-				if (name !== "pwsh" && name !== "bash" && name !== "run_code" || !agent || !session.roleOf(agent)) return;
-				if (name === "run_code") {
-					const spawnPattern = new RegExp(`\\b(?:execFile|spawn)(?:Sync)?\\s*\\(\\s*['"\`](?:git|${cliNamesPattern()})(?:\\.exe)?['"\`]`, "i");
-					if (args && typeof args === "object" && "code" in args && typeof args.code === "string" && spawnPattern.test(args.code)) return "请通过本机 Shell 工具执行 Git 和平台 CLI，直接启动子进程没有机器人环境。";
-					return;
-				}
+				if (!SHELL_TOOL_NAMES.has(name) || !agent || !session.roleOf(agent)) return;
 				if (host) return "Supermesh 机器人身份只在本机 Shell 可用。";
-				if (!args || typeof args !== "object" || !("command" in args) || typeof args.command !== "string") return "缺少 Shell 命令。";
-				if (writesAuthentication(args.command)) return "禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。";
+				if (name === "run_code") return;
+				const command = args && typeof args === "object" && "command" in args && typeof args.command === "string" ? args.command : void 0;
+				if (command === void 0) return "缺少 Shell 命令。";
+				if (writesAuthentication(command)) return "禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。";
+				const unavailable = unavailablePublishIdentity(command);
+				if (unavailable) return unavailable;
 			}));
 			disposers.push(ctx.on("tools/execute", ({ name, agent }, next) => {
-				if ((name === "pwsh" || name === "bash") && agent && session.roleOf(agent)) return active.run(name, next);
-				return next();
+				if (!SHELL_TOOL_NAMES.has(name) || !agent) return next();
+				const role = session.roleOf(agent);
+				if (!role) return next();
+				const dialect = name === "pwsh" ? "pwsh" : name === "bash" ? "bash" : void 0;
+				return active.run({
+					role,
+					tool: name,
+					...dialect ? { dialect } : {}
+				}, next);
 			}));
 			disposers.push(ctx.on("internal/get", (_ctx, key, _error, next) => {
-				const dialect = key === "shell" && active.getStore();
-				if (!dialect) return next();
-				return roleShell(next(), dialect);
+				const current = key === "shell" ? active.getStore() : void 0;
+				if (!current?.dialect) return next();
+				return roleShell(next(), current.dialect, current.role);
 			}));
+			const restoreSubprocess = patchSubprocess(active);
+			if (restoreSubprocess) disposers.push(restoreSubprocess);
 			restore = dispose;
 		} catch (error) {
 			dispose();
@@ -23109,10 +24835,7 @@ const shell = defineService({
 		env.GIT_CONFIG_NOSYSTEM = "1";
 		env.GIT_ASKPASS = "";
 		env.GIT_TERMINAL_PROMPT = "0";
-		for (const provider of listGitProviders()) {
-			env[provider.cliEnv.configEnv] = join(directory, provider.cliName);
-			for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) env[key] = value;
-		}
+		Object.assign(env, roleProviderEnvironment);
 		return env;
 	},
 	refresh() {
@@ -23122,25 +24845,101 @@ const shell = defineService({
 		return next;
 	}
 });
-function roleShell(executor, dialect) {
-	const resolveRequest = (request) => {
-		if (!request.dshEnv?.DSH_SUPERMESH_ROLE) return executor.resolve(request);
-		const providerEnv = {};
-		for (const provider of listGitProviders()) {
-			providerEnv[provider.cliEnv.configEnv] = join(directory, provider.cliName);
-			for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) providerEnv[key] = value;
+function roleEnvironment(role, currentPath = basePath, includePctBin = false) {
+	return {
+		[ROLE_MARKER]: role,
+		PATH: rolePath(currentPath, includePctBin),
+		GIT_CONFIG_GLOBAL: gitconfig,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_ASKPASS: "",
+		GIT_TERMINAL_PROMPT: "0",
+		...roleProviderEnvironment
+	};
+}
+function rolePath(currentPath, includePctBin = false) {
+	const prefixes = includePctBin ? [pctBin, bin] : [bin];
+	const generated = new Set(prefixes.map((path) => resolve(path).toLowerCase()));
+	return [...prefixes, ...currentPath.split(delimiter).filter((path) => path && !generated.has(resolve(path).toLowerCase()))].join(delimiter);
+}
+function patchSubprocess(active) {
+	const service = getServerContext(server).get("subprocess");
+	if (!service) return void 0;
+	const original = service[Symbol.for("cordis.original")];
+	const raw = original && typeof original === "object" ? original : service;
+	const restores = [];
+	const spawnOriginal = raw.spawn;
+	if (typeof spawnOriginal === "function") {
+		const hadOwn = Object.hasOwn(raw, "spawn");
+		raw.spawn = (spec) => {
+			const current = active.getStore();
+			return spawnOriginal.call(raw, current ? applyRoleSpawnEnvironment(spec, current) : spec);
+		};
+		restores.push(() => {
+			if (hadOwn) raw.spawn = spawnOriginal;
+			else Reflect.deleteProperty(raw, "spawn");
+		});
+	}
+	const terminalOriginal = raw.spawnTerminal;
+	if (typeof terminalOriginal === "function") {
+		const hadOwn = Object.hasOwn(raw, "spawnTerminal");
+		raw.spawnTerminal = (spec) => {
+			const current = active.getStore();
+			return terminalOriginal.call(raw, current ? applyRoleTerminalEnvironment(spec, current) : spec);
+		};
+		restores.push(() => {
+			if (hadOwn) raw.spawnTerminal = terminalOriginal;
+			else Reflect.deleteProperty(raw, "spawnTerminal");
+		});
+	}
+	return () => {
+		for (const restoreMethod of restores.reverse()) restoreMethod();
+	};
+}
+function applyRoleSpawnEnvironment(spec, current) {
+	const env = spec.env ?? {};
+	const currentPath = readEnvironment(env, "PATH") ?? basePath;
+	const overrides = { ...roleEnvironment(current.role, currentPath, current.tool === "run_code") };
+	for (const key of tokens) overrides[key] = void 0;
+	for (const key of cleared) overrides[key] = void 0;
+	return {
+		...spec,
+		env: mergeEnvironment(env, overrides)
+	};
+}
+function applyRoleTerminalEnvironment(spec, current) {
+	const env = spec.env ?? {};
+	const currentPath = readEnvironment(env, "PATH") ?? basePath;
+	return {
+		...spec,
+		env: mergeEnvironment(env, roleEnvironment(current.role, currentPath, current.tool === "run_code"))
+	};
+}
+function readEnvironment(env, name) {
+	if (Object.hasOwn(env, name)) return env[name];
+	if (process.platform !== "win32") return void 0;
+	const key = Object.keys(env).find((item) => item.toLowerCase() === name.toLowerCase());
+	return key ? env[key] : void 0;
+}
+function mergeEnvironment(base, overrides) {
+	const result = { ...base };
+	for (const [key, value] of Object.entries(overrides)) {
+		if (process.platform === "win32") {
+			for (const existing of Object.keys(result)) if (existing !== key && existing.toLowerCase() === key.toLowerCase()) delete result[existing];
 		}
+		result[key] = value;
+	}
+	return result;
+}
+function roleShell(executor, dialect, role) {
+	const resolveRequest = (request) => {
+		const env = { ...request.env };
+		for (const key of tokens) delete env[key];
 		return executor.resolve({
 			...request,
 			command: initialization(dialect) + request.command,
 			env: {
-				...request.env,
-				PATH: [bin, basePath].join(delimiter),
-				GIT_CONFIG_GLOBAL: gitconfig,
-				GIT_CONFIG_NOSYSTEM: "1",
-				GIT_ASKPASS: "",
-				GIT_TERMINAL_PROMPT: "0",
-				...providerEnv
+				...env,
+				...roleEnvironment(role, env.PATH ?? basePath)
 			}
 		});
 	};
@@ -23164,6 +24963,17 @@ function writesAuthentication(command) {
 		}
 		return false;
 	});
+}
+function publishesOrAccounts(command) {
+	return GIT_PUSH.test(command) || GIT_SPAWN_PUSH.test(command) || CLI_CALL.test(command) && CLI_PUBLISH_OPERATION.test(command) || CLI_SPAWN_PUBLISH.test(command);
+}
+function unavailablePublishIdentity(command) {
+	if (!publishesOrAccounts(command)) return void 0;
+	const usesGh = /(?<![\w-])gh(?![\w-])/.test(command);
+	const usesGlab = /(?<![\w-])glab(?![\w-])/.test(command);
+	if (usesGh && !providerReady.github) return "GitHub 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitHub 渠道，不会回退到宿主凭据。";
+	if (usesGlab && !providerReady.gitlab) return "GitLab 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitLab 渠道，不会回退到宿主凭据。";
+	if (!usesGh && !usesGlab && !providerReady.github && !providerReady.gitlab) return "GitHub / GitLab 机器人凭据不可用，禁止在角色会话中推送或发布；请先连接渠道，不会回退到宿主凭据。";
 }
 async function writeAutoMergeDefaultShim(cli, shellPath) {
 	const native = await nativeCli(cli);
@@ -23214,7 +25024,7 @@ async function writeAutoMergeDefaultShim(cli, shellPath) {
 	const shim = `${cli}-default`;
 	await own(join(bin, shim), [
 		"#!/bin/sh",
-		`if [ -z "$${ROLE_MARKER}" ]; then exec ${native ? quote(native.replaceAll("\\", "/")) : "exit 127"} "$@"; fi`,
+		...wrapperRoleGuardSh(),
 		...shGuard,
 		...escaping.map((key) => `unset ${key}`),
 		`export PATH=${quote(shellPath)}`,
@@ -23224,15 +25034,15 @@ async function writeAutoMergeDefaultShim(cli, shellPath) {
 	await own(join(bin, `${shim}.cmd`), [
 		"@echo off",
 		"setlocal",
-		`if not defined ${ROLE_MARKER} goto plain`,
+		...wrapperRoleGuardCmd(),
 		...cmdGuard,
 		...escaping.map((key) => `set "${key}="`),
 		`set "PATH=${basePath.replaceAll("%", "%%")}"`,
 		native ? `"${native.replaceAll("%", "%%")}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
 		"exit /b %errorlevel%",
-		":plain",
-		native ? `"${native.replaceAll("%", "%%")}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
-		"exit /b %errorlevel%",
+		":missing",
+		`echo ${ROLE_ENV_REJECT} 1>&2`,
+		"exit /b 1",
 		""
 	].join("\r\n"), 448);
 }
@@ -23254,12 +25064,53 @@ async function refresh() {
 			host: new URL(site).host
 		};
 	}));
-	await Promise.all([bin, ...providers.map((provider) => join(directory, provider.cliName))].map((path) => mkdir(path, {
+	await Promise.all([
+		bin,
+		pctBin,
+		...providers.map((provider) => join(directory, provider.cliName))
+	].map((path) => mkdir(path, {
 		recursive: true,
 		mode: 448
 	})));
 	const shellPath = shellPathOf(basePath);
 	const cmd = (value) => value.replaceAll("%", "%%");
+	const nativeGit = await nativeCli("git");
+	if (process.platform === "win32") {
+		await rm(join(pctBin, "git"), { force: true });
+		await own(join(pctBin, "git.cmd"), [
+			"@echo off",
+			"setlocal",
+			...[...tokens, ...cleared].map((key) => `set "${key}="`),
+			`set "${ROLE_MARKER}=worker"`,
+			`set "GIT_CONFIG_GLOBAL=${cmd(gitconfig)}"`,
+			"set \"GIT_CONFIG_NOSYSTEM=1\"",
+			"set \"GIT_ASKPASS=\"",
+			"set \"GIT_TERMINAL_PROMPT=0\"",
+			nativeGit ? `"${cmd(nativeGit)}" %*` : "echo git is not installed 1>&2 & exit /b 127",
+			"exit /b %errorlevel%",
+			""
+		].join("\r\n"), 448);
+	} else {
+		await rm(join(pctBin, "git.cmd"), { force: true });
+		await own(join(pctBin, "git"), [
+			"#!/bin/sh",
+			...[...tokens, ...cleared].map((key) => `unset ${key}`),
+			`export ${ROLE_MARKER}=worker`,
+			`export GIT_CONFIG_GLOBAL=${quote(gitconfig)}`,
+			"export GIT_CONFIG_NOSYSTEM=1",
+			"export GIT_ASKPASS=",
+			"export GIT_TERMINAL_PROMPT=0",
+			nativeGit ? `exec ${quote(nativeGit)} "$@"` : "echo git is not installed >&2; exit 127",
+			""
+		].join("\n"), 448);
+	}
+	providerReady = Object.fromEntries(entries.map((entry) => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]));
+	roleProviderEnvironment = {};
+	for (const { provider, host } of entries) {
+		roleProviderEnvironment[provider.cliEnv.configEnv] = join(directory, provider.cliName);
+		if (provider.cliEnv.hostEnv) roleProviderEnvironment[provider.cliEnv.hostEnv] = host;
+		for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) roleProviderEnvironment[key] = value;
+	}
 	for (const { provider, connection, view, site, host } of entries) {
 		const bot = view.accounts.find((account) => account.role === "bot")?.name ?? "";
 		if (provider.hostsConfig) {
@@ -23283,7 +25134,7 @@ async function refresh() {
 			];
 			await own(join(bin, cli), [
 				"#!/bin/sh",
-				`if [ -z "$${ROLE_MARKER}" ]; then exec ${executable ? quote(executable.replaceAll("\\", "/")) : "exit 127"} "$@"; fi`,
+				...wrapperRoleGuardSh(),
 				...botEnv,
 				executable ? `exec ${quote(executable.replaceAll("\\", "/"))} "$@"` : `echo '${cli} is not installed' >&2; exit 127`,
 				""
@@ -23298,13 +25149,13 @@ async function refresh() {
 			await own(join(bin, `${cli}.cmd`), [
 				"@echo off",
 				"setlocal",
-				`if not defined ${ROLE_MARKER} goto plain`,
+				...wrapperRoleGuardCmd(),
 				...botCmd,
 				executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
 				"exit /b %errorlevel%",
-				":plain",
-				executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
-				"exit /b %errorlevel%",
+				":missing",
+				`echo ${ROLE_ENV_REJECT} 1>&2`,
+				"exit /b 1",
 				""
 			].join("\r\n"), 448);
 		}
@@ -23312,8 +25163,20 @@ async function refresh() {
 	}
 	const gitQuote = (value) => JSON.stringify(value);
 	const cliPath = (cli) => quote(join(bin, cli).replaceAll("\\", "/"));
+	const effectiveIdentityOf = (entry) => {
+		const botLogin = entry.view.accounts.find((account) => account.role === "bot")?.name?.trim() ?? "";
+		const name = entry.view.commitName.trim() || botLogin;
+		const email = entry.view.commitEmail.trim() || entry.view.commitEmailSuggestion.trim() || (botLogin ? `${botLogin}@users.noreply.${entry.host}` : "");
+		return name && email ? {
+			name,
+			email
+		} : null;
+	};
+	const defaultEntry = entries.find((entry) => entry.provider.id === "github" && effectiveIdentityOf(entry)) ?? entries.find((entry) => effectiveIdentityOf(entry));
+	const defaultIdentity = defaultEntry ? effectiveIdentityOf(defaultEntry) : null;
 	const lines = [
 		"[user]",
+		...defaultIdentity ? [`\tname = ${gitQuote(defaultIdentity.name)}`, `\temail = ${gitQuote(defaultIdentity.email)}`] : [],
 		"	useConfigOnly = true",
 		"[credential]",
 		"	helper ="
@@ -23330,17 +25193,18 @@ async function refresh() {
 		for (const [targetUrl, sources] of grouped) lines.push(`[url "${targetUrl}"]`, ...sources.map((sourceUrl) => `\tinsteadOf = ${sourceUrl}`));
 	}
 	lines.push("[filter \"lfs\"]", "	clean = git-lfs clean -- %f", "	smudge = git-lfs smudge -- %f", "	process = git-lfs filter-process", "	required = true");
-	const viewsById = new Map(entries.map((entry) => [entry.provider.id, entry.view]));
+	const entriesById = new Map(entries.map((entry) => [entry.provider.id, entry]));
 	const resolveProviderId = async (remoteUrl) => {
 		return (await git$1.resolveForRemote(remoteUrl))?.provider.id ?? null;
 	};
 	for (const repo of repositories) {
 		if (!repo.remoteUrl) continue;
 		const providerId = await resolveProviderId(repo.remoteUrl);
-		const metadata = providerId ? viewsById.get(providerId) : void 0;
-		if (!metadata?.commitName || !metadata.commitEmail) continue;
+		const entry = providerId ? entriesById.get(providerId) : void 0;
+		const resolvedIdentity = entry ? effectiveIdentityOf(entry) : null;
+		if (!resolvedIdentity) continue;
 		const identity = join(directory, `${repo.id}.gitconfig`);
-		await own(identity, `[user]\n\tname = ${gitQuote(metadata.commitName)}\n\temail = ${gitQuote(metadata.commitEmail)}\n`);
+		await own(identity, `[user]\n\tname = ${gitQuote(resolvedIdentity.name)}\n\temail = ${gitQuote(resolvedIdentity.email)}\n`);
 		const repositoryGitdir = join(repo.directory, ".git").replaceAll("\\", "/");
 		for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`]) lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`);
 	}
@@ -23385,6 +25249,20 @@ async function own(path, content, mode = 384) {
 }
 function quote(value) {
 	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+function wrapperRoleGuardSh() {
+	return [
+		"supermesh_role_path=",
+		`case "$PATH" in ${[.../* @__PURE__ */ new Set([pctBin.replaceAll("\\", "/"), shellPathOf(pctBin)])].map((value) => `*"${value.replaceAll("\"", "\\\"")}"*`).join("|")}) supermesh_role_path=1 ;; esac`,
+		`if [ -z "$${ROLE_MARKER}" ] && [ -z "$supermesh_role_path" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`
+	];
+}
+function wrapperRoleGuardCmd() {
+	return [
+		"set \"SM_ROLE_PATH=\"",
+		`if /I not "%PATH:${pctBin.replaceAll("%", "%%")}=%"=="%PATH%" set "SM_ROLE_PATH=1"`,
+		`if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`
+	];
 }
 // src/service/git.ts
 const channels = /* @__PURE__ */ new Map();
@@ -23549,10 +25427,11 @@ const git$1 = defineService({
 			status,
 			createdAt
 		}));
-		const [credential, stored, rejected] = await Promise.all([
+		const [credential, stored, rejected, scopeState] = await Promise.all([
 			git$1.resolveCredential(id),
 			db.sourceState.find(id, "configuration"),
-			db.triggerDisposition.latestRejected(id)
+			db.triggerDisposition.latestRejected(id),
+			id === "github" ? db.sourceState.find(id, "token_scopes") : Promise.resolve(void 0)
 		]);
 		const hasCredential = Boolean(credential?.trim());
 		const enabled = Boolean(row?.enabled);
@@ -23561,6 +25440,7 @@ const git$1 = defineService({
 		const bot = members.find((account) => account.role === "bot");
 		const defaultHost = hasGitCapability(provider.capabilities, "custom_host") ? provider.defaultHost : null;
 		const suggestion = bot ? provider.noreplyEmail(bot.name, metadata.providerId, row?.host ?? provider.defaultHost) : "";
+		const missingScopes = id === "github" && hasCredential ? missingGithubScopes(scopeState?.value) : [];
 		const lastDrop = rejected ? {
 			reason: rejected.outcome,
 			actor: rejected.actorName?.trim() || "unknown",
@@ -23588,7 +25468,8 @@ const git$1 = defineService({
 			authMethods: [...provider.authMethods],
 			defaultHost: provider.defaultHost,
 			supportsMultiInstance: false,
-			gitCapabilities: toChannelGitCapabilities(provider)
+			gitCapabilities: toChannelGitCapabilities(provider),
+			...missingScopes.length ? { missingScopes } : {}
 		};
 	},
 	async startAuth(id, host) {
@@ -23658,6 +25539,7 @@ async function clearConfigurationCredentials(id) {
 	const previous = await git$1.clearCredential(id);
 	try {
 		await db.channel.removeCredentials(id);
+		if (id === "github") await db.sourceState.remove(id, "token_scopes").catch(() => void 0);
 	} catch {
 		if (previous) await git$1.storeCredential(id, previous);
 		throw new Error("channel_credentials_delete_failed");
@@ -23698,14 +25580,19 @@ async function saveConfiguration(id, patch) {
 	}
 	const providerId = identity?.providerId ?? current.providerId;
 	const login = identity?.name ?? current.accounts.find((member) => member.role === "bot")?.name ?? "";
-	const commitEmail = (patch.commitEmail?.trim() ?? current.commitEmail) || provider.noreplyEmail(login, providerId, url.origin);
+	const commitName = (patch.commitName !== void 0 ? patch.commitName.trim() : current.commitName.trim()) || login;
+	const commitEmail = (patch.commitEmail !== void 0 ? patch.commitEmail.trim() : current.commitEmail.trim()) || provider.noreplyEmail(login, providerId, url.origin) || (login ? `${login}@users.noreply.${url.hostname}` : "");
 	const previous = token ? await git$1.storeCredential(id, token) : void 0;
 	try {
 		await db.channel.saveConfiguration(id, current.name, customHost ? url.origin : null, enabled, {
-			commitName: patch.commitName?.trim() ?? current.commitName,
+			commitName,
 			commitEmail,
 			providerId
 		}, account, ...hostChanged ? [true] : []);
+		if (id === "github" && account) {
+			if (account.oauthScopes !== void 0 && account.oauthScopes !== null) await db.sourceState.set("github", "token_scopes", account.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
+			else await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
+		}
 	} catch {
 		if (token) {
 			if (previous) await git$1.storeCredential(id, previous);
@@ -23714,6 +25601,12 @@ async function saveConfiguration(id, patch) {
 		throw new Error("channel_save_failed");
 	}
 	return currentView(id);
+}
+function missingGithubScopes(raw) {
+	if (!raw?.trim()) return [];
+	const scopes = new Set(raw.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean));
+	if (scopes.size === 0) return [];
+	return scopes.has("workflow") ? [] : ["workflow"];
 }
 async function verifyToken(provider, url, token) {
 	const { endpoint, headers } = provider.verificationRequest(url, token);
@@ -23746,10 +25639,12 @@ async function verifyToken(provider, url, token) {
 			const verified = provider.parseIdentity(body);
 			const login = verified.login.trim();
 			if (!login || login.length > 200 || /[\r\n]/.test(login) || !/^\d+$/.test(verified.providerId)) throw new Error("channel_verification_failed");
+			const oauthScopes = provider.id === "github" ? response.headers.get("x-oauth-scopes") : null;
 			return {
 				name: login,
 				avatar: null,
-				providerId: verified.providerId
+				providerId: verified.providerId,
+				oauthScopes
 			};
 		} catch {
 			throw new Error("channel_verification_failed");
@@ -24031,6 +25926,7 @@ function metadata(parsed, notModified) {
 		body: notModified ? null : parsed.body,
 		etag: parsed.headers.etag ?? null,
 		pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
+		oauthScopes: parsed.headers["x-oauth-scopes"] ?? null,
 		notModified
 	};
 }
@@ -25169,11 +27065,19 @@ const courier = defineService({
 					continue;
 				}
 				if (!await db.ticket.revive(ticket.id, at)) continue;
+				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
+					sourceTriggerId: id,
+					createdAt: at
+				}).catch(() => void 0);
 				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
 				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
 				pendingClaims.push(ticket.id);
 			}
 			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
+				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
+					sourceTriggerId: id,
+					createdAt: at
+				}).catch(() => void 0);
 				if (fresh && human && kind === "comment") {
 					await port.onSubscribedTicket?.(ticket);
 					if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
@@ -25311,7 +27215,19 @@ const courier = defineService({
 					await destination(current);
 					await db.inbox.markSending(row.id);
 					posting = true;
-					const body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
+					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
+					if (row.replyPurpose === "result" && row.ticketId) {
+						const ticketId = row.ticketId;
+						const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "");
+						if (publicOrigin) {
+							const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`;
+							const extraLines = [];
+							if (!body.includes(resultLink)) extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`);
+							const imageLinks = (await db.ticketMedia.listByTicket(ticketId).catch(() => [])).filter((item) => item.kind === "image").slice(0, 4).map((item) => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`);
+							if (imageLinks.length) extraLines.push(...imageLinks);
+							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
+						}
+					}
 					remote = await port.post(target, `${body}\n\n${marker}`, signal);
 				}
 				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
@@ -26458,7 +28374,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-cLPX5asi.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-B-pGVIWe.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -26506,7 +28422,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-b9xnlsBL.js");
+					const { chat } = await import("./chat-C2sLvHJr.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -26526,10 +28442,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-b9xnlsBL.js");
+			const { chat } = await import("./chat-C2sLvHJr.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-cLPX5asi.js");
+			const { bot } = await import("./bot-B-pGVIWe.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -26945,14 +28861,16 @@ function createChatInbound(ctx, helpers) {
 		}
 		if (!targetTicketId && effectiveMentioned) {
 			const linkedTicketIds = await db.ticketThread.listTicketIds(threadId);
-			const readyTickets = (await Promise.all(linkedTicketIds.map((id) => db.ticket.findById(id)))).filter((ticket) => Boolean(ticket && ticket.status === "ready")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-			if (readyTickets.length > 0) targetTicketId = readyTickets[0].id;
+			const candidates = (await Promise.all(linkedTicketIds.map((id) => db.ticket.findById(id)))).filter((ticket) => Boolean(ticket && (ticket.status === "ready" || parsed.action === "reject" && ticket.status === "done"))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+			if (candidates.length > 0) targetTicketId = candidates[0].id;
 		}
 		if (!targetTicketId) return null;
 		const ticket = await db.ticket.findById(targetTicketId);
-		if (!ticket || ticket.status !== "ready") return null;
+		if (!ticket) return null;
+		if (!(parsed.action === "reject" ? ticket.status === "ready" || ticket.status === "done" : ticket.status === "ready")) return null;
 		if (parsed.action === "merge") {
-			if ((await db.ticketRepository.listByTicket(ticket.id)).length === 0) {
+			const repos = await db.ticketRepository.listByTicket(ticket.id);
+			if (ticket.deliveryMode === "task" || repos.length === 0) {
 				await result.accept(ticket.id);
 				await helpers.sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal);
 				return {
@@ -27039,7 +28957,7 @@ function createChatInbound(ctx, helpers) {
 				ok: false,
 				status: "not_found"
 			};
-			if (ticket.status !== "ready") {
+			if (!(action.decision === "result_reject" ? ticket.status === "ready" || ticket.status === "done" : ticket.status === "ready")) {
 				const cardData = await buildResultCardData(ticket.id);
 				return {
 					ok: true,
@@ -27074,7 +28992,8 @@ function createChatInbound(ctx, helpers) {
 				}
 			}
 			if (action.decision === "result_merge") try {
-				if ((await db.ticketRepository.listByTicket(ticket.id)).length === 0) {
+				const repos = await db.ticketRepository.listByTicket(ticket.id);
+				if (ticket.deliveryMode === "task" || repos.length === 0) {
 					await result.accept(ticket.id);
 					const cardData = await buildResultCardData(ticket.id);
 					return {
@@ -27731,7 +29650,7 @@ function createChatInbound(ctx, helpers) {
 			senderId: message.senderId,
 			senderName: actorLabel,
 			scope: "group",
-			text: passiveText,
+			text: message.text,
 			createdAt,
 			...message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {},
 			...message.rootId ? { rootId: message.rootId } : {},
@@ -27765,7 +29684,7 @@ function createChatInbound(ctx, helpers) {
 				messageId: message.messageId,
 				senderId: message.senderId,
 				senderName: actorLabel,
-				text: passiveText,
+				text: message.text,
 				createdAt,
 				rootId: message.rootId,
 				replyToMessageId: message.replyToMessageId,
@@ -29130,6 +31049,28 @@ function createChatOutbound(ctx, clearTypingReaction) {
 				if (current.kind === "ask" && !isMemberDirectApproval && (await db.inbox.listPendingAsk()).some((ask) => ask.threadId === thread.id && ask.id !== current.id)) text += questionReplyHint;
 				const replyMeta = await courier.state(ctx.driver.id, "reply_meta", current.id);
 				const visualPackage = outboundKind === "notice" || outboundKind === "approval" || outboundKind === "ask" ? await deliverable.loadVisualPackage(current.id).catch(() => null) : null;
+				const inputImages = [];
+				if (outboundKind === "approval" || outboundKind === "ask") {
+					const seenPaths = /* @__PURE__ */ new Set();
+					for (const imgPath of extractImagePathsFromText(trigger.text)) {
+						if (seenPaths.has(imgPath)) continue;
+						seenPaths.add(imgPath);
+						const name = imgPath.split(/[/\\]/).pop() || "image.png";
+						inputImages.push({
+							name,
+							path: imgPath
+						});
+					}
+					if (current.ticketId) for (const row of await db.ticketMedia.listByTicket(current.ticketId, "input").catch(() => [])) {
+						if (row.kind !== "image" || seenPaths.has(row.path)) continue;
+						seenPaths.add(row.path);
+						inputImages.push({
+							name: row.name,
+							path: row.path,
+							caption: row.caption
+						});
+					}
+				}
 				const request = {
 					inboxId: current.id,
 					kind: outboundKind,
@@ -29145,6 +31086,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 					...approval && !isMemberDirectApproval ? { approval } : {},
 					...resultCard ? { resultCard } : {},
 					...visualPackage && !isMemberDirectApproval ? { visualPackage } : {},
+					...inputImages.length > 0 && !isMemberDirectApproval ? { inputImages } : {},
 					...repoAction ? { repoAction } : {},
 					...ctx.driver.facets.mention?.supportsOutboundMention && replyMeta?.mentionUserIds?.length ? { mentionUserIds: replyMeta.mentionUserIds } : {},
 					...replyMeta?.cardMode ? { cardMode: replyMeta.cardMode } : {}
@@ -29183,7 +31125,8 @@ function createChatOutbound(ctx, clearTypingReaction) {
 							text: adminText,
 							rawMessage: current.message,
 							approval,
-							...visualPackage ? { visualPackage } : {}
+							...visualPackage ? { visualPackage } : {},
+							...inputImages.length > 0 ? { inputImages } : {}
 						};
 						try {
 							const adminSent = handle?.send ? await handle.send(adminRequest, signal) : await ctx.driver.send(adminRequest, credentials, signal);
@@ -29224,6 +31167,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 					createdAt: sentAt,
 					...replyToMessageId ? { replyToMessageId } : {},
 					...rootId ? { rootId } : {},
+					...sent.sentImagePaths?.length ? { imagePaths: sent.sentImagePaths } : {},
 					...sent.url ?? thread.url ? { url: sent.url ?? thread.url ?? void 0 } : {}
 				});
 				await recordChatRoomMeta(ctx.driver.id, {
@@ -30374,6 +32318,43 @@ var chat_room_get_default = defineHandler(async (event) => {
 		rooms
 	};
 });
+// src/server/routes/chat.upload.[channelId].[name].get.ts
+const CHAT_UPLOAD_PATH_RE = /^\/api\/supermesh\/chat\/upload\/([^/]+)\/([^/]+)$/;
+var chat_upload__channelId___name__get_default = defineHandler(async (event) => {
+	if (event.req.method !== "GET" && event.req.method !== "HEAD") return void 0;
+	const match = CHAT_UPLOAD_PATH_RE.exec(event.url.pathname);
+	if (!match) return void 0;
+	let channelId;
+	let name;
+	try {
+		channelId = decodeURIComponent(match[1]);
+		name = decodeURIComponent(match[2]);
+	} catch {
+		throw new HTTPError({
+			status: 400,
+			message: "invalid_upload"
+		});
+	}
+	if (!channelId.trim() || !name.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_upload"
+	});
+	const file = await ticketMedia.readUploadFile(channelId, name);
+	if (!file) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	const headers = {
+		"content-type": file.mimeType,
+		"x-content-type-options": "nosniff",
+		"cache-control": "private, max-age=300"
+	};
+	if (file.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = "sandbox";
+	return new Response(event.req.method === "HEAD" ? null : new Uint8Array(file.bytes), {
+		status: 200,
+		headers
+	});
+});
 // src/service/delivery.ts
 function deliveryAcknowledged(row, ack) {
 	const legacyStalled = ack?.status === "stalled" && row.status === "pending" && row.deliveryState === "failed";
@@ -31017,7 +32998,7 @@ var node_get_default = defineHandler(async () => {
 				id: `ticket:${ticket.id}`,
 				kind: "ticket",
 				label: ticket.title,
-				status: ticket.paused ? "paused" : state.stage,
+				status: ticket.paused ? "paused" : state.needsHuman ? "needs_human" : ticket.status,
 				projectId: ticket.projectId,
 				ticketId: ticket.id,
 				sessionId: null
@@ -31072,6 +33053,7 @@ var pending_get_default = defineHandler(async (event) => {
 		})),
 		readyResults: await Promise.all(readyTickets.map(async (ticket) => {
 			const repositories = reposByTicket.get(ticket.id) ?? [];
+			const prSummary = summarizeTicketPullRequests(repositories);
 			const pkg = await deliverable.load(ticket.id).catch(() => null);
 			return {
 				ticketId: ticket.id,
@@ -31079,11 +33061,12 @@ var pending_get_default = defineHandler(async (event) => {
 				projectName: projectNameById.get(ticket.projectId) ?? ticket.projectId,
 				channelId: ticket.channelId,
 				title: ticket.title,
+				deliveryMode: ticket.deliveryMode,
 				resultSummary: ticket.resultSummary,
 				resultUrl: result.buildResultUrl(ticket.id, origin),
-				prUrl: ticket.prUrl,
-				prState: ticket.prState,
-				ciState: ticket.ciState,
+				prUrl: prSummary.prUrl,
+				prState: prSummary.prState,
+				ciState: prSummary.ciState,
 				updatedAt: ticket.updatedAt,
 				repositories,
 				hasMergeError: repositories.some((repo) => Boolean(repo.mergeError)),
@@ -31099,9 +33082,14 @@ var project__id__delete_default = defineHandler(async (event) => {
 		status: 400,
 		message: "invalid_project"
 	});
-	if (!await db.project.findById(id)) throw new HTTPError({
+	const current = await db.project.findById(id);
+	if (!current) throw new HTTPError({
 		status: 404,
 		message: "not_found"
+	});
+	if (current.isDefault) throw new HTTPError({
+		status: 400,
+		message: "cannot_delete_default_project"
 	});
 	if (!await project.remove(id)) throw new HTTPError({
 		status: 409,
@@ -31113,15 +33101,16 @@ var project__id__delete_default = defineHandler(async (event) => {
 	};
 });
 // src/server/routes/project.[id].patch.ts
-const ALLOWED_KEYS$1 = /* @__PURE__ */ new Set([
+const ALLOWED_KEYS$2 = /* @__PURE__ */ new Set([
 	"name",
 	"enabled",
-	"defaultMainAgentId"
+	"defaultMainAgentId",
+	"uiVideoDemo"
 ]);
 var project__id__patch_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
 	const body = await readBody(event);
-	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS$1.has(key)) || body.name !== void 0 && (typeof body.name !== "string" || !body.name.trim()) || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.defaultMainAgentId !== void 0 && body.defaultMainAgentId !== null && typeof body.defaultMainAgentId !== "string") throw new HTTPError({
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0 || Object.keys(body).some((key) => !ALLOWED_KEYS$2.has(key)) || body.name !== void 0 && (typeof body.name !== "string" || !body.name.trim()) || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.uiVideoDemo !== void 0 && body.uiVideoDemo !== null && typeof body.uiVideoDemo !== "boolean" || body.defaultMainAgentId !== void 0 && body.defaultMainAgentId !== null && typeof body.defaultMainAgentId !== "string") throw new HTTPError({
 		status: 400,
 		message: "invalid_project_patch"
 	});
@@ -31137,11 +33126,16 @@ var project__id__patch_default = defineHandler(async (event) => {
 			message: "main_agent_not_found"
 		});
 	}
-	return project.update(id, {
+	const updated = await project.update(id, {
 		...body.name !== void 0 ? { name: body.name } : {},
 		...body.enabled !== void 0 ? { enabled: body.enabled } : {},
+		...body.uiVideoDemo !== void 0 ? { uiVideoDemo: body.uiVideoDemo } : {},
 		...targetMainAgentId !== void 0 ? { defaultMainAgentId: targetMainAgentId } : {}
 	});
+	return {
+		...updated,
+		uiVideoDemo: updated.uiVideoDemo === null ? null : Boolean(updated.uiVideoDemo)
+	};
 });
 // src/server/routes/project.[id].session.put.ts
 var project__id__session_put_default = defineHandler(async (event) => {
@@ -31177,6 +33171,7 @@ var project_get_default = defineHandler(async () => {
 		}
 		return {
 			...item,
+			uiVideoDemo: item.uiVideoDemo === null ? null : Boolean(item.uiVideoDemo),
 			session: {
 				sessionId,
 				status
@@ -31185,9 +33180,15 @@ var project_get_default = defineHandler(async () => {
 	}));
 });
 // src/server/routes/project.post.ts
+const ALLOWED_KEYS$1 = /* @__PURE__ */ new Set([
+	"name",
+	"defaultMainAgentId",
+	"enabled",
+	"uiVideoDemo"
+]);
 var project_post_default = defineHandler(async (event) => {
 	const body = await readBody(event);
-	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "name" && key !== "defaultMainAgentId" && key !== "enabled") || typeof body.name !== "string" || !body.name.trim() || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.defaultMainAgentId !== void 0 && body.defaultMainAgentId !== null && typeof body.defaultMainAgentId !== "string") throw new HTTPError({
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !ALLOWED_KEYS$1.has(key)) || typeof body.name !== "string" || !body.name.trim() || body.enabled !== void 0 && typeof body.enabled !== "boolean" || body.uiVideoDemo !== void 0 && body.uiVideoDemo !== null && typeof body.uiVideoDemo !== "boolean" || body.defaultMainAgentId !== void 0 && body.defaultMainAgentId !== null && typeof body.defaultMainAgentId !== "string") throw new HTTPError({
 		status: 400,
 		message: "invalid_project_name"
 	});
@@ -31197,11 +33198,16 @@ var project_post_default = defineHandler(async (event) => {
 		message: "main_agent_not_found"
 	});
 	try {
-		return await project.create({
+		const created = await project.create({
 			name: body.name,
 			enabled: body.enabled,
+			uiVideoDemo: body.uiVideoDemo,
 			defaultMainAgentId: targetMainAgentId
 		});
+		return {
+			...created,
+			uiVideoDemo: created.uiVideoDemo === null ? null : Boolean(created.uiVideoDemo)
+		};
 	} catch (error) {
 		if (error instanceof Error && error.message === "invalid_project_name") throw new HTTPError({
 			status: 400,
@@ -31357,7 +33363,8 @@ var repository_post_default = defineHandler(async (event) => {
 		if ([
 			"repository_path_conflict",
 			"repository_remote_mismatch",
-			"repository_already_registered"
+			"repository_already_registered",
+			"repository_remote_already_registered"
 		].includes(reason)) throw new HTTPError({
 			status: 409,
 			message: reason
@@ -31612,6 +33619,40 @@ var ticket__id__accept_post_default = defineHandler(async (event) => {
 // src/server/routes/ticket.[id].artifact.[name].get.ts
 const ARTIFACT_PATH_RE = /^\/api\/supermesh\/ticket\/([^/]+)\/artifact\/([^/]+)$/;
 const VISUAL_ARTIFACT_PATH_RE = /^\/api\/supermesh\/visual\/([^/]+)\/artifact\/([^/]+)$/;
+const SINGLE_BYTE_RANGE_RE = /^bytes=(\d*)-(\d*)$/i;
+function parseByteRange(rangeHeader, size) {
+	if (!rangeHeader) return { kind: "none" };
+	const trimmed = rangeHeader.trim();
+	if (!/^bytes=/i.test(trimmed)) return { kind: "none" };
+	const match = SINGLE_BYTE_RANGE_RE.exec(trimmed);
+	if (!match || size <= 0) return { kind: "unsatisfiable" };
+	const startRaw = match[1];
+	const endRaw = match[2];
+	if (!startRaw && !endRaw) return { kind: "unsatisfiable" };
+	if (!startRaw) {
+		const suffixLength = Number(endRaw);
+		if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return { kind: "unsatisfiable" };
+		return {
+			kind: "range",
+			start: Math.max(0, size - suffixLength),
+			end: size - 1
+		};
+	}
+	const start = Number(startRaw);
+	if (!Number.isSafeInteger(start) || start < 0 || start >= size) return { kind: "unsatisfiable" };
+	if (!endRaw) return {
+		kind: "range",
+		start,
+		end: size - 1
+	};
+	const requestedEnd = Number(endRaw);
+	if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) return { kind: "unsatisfiable" };
+	return {
+		kind: "range",
+		start,
+		end: Math.min(requestedEnd, size - 1)
+	};
+}
 var ticket__id__artifact__name__get_default = defineHandler(async (event) => {
 	if (event.req.method !== "GET" && event.req.method !== "HEAD") return void 0;
 	const ticketMatch = ARTIFACT_PATH_RE.exec(event.url.pathname);
@@ -31633,18 +33674,63 @@ var ticket__id__artifact__name__get_default = defineHandler(async (event) => {
 		status: 400,
 		message: "invalid_artifact"
 	});
-	const file = visualMatch ? await deliverable.readVisualArtifactFile(id, name) : await deliverable.readArtifactFile(id, name);
+	const file = visualMatch ? await deliverable.statVisualArtifactFile(id, name) : await deliverable.statArtifactFile(id, name);
 	if (!file) throw new HTTPError({
 		status: 404,
 		message: "not_found"
 	});
 	const headers = {
 		"content-type": file.mimeType,
+		"accept-ranges": "bytes",
 		"x-content-type-options": "nosniff",
 		"cache-control": "private, max-age=300"
 	};
 	if (file.mimeType.startsWith("text/html") || file.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = "sandbox";
-	return new Response(event.req.method === "HEAD" ? null : new Uint8Array(file.bytes), {
+	const parsedRange = parseByteRange(event.req.headers.get("range"), file.size);
+	if (parsedRange.kind === "unsatisfiable") {
+		headers["content-range"] = `bytes */${file.size}`;
+		return new Response(null, {
+			status: 416,
+			headers
+		});
+	}
+	const openStream = (range) => visualMatch ? deliverable.createVisualArtifactStream(id, name, range) : deliverable.createArtifactStream(id, name, range);
+	if (parsedRange.kind === "range") {
+		const contentLength = parsedRange.end - parsedRange.start + 1;
+		headers["content-range"] = `bytes ${parsedRange.start}-${parsedRange.end}/${file.size}`;
+		headers["content-length"] = String(contentLength);
+		if (event.req.method === "HEAD") return new Response(null, {
+			status: 206,
+			headers
+		});
+		const stream = openStream({
+			start: parsedRange.start,
+			end: parsedRange.end
+		});
+		if (!stream) throw new HTTPError({
+			status: 404,
+			message: "not_found"
+		});
+		return new Response(Readable.toWeb(stream), {
+			status: 206,
+			headers
+		});
+	}
+	headers["content-length"] = String(file.size);
+	if (event.req.method === "HEAD") return new Response(null, {
+		status: 200,
+		headers
+	});
+	if (file.size === 0) return new Response(/* @__PURE__ */ new Uint8Array(0), {
+		status: 200,
+		headers
+	});
+	const stream = openStream();
+	if (!stream) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	return new Response(Readable.toWeb(stream), {
 		status: 200,
 		headers
 	});
@@ -31939,9 +34025,10 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	const [project, repositories, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers, timelineSnapshot] = await Promise.all([
+	const [project, repositories, mediaRows, executions, outgoing, incoming, subscriptions, contextLinks, inbox, authorizations, followups, settings, runningWorkers, queuedWorkers, timelineSnapshot] = await Promise.all([
 		db.project.findById(ticket.projectId),
 		db.ticketRepository.listWithRepositoryByTicket(id),
+		db.ticketMedia.listByTicket(id),
 		db.worker.listByTicket(id),
 		db.ticketLink.listByTicket(id),
 		db.ticketLink.listByRelated(id),
@@ -31981,15 +34068,29 @@ var ticket__id__get_default = defineHandler(async (event) => {
 	});
 	const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id);
 	const waitingForSlot = ticket.status === "queued" && queue.position !== null && !ticket.paused && !state.prepareError;
+	const prSummary = summarizeTicketPullRequests(repositories);
+	const media = mediaRows.map((item) => ({
+		id: item.id,
+		role: item.role,
+		kind: item.kind,
+		name: item.name,
+		mimeType: item.mimeType,
+		caption: item.caption,
+		url: `/api/supermesh/ticket/${encodeURIComponent(id)}/media/${encodeURIComponent(item.id)}`,
+		createdAt: item.createdAt
+	}));
 	const origin = event.url.origin && event.url.origin !== "null" ? event.url.origin : void 0;
 	return {
 		ticket: {
 			...ticket,
 			prepareError: state.prepareError
 		},
-		stage: state.stage,
+		needsHuman: state.needsHuman,
+		pendingAsk: state.pendingAsk,
+		prSummary,
 		project: project ?? null,
 		repositories,
+		media,
 		timeline: timelineSnapshot,
 		resultUrl: result.buildResultUrl(id, origin),
 		executions,
@@ -32006,6 +34107,43 @@ var ticket__id__get_default = defineHandler(async (event) => {
 			waitingForSlot
 		}
 	};
+});
+// src/server/routes/ticket.[id].media.[mediaId].get.ts
+const TICKET_MEDIA_PATH_RE = /^\/api\/supermesh\/ticket\/([^/]+)\/media\/([^/]+)$/;
+var ticket__id__media__mediaId__get_default = defineHandler(async (event) => {
+	if (event.req.method !== "GET" && event.req.method !== "HEAD") return void 0;
+	const match = TICKET_MEDIA_PATH_RE.exec(event.url.pathname);
+	if (!match) return void 0;
+	let ticketId;
+	let mediaId;
+	try {
+		ticketId = decodeURIComponent(match[1]);
+		mediaId = decodeURIComponent(match[2]);
+	} catch {
+		throw new HTTPError({
+			status: 400,
+			message: "invalid_media"
+		});
+	}
+	if (!ticketId.trim() || !mediaId.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_media"
+	});
+	const file = await ticketMedia.readMediaFile(ticketId, mediaId);
+	if (!file) throw new HTTPError({
+		status: 404,
+		message: "not_found"
+	});
+	const headers = {
+		"content-type": file.mimeType,
+		"x-content-type-options": "nosniff",
+		"cache-control": "private, max-age=300"
+	};
+	if (file.mimeType.startsWith("image/svg+xml")) headers["content-security-policy"] = "sandbox";
+	return new Response(event.req.method === "HEAD" ? null : new Uint8Array(file.bytes), {
+		status: 200,
+		headers
+	});
 });
 // src/server/routes/ticket.[id].merge.post.ts
 const VALID_METHODS = [
@@ -32067,9 +34205,10 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	const allowed = [
 		"reason",
 		"paused",
-		"status"
+		"status",
+		"deliveryMode"
 	];
-	const validShape = body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).every((key) => allowed.includes(key)) && (body.paused === void 0 || typeof body.paused === "boolean") && (body.status === void 0 || body.status === "cancelled") && (body.reason === void 0 || typeof body.reason === "string" && body.reason.trim().length > 0) && (body.paused !== void 0 || body.status !== void 0);
+	const validShape = body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).every((key) => allowed.includes(key)) && (body.paused === void 0 || typeof body.paused === "boolean") && (body.status === void 0 || body.status === "cancelled") && (body.deliveryMode === void 0 || body.deliveryMode === "code" || body.deliveryMode === "task") && (body.reason === void 0 || typeof body.reason === "string" && body.reason.trim().length > 0) && (body.paused !== void 0 || body.status !== void 0 || body.deliveryMode !== void 0);
 	if (!id?.trim() || !validShape) throw new HTTPError({
 		status: 400,
 		message: "invalid_ticket_patch"
@@ -32087,6 +34226,14 @@ var ticket__id__patch_default = defineHandler(async (event) => {
 	if (body.status === "cancelled") {
 		await result.dismiss(id, body.reason ?? "cancelled_by_user");
 		return await db.ticket.findById(id);
+	}
+	if (body.deliveryMode !== void 0) {
+		const modeUpdated = await db.ticket.setDeliveryMode(id, body.deliveryMode, now);
+		if (!modeUpdated) throw new HTTPError({
+			status: 409,
+			message: "ticket_closed"
+		});
+		if (body.paused === void 0) return modeUpdated;
 	}
 	if (body.paused === false) {
 		const decision = await authorization.recheck(id);
@@ -32124,9 +34271,9 @@ var ticket__id__reject_post_default = defineHandler(async (event) => {
 		status: 404,
 		message: "not_found"
 	});
-	if (ticket.status === "done" || ticket.status === "cancelled") throw new HTTPError({
+	if (ticket.status === "cancelled") throw new HTTPError({
 		status: 409,
-		message: "ticket_closed"
+		message: "ticket_cancelled"
 	});
 	try {
 		await result.reject(id, {
@@ -32291,7 +34438,7 @@ var ticket_count_get_default = defineHandler(async (event) => {
 		if (filters.mainAgentId === "default") statusQuery = statusQuery.where((eb) => eb.or([eb("ticket.mainAgentId", "is", null), eb("ticket.mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)]));
 		else statusQuery = statusQuery.where("ticket.mainAgentId", "=", filters.mainAgentId);
 	}
-	if (filters.hasPrOnly) statusQuery = statusQuery.where("ticket.prUrl", "is not", null).where("ticket.prUrl", "!=", "");
+	if (filters.hasPrOnly) statusQuery = statusQuery.where((eb) => eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "is not", null).where("ticket_repository.prUrl", "!=", "")));
 	const search = (filters.query ?? "").trim().toLowerCase();
 	if (search) {
 		const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -32299,7 +34446,7 @@ var ticket_count_get_default = defineHandler(async (event) => {
 			sql`lower("ticket"."id") like ${pattern} escape '\\'`,
 			sql`lower("ticket"."title") like ${pattern} escape '\\'`,
 			sql`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
-			sql`lower(coalesce("ticket"."prUrl", '')) like ${pattern} escape '\\'`,
+			eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where(sql`lower(coalesce("ticket_repository"."prUrl", '')) like ${pattern} escape '\\'`)),
 			eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
 		]));
 	}
@@ -32345,7 +34492,8 @@ var ticket_current_get_default = defineHandler(async () => {
 		return {
 			...ticket,
 			prepareError: state.prepareError,
-			stage: state.stage
+			needsHuman: state.needsHuman,
+			pendingAsk: state.pendingAsk
 		};
 	}));
 });
@@ -32648,6 +34796,8 @@ const authorize = defineHandler(async (event) => {
 const server = defineWebServer((app) => {
 	app.use(authorize);
 	app.use(ticket__id__artifact__name__get_default);
+	app.use(ticket__id__media__mediaId__get_default);
+	app.use(chat_upload__channelId___name__get_default);
 	app.get("/api/supermesh/project", project_get_default);
 	app.post("/api/supermesh/project", project_post_default);
 	app.post("/api/supermesh/project/sync", project_sync_post_default);
@@ -32771,11 +34921,13 @@ const session = defineService({
 	async attach(agent) {
 		const ctx = getServerContext(server);
 		if (agent.session.header.origin === "subagent" || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id)) return null;
-		if (await db.worker.findById(agent.session.id)) {
+		const worker = await db.worker.findById(agent.session.id);
+		if (worker) {
 			activeWorkers.add(agent.session.id);
 			agent.ctx.effect(() => () => {
 				activeWorkers.delete(agent.session.id);
 			}, "supermesh:worker-role");
+			await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd);
 			return "worker";
 		}
 		const preset = ctx.agentPresets.composedPreset(agent.ctx);
@@ -32953,15 +35105,17 @@ const session = defineService({
 		const workerPreset = rawWorkerPreset && session.isWorkerPresetAllowed(rawWorkerPreset) ? rawWorkerPreset : void 0;
 		if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId))) throw new Error("session_identity_conflict");
 		let created;
+		let workerDirectory;
 		if (role === "worker") {
 			const worker = await db.worker.findById(requestedId);
 			const ticket = worker ? await db.ticket.findById(worker.ticketId) : void 0;
 			if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === "ended" || !project || ticket.projectId !== project.id) throw new Error("worker_binding_required");
-			const workerCwd = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id);
-			await mkdir(workerCwd, { recursive: true });
+			workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id);
+			await mkdir(workerDirectory, { recursive: true });
+			const workspace = await workerWorkspace(ticket.id);
 			created = await ctx.sessionController.create({
 				sessionId: SessionId(requestedId),
-				cwd: workerCwd,
+				workspaceId: workspace.id,
 				...workerPreset ? { agentPreset: workerPreset } : {}
 			});
 		} else {
@@ -32976,6 +35130,11 @@ const session = defineService({
 		if (id !== requestedId) {
 			await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => void 0);
 			throw new Error("session_identity_conflict");
+		}
+		if (workerDirectory && ctx.workingDirectory) {
+			const agent = ctx.agents.get(SessionId(id));
+			if (!agent) throw new Error("worker_agent_missing");
+			await ctx.workingDirectory.set(agent, workerDirectory);
 		}
 		if (role === "orchestrator" && mainAgentRow) {
 			await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id);
@@ -33182,6 +35341,29 @@ async function bindWorkspace(id, cwd) {
 		return;
 	}
 	await (await ctx.workspaceRegistry.create(actual, basename(actual)).catch(() => void 0))?.attachSession(sid).catch(() => void 0);
+}
+async function workerWorkspace(ticketId) {
+	const ctx = getServerContext(server);
+	for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
+		const repo = await db.repository.findById(linked.repositoryId);
+		if (!repo?.workspaceId) continue;
+		const workspace = ctx.workspaceRegistry.get(WorkspaceId(repo.workspaceId));
+		if (!workspace || await workspace.status() !== "ok") continue;
+		if (await realpathNormalize(repo.directory).catch(() => void 0) === workspace.path) return workspace;
+	}
+	return session.workspace();
+}
+async function bindWorkerWorkspace(id, ticketId, headerCwd) {
+	const ctx = getServerContext(server);
+	const sid = SessionId(id);
+	if (ctx.workspaceRegistry.list().some((workspace) => workspace.sessionIds.includes(sid))) return;
+	const workspace = await workerWorkspace(ticketId);
+	const storedCwd = headerCwd ?? (await ctx.sessionQuery.readSession(sid)).session.cwd ?? "";
+	const cwd = await realpathNormalize(storedCwd).catch(() => void 0);
+	if (!cwd || cwd !== workspace.path) return;
+	await workspace.attachSession(sid).catch((error) => {
+		ctx.logger.warn("supermesh: worker workspace attach failed for %s: %s", id, error instanceof Error ? error.message : String(error));
+	});
 }
 function isHumanUserMessage(message) {
 	if (message.source.kind !== "user" && message.source.kind !== "retry") return false;
@@ -33454,13 +35636,14 @@ function normalizeRenamePath(raw) {
 	if (arrowIndex >= 0) return raw.slice(arrowIndex + 4);
 	return raw;
 }
-function availableMergeMethodsOf(repo) {
-	if (repo.status === "merged" || repo.status === "closed") return [];
+function availableMergeMethodsOf(repo, deliveryMode, diff) {
+	if (deliveryMode === "task" || repo.status === "merged" || repo.status === "closed") return [];
 	if (repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed") return [
 		"pr",
 		"merge",
 		"squash"
 	];
+	if (diff.aheadCommits === 0 && !diff.uncommittedChanges && diff.filesChanged === 0) return [];
 	return ["merge", "squash"];
 }
 function extractCommandError(error) {
@@ -33531,12 +35714,13 @@ const result = defineService({
 	async getTicketResult(ticketId, origin) {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket) throw new Error("ticket_not_found");
-		const [projectRow, repoRows, workers, timelineSnapshot, deliverables] = await Promise.all([
+		const [projectRow, repoRows, workers, timelineSnapshot, deliverables, mediaRows] = await Promise.all([
 			db.project.findById(ticket.projectId),
 			db.ticketRepository.listWithRepositoryByTicket(ticket.id),
 			db.worker.listByTicket(ticket.id),
 			timeline.readForTicket(ticket.id),
 			deliverable.load(ticket.id),
+			db.ticketMedia.listByTicket(ticket.id),
 			setting.load().catch(() => null)
 		]);
 		const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
@@ -33559,9 +35743,20 @@ const result = defineService({
 				mergeMethod: row.mergeMethod,
 				mergedAt: row.mergedAt,
 				mergeError: row.mergeError,
-				availableMergeMethods: availableMergeMethodsOf(row),
+				availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff),
 				diff
 			};
+		}));
+		const prSummary = summarizeTicketPullRequests(repositories);
+		const media = mediaRows.map((item) => ({
+			id: item.id,
+			role: item.role,
+			kind: item.kind,
+			name: item.name,
+			mimeType: item.mimeType,
+			caption: item.caption,
+			url: `/api/supermesh/ticket/${encodeURIComponent(ticket.id)}/media/${encodeURIComponent(item.id)}`,
+			createdAt: item.createdAt
 		}));
 		const totals = repositories.reduce((acc, item) => ({
 			filesChanged: acc.filesChanged + item.diff.filesChanged,
@@ -33580,11 +35775,12 @@ const result = defineService({
 			title: ticket.title,
 			description: ticket.description,
 			status: ticket.status,
+			deliveryMode: ticket.deliveryMode,
 			resultSummary: ticket.resultSummary,
 			workspaceDir: ticket.workspaceDir,
-			prUrl: ticket.prUrl,
-			prState: ticket.prState,
-			ciState: ticket.ciState,
+			prUrl: prSummary.prUrl,
+			prState: prSummary.prState,
+			ciState: prSummary.ciState,
 			createdAt: ticket.createdAt,
 			updatedAt: ticket.updatedAt,
 			startedAt: ticket.startedAt,
@@ -33595,7 +35791,8 @@ const result = defineService({
 			repositories,
 			totals,
 			timeline: timelineSnapshot,
-			deliverables
+			deliverables,
+			media
 		};
 	},
 	async mergeRepository(ticketId, repositoryId, options = {}) {
@@ -33627,7 +35824,6 @@ const result = defineService({
 					mergedAt: now,
 					mergeError: null
 				});
-				if (ticket.prUrl === repo.prUrl) await db.ticket.setPullRequest(ticketId, repo.prUrl, "merged", ticket.ciState);
 				if (repo.worktreePath) {
 					await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => void 0);
 					await db.ticketRepository.setWorktree(ticketId, repositoryId, {
@@ -33875,11 +36071,16 @@ const result = defineService({
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
 		const targetIds = input.repositoryIds?.length ? new Set(input.repositoryIds) : new Set(repos.filter((repo) => repo.status !== "merged").map((repo) => repo.repositoryId));
-		for (const repo of repos) if (targetIds.has(repo.repositoryId) && repo.status !== "merged") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "rejected", now, { mergeError: null });
+		if (ticket.deliveryMode === "task") await db.ticketRepository.resetToPending(ticketId, now);
+		else for (const repo of repos) if (targetIds.has(repo.repositoryId) && repo.status !== "merged") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "rejected", now, { mergeError: null });
 		if (ticket.status === "done") await db.ticket.revive(ticketId, now);
 		const targetRepos = repos.filter((repo) => targetIds.has(repo.repositoryId));
-		const repoHint = targetRepos.length ? `涉及仓库：${targetRepos.map((repo) => `${repo.repositorySlug} (branch=${repo.branch ?? "-"}, base=${repo.baseBranch ?? repo.defaultBranch ?? "main"})`).join("、")}` : "";
-		const prompt = (input.resolveConflict ? [
+		const repoHint = ticket.deliveryMode === "code" && targetRepos.length ? `涉及仓库：${targetRepos.map((repo) => `${repo.repositorySlug} (branch=${repo.branch ?? "-"}, base=${repo.baseBranch ?? repo.defaultBranch ?? "main"})`).join("、")}` : "";
+		const prompt = (ticket.deliveryMode === "task" ? [
+			`[继续处理/返工 · ${ticket.id}]`,
+			`请根据以下人类补充反馈继续执行并验证结果，完成后再次调用 report(ready) 汇报交付：`,
+			feedback
+		] : input.resolveConflict ? [
 			`[合并冲突需解决 · ${ticket.id}]`,
 			repoHint,
 			`请先在对应仓库目录中拉取/合并最新目标基础分支，彻底解决合并冲突并验证通过、提交干净改动后再次调用 report(ready)。`,
@@ -34063,7 +36264,8 @@ function isAbsoluteHttpUrl(value) {
 	return /^https?:\/\//i.test(value.trim());
 }
 function formatPlainResultCard(data, options) {
-	const lines = [`【${data.status === "ready" ? "结果待验收" : data.status === "done" ? "已合入完成" : data.status === "cancelled" ? "已放弃" : data.status === "running" ? "已打回修改" : RESULT_STATUS_LABELS[data.status]}】${data.ticketId} · ${data.title}`];
+	const isTask = data.deliveryMode === "task";
+	const lines = [`【${data.status === "ready" ? "结果待验收" : data.status === "done" ? isTask ? "任务已完成" : "已合入完成" : data.status === "cancelled" ? "已放弃" : data.status === "running" ? "已打回修改" : RESULT_STATUS_LABELS[data.status]}】${data.ticketId} · ${data.title}`];
 	if (data.projectName) lines.push(`项目：${data.projectName}`);
 	const pkg = data.deliverables ?? null;
 	const headline = pkg?.headline?.trim() || data.summary.trim().slice(0, 600);
@@ -34080,9 +36282,31 @@ function formatPlainResultCard(data, options) {
 		lines.push("", "关键指标：");
 		for (const metric of pkg.metrics) lines.push(`• ${formatDeliveryMetricLine(metric)}`);
 	}
-	const attachmentSummary = summarizeDeliverableAttachments(pkg);
-	if (attachmentSummary) lines.push("", attachmentSummary);
-	if (data.repositories.length > 0) {
+	const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "") || "";
+	const isDsBot = options?.channelPlatform === "ds-bot";
+	if (isDsBot && publicOrigin) {
+		const outputList = data.outputImages ?? [];
+		const inputList = data.inputImages ?? [];
+		if (outputList.length > 0) {
+			lines.push("", "交付成果图：");
+			for (const img of outputList.slice(0, 4)) if (img.url) lines.push(`![${img.caption || img.name}](${publicOrigin}${img.url})`);
+		}
+		if (inputList.length > 0) {
+			lines.push("", "工单发起图片：");
+			for (const img of inputList.slice(0, 3)) if (img.url) lines.push(`![${img.caption || img.name}](${publicOrigin}${img.url})`);
+		}
+	} else {
+		const attachmentSummary = summarizeDeliverableAttachments(pkg);
+		const inputCount = data.inputImages?.length ?? 0;
+		if (isDsBot) {
+			const totalImgs = (data.outputImages?.length ?? 0) + inputCount;
+			if (totalImgs > 0) lines.push("", `包含 ${totalImgs} 张图片素材/成果图，请在结果页查看。`);
+		} else if (attachmentSummary || inputCount > 0) {
+			const parts = [attachmentSummary, inputCount > 0 ? `${inputCount} 张发起图片` : null].filter(Boolean);
+			lines.push("", parts.join(" · "));
+		}
+	}
+	if (!isTask && data.repositories.length > 0) {
 		lines.push("", "涉及仓库：");
 		for (const repo of data.repositories) {
 			const status = REPO_STATUS_LABELS[repo.status] ?? repo.status;
@@ -34092,15 +36316,37 @@ function formatPlainResultCard(data, options) {
 		}
 	}
 	lines.push("", `查看结果：${data.resultUrl}`);
-	if (data.status === "ready") {
+	if (data.status === "ready" && !isTask) {
 		const isTextFirst = options?.channelPlatform === "ds-bot" || options?.channelPlatform === "wechat";
 		lines.push(isTextFirst ? "可回复「合入」一键合入、回复「放弃」取消，或回复「拒绝：<原因>」/「修改：<你的意见>」打回继续修改。" : "可点击卡片按钮操作，或回复「合入」/「拒绝：<原因>」/「放弃」。");
-	}
+	} else if (data.status === "done" && isTask) lines.push("如需补充修改或继续处理，可回复「修改：<你的意见>」。");
 	return lines.join("\n");
+}
+async function loadTicketImageRefs(ticketId) {
+	const rows = await db.ticketMedia.listByTicket(ticketId).catch(() => []);
+	const inputImages = [];
+	const outputImages = [];
+	for (const row of rows) {
+		if (row.kind !== "image") continue;
+		const ref = {
+			id: row.id,
+			name: row.name,
+			path: row.path,
+			url: `/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(row.id)}`,
+			caption: row.caption
+		};
+		if (row.role === "input") inputImages.push(ref);
+		else outputImages.push(ref);
+	}
+	return {
+		inputImages,
+		outputImages
+	};
 }
 async function buildResultCardData(ticketId) {
 	const ticket = await db.ticket.findById(ticketId);
 	if (!ticket) return null;
+	const { inputImages, outputImages } = await loadTicketImageRefs(ticketId);
 	try {
 		const view = await result.getTicketResult(ticketId);
 		const repositories = view.repositories.map((repo) => ({
@@ -34127,14 +36373,17 @@ async function buildResultCardData(ticketId) {
 			title: view.title,
 			projectName: view.projectName,
 			status: view.status,
+			deliveryMode: view.deliveryMode,
 			summary,
 			resultUrl: view.resultUrl,
 			repositories,
 			totals: view.totals,
 			hasConflicts: conflictFiles.length > 0,
 			conflictFiles,
-			canMerge: view.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected")),
-			deliverables: view.deliverables ?? null
+			canMerge: view.deliveryMode === "code" && view.status === "ready" && repositories.some((repo) => repo.status === "ready" || repo.status === "rejected"),
+			deliverables: view.deliverables ?? null,
+			...inputImages.length > 0 ? { inputImages } : {},
+			...outputImages.length > 0 ? { outputImages } : {}
 		};
 	} catch {
 		const [project, repoLinks, workers, deliverables] = await Promise.all([
@@ -34143,7 +36392,7 @@ async function buildResultCardData(ticketId) {
 			db.worker.listByTicket(ticket.id),
 			deliverable.load(ticket.id).catch(() => null)
 		]);
-		const latestWorker = workers.at(-1);
+		const latestWorker$1 = latestWorker(workers);
 		const repositories = repoLinks.map((repo) => ({
 			repositoryId: repo.repositoryId,
 			name: repo.repositoryName,
@@ -34159,7 +36408,7 @@ async function buildResultCardData(ticketId) {
 			additions: 0,
 			deletions: 0,
 			mergeError: repo.mergeError,
-			availableMergeMethods: repo.status === "merged" || repo.status === "closed" ? [] : repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed" ? [
+			availableMergeMethods: ticket.deliveryMode === "task" || repo.status === "merged" || repo.status === "closed" ? [] : repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed" ? [
 				"pr",
 				"merge",
 				"squash"
@@ -34171,7 +36420,8 @@ async function buildResultCardData(ticketId) {
 			title: ticket.title,
 			projectName: project?.name ?? ticket.projectId,
 			status: ticket.status,
-			summary: ticket.resultSummary?.trim() || latestWorker?.report?.trim() || "",
+			deliveryMode: ticket.deliveryMode,
+			summary: ticket.resultSummary?.trim() || latestWorker$1?.report?.trim() || "",
 			resultUrl: result.buildResultUrl(ticket.id),
 			repositories,
 			totals: {
@@ -34181,8 +36431,10 @@ async function buildResultCardData(ticketId) {
 			},
 			hasConflicts: conflictFiles.length > 0,
 			conflictFiles,
-			canMerge: ticket.status === "ready" && (repositories.length === 0 || repositories.some((repo) => repo.status === "ready" || repo.status === "rejected")),
-			deliverables
+			canMerge: ticket.deliveryMode === "code" && ticket.status === "ready" && repositories.some((repo) => repo.status === "ready" || repo.status === "rejected"),
+			deliverables,
+			...inputImages.length > 0 ? { inputImages } : {},
+			...outputImages.length > 0 ? { outputImages } : {}
 		};
 	}
 }
@@ -34223,21 +36475,21 @@ async function notifyTicketReady(ticketId, options) {
 	if (!cardData) return null;
 	const platform = isBot ? "ds-bot" : chatPlatformOf(channelId) ?? void 0;
 	const message = formatPlainResultCard(cardData, { channelPlatform: platform });
-	const latestWorker = (await db.worker.listByTicket(ticket.id)).at(-1);
-	const revisionKey = latestWorker?.reportAt ?? latestWorker?.endedAt ?? ticket.updatedAt;
+	const latestWorker$2 = latestWorker(await db.worker.listByTicket(ticket.id));
+	const revisionKey = latestWorker$2?.reportAt ?? latestWorker$2?.endedAt ?? ticket.updatedAt;
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-cLPX5asi.js");
+			const { bot } = await import("./bot-B-pGVIWe.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-b9xnlsBL.js");
+			const { chat } = await import("./chat-C2sLvHJr.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
-	if (platform === "feishu") await finalizeFeishuProgressCard(ticket.id, "ready").catch(() => void 0);
+	if (platform === "feishu") await finalizeFeishuProgressCard(ticket.id, ticket.status === "done" || ticket.deliveryMode === "task" ? "done" : "ready").catch(() => void 0);
 	if (!options?.forceNew) {
 		const existing = await db.inbox.findLatestResultByTicket(ticket.id, channelId);
 		if (existing && (existing.status === "pending" || existing.dedupeKey === dedupeKey)) {
@@ -34273,7 +36525,7 @@ async function notifyTicketReady(ticketId, options) {
 			targetType: extracted.scope === "direct" ? "bot" : "group",
 			targetId: extracted.chatId
 		} : {},
-		title: `结果待验收 · ${ticket.id} ${ticket.title}`,
+		title: `${ticket.deliveryMode === "task" ? "任务已完成" : "结果待验收"} · ${ticket.id} ${ticket.title}`,
 		message
 	});
 	await publishRow(row.id);
@@ -34292,7 +36544,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-b9xnlsBL.js");
+	const { chat } = await import("./chat-C2sLvHJr.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -34330,13 +36582,42 @@ function buildApprovalBodyMarkdown(approval, question) {
 	}
 	return lines.join("\n") || "检测到可跟进事项，请确认是否创建工单。";
 }
+function buildFeishuInputImageElements(inputImages, feishuInputImageKeys, sectionLabel = "工单发起图片") {
+	if (!inputImages?.length || !feishuInputImageKeys) return [];
+	const items = [];
+	for (const img of inputImages) {
+		const key = feishuInputImageKeys[img.path];
+		if (!key) continue;
+		items.push({
+			imageKey: key,
+			alt: clampSingleLine(img.caption?.trim() || img.name?.trim() || sectionLabel, 60)
+		});
+	}
+	if (!items.length) return [];
+	const elements = [{
+		tag: "markdown",
+		content: `**${sectionLabel}**`
+	}];
+	for (const item of items) elements.push({
+		tag: "img",
+		img_key: item.imageKey,
+		alt: {
+			tag: "plain_text",
+			content: item.alt
+		},
+		mode: "fit_horizontal",
+		preview: true
+	});
+	return elements;
+}
 function buildFeishuApprovalCard(approval, question, options) {
 	const isPreset = approval.kind === "group_preset";
 	const presetLabel = approval.targetPreset ? CHAT_SCENARIO_PRESET_LABELS[approval.targetPreset] : "自定义";
 	const headerTitle = isPreset ? `群聊预设切换确认 · ${presetLabel}` : approval.title?.trim() ? `建单确认 · ${approval.title.trim()}` : "建单确认";
 	const markdown = buildApprovalBodyMarkdown(approval, question);
-	if (options?.visualPackage) {
-		const visualElements = buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: headerTitle });
+	const inputImageElements = buildFeishuInputImageElements(options?.inputImages, options?.feishuInputImageKeys, "发起附图");
+	if (options?.visualPackage || inputImageElements.length > 0) {
+		const visualElements = options?.visualPackage ? buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: headerTitle }) : [];
 		return {
 			schema: "2.0",
 			config: {
@@ -34356,6 +36637,7 @@ function buildFeishuApprovalCard(approval, question, options) {
 					content: markdown
 				},
 				...visualElements,
+				...inputImageElements,
 				{ tag: "hr" },
 				{
 					tag: "column_set",
@@ -34458,7 +36740,7 @@ function buildFeishuApprovalCard(approval, question, options) {
 		]
 	};
 }
-function buildFeishuApprovalDecisionCard(summary, statusText) {
+function buildFeishuApprovalDecisionCard(summary, statusText, preservedImages) {
 	const isApproved = summary.status === "approved";
 	const isRejected = summary.status === "rejected";
 	const isPreset = summary.kind === "group_preset";
@@ -34469,6 +36751,16 @@ function buildFeishuApprovalDecisionCard(summary, statusText) {
 	const markdown = buildApprovalBodyMarkdown(summary);
 	const noteParts = [statusText.trim() || titlePrefix];
 	if (summary.decidedBy?.trim() && !noteParts[0].includes(summary.decidedBy.trim())) noteParts.push(`操作人：${summary.decidedBy.trim()}`);
+	const imageElements = (preservedImages ?? []).slice(0, 4).map((item) => ({
+		tag: "img",
+		img_key: item.imageKey,
+		alt: {
+			tag: "plain_text",
+			content: clampSingleLine(item.caption || "原附图", 60)
+		},
+		mode: "fit_horizontal",
+		preview: true
+	}));
 	return {
 		config: {
 			wide_screen_mode: true,
@@ -34486,6 +36778,7 @@ function buildFeishuApprovalDecisionCard(summary, statusText) {
 				tag: "markdown",
 				content: markdown
 			},
+			...imageElements,
 			{ tag: "hr" },
 			{
 				tag: "note",
@@ -34534,14 +36827,16 @@ function buildFeishuAskCard(askId, question, explicitOptions, options) {
 		options: [...explicitOptions]
 	} : parseFeishuAskOptions(question);
 	const hasOptions = parsed.options.length >= 2;
-	if (options?.visualPackage) {
-		const visualElements = buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: options.visualPackage.headline || "附图" });
+	const inputImageElements = buildFeishuInputImageElements(options?.inputImages, options?.feishuInputImageKeys, "关联发起图片");
+	if (options?.visualPackage || inputImageElements.length > 0) {
+		const visualElements = options?.visualPackage ? buildFeishuVisualElements(options.visualPackage, options.feishuImageKeys ?? {}, { fallbackAlt: options.visualPackage.headline || "附图" }) : [];
 		const v2Elements = [
 			{
 				tag: "markdown",
 				content: question.trim()
 			},
 			...visualElements,
+			...inputImageElements,
 			{ tag: "hr" }
 		];
 		if (hasOptions) v2Elements.push({
@@ -34680,6 +36975,16 @@ function buildFeishuAskClosedCard(input) {
 	if (isAnswered && answerText) markdownParts.push(`**已回复：** ${answerText.slice(0, 500)}`);
 	const content = markdownParts.join("\n\n") || (isAnswered ? "该提问已回答。" : "该提问已关闭/忽略。");
 	const noteText = input.note.trim() || (isAnswered ? "已回答" : "已关闭 / 已忽略");
+	const imageElements = (input.preservedImages ?? []).slice(0, 4).map((item) => ({
+		tag: "img",
+		img_key: item.imageKey,
+		alt: {
+			tag: "plain_text",
+			content: clampSingleLine(item.caption || "原附图", 60)
+		},
+		mode: "fit_horizontal",
+		preview: true
+	}));
 	return {
 		config: {
 			wide_screen_mode: true,
@@ -34697,6 +37002,7 @@ function buildFeishuAskClosedCard(input) {
 				tag: "markdown",
 				content
 			},
+			...imageElements,
 			{ tag: "hr" },
 			{
 				tag: "note",
@@ -34708,14 +37014,15 @@ function buildFeishuAskClosedCard(input) {
 		]
 	};
 }
-function buildFeishuAskAnsweredCard(question, selectedText, actor) {
+function buildFeishuAskAnsweredCard(question, selectedText, actor, preservedImages) {
 	const noteParts = [`已选择：${selectedText}`];
 	if (actor?.trim()) noteParts.push(`操作人：${actor.trim()}`);
 	return buildFeishuAskClosedCard({
 		question,
 		status: "answered",
 		answer: selectedText,
-		note: noteParts.join(" · ")
+		note: noteParts.join(" · "),
+		preservedImages
 	});
 }
 function v2ButtonColumn(button) {
@@ -35390,6 +37697,7 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 	return elements;
 }
 function buildFeishuResultCard(data, options) {
+	const isTask = data.deliveryMode === "task";
 	const isReady = data.status === "ready";
 	const isDone = data.status === "done";
 	const isCancelled = data.status === "cancelled";
@@ -35397,7 +37705,7 @@ function buildFeishuResultCard(data, options) {
 	const hasConflictKeyword = data.conflictFiles.some((item) => /conflict|冲突/i.test(item));
 	const hasMergeError = data.hasConflicts || data.conflictFiles.length > 0;
 	const template = isDone ? "green" : isCancelled ? "grey" : hasMergeError ? hasConflictKeyword ? "orange" : "red" : isRunning ? "orange" : "blue";
-	const headerTitle = clampSingleLine(`${isDone ? "已合入完成" : isCancelled ? "已放弃" : isRunning ? "已打回修改" : hasMergeError ? hasConflictKeyword ? "合入遇冲突" : "合入失败" : RESULT_STATUS_LABELS[data.status] || "结果待验收"} · ${data.ticketId} ${data.title}`, 72);
+	const headerTitle = clampSingleLine(`${isDone ? isTask ? "任务已完成" : "已合入完成" : isCancelled ? "已放弃" : isRunning ? "已打回修改" : hasMergeError ? hasConflictKeyword ? "合入遇冲突" : "合入失败" : RESULT_STATUS_LABELS[data.status] || "结果待验收"} · ${data.ticketId} ${data.title}`, 72);
 	const pkg = data.deliverables ?? null;
 	const imageKeys = data.feishuImageKeys ?? {};
 	const summaryTrimmed = (data.summary || "").trim();
@@ -35444,7 +37752,9 @@ function buildFeishuResultCard(data, options) {
 		content: radarStrip
 	});
 	const visualBlocks = pkg ? buildRenderableVisualBlocks(pkg.visuals, imageKeys) : [];
+	const inputImageElements = buildFeishuInputImageElements(data.inputImages, data.feishuInputImageKeys, "工单发起图片");
 	if (visualBlocks.length > 0) elements.push(...visualBlocks[0]);
+	else if (inputImageElements.length > 0) elements.push(...inputImageElements.slice(0, 3));
 	detailSections.push(...buildChangeOverviewDetailLines(pkg?.changeOverview));
 	if (pkg?.steps?.length) {
 		const stepLines = ["**执行步骤**"];
@@ -35456,13 +37766,16 @@ function buildFeishuResultCard(data, options) {
 	}
 	if (summaryTrimmed && summaryTrimmed.length > headlineText.length + 12) detailSections.push(`**完整报告**\n${summaryTrimmed.slice(0, 6e3)}`);
 	const extraVisualBlocks = visualBlocks.slice(1);
-	if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
+	const foldedInputImages = visualBlocks.length > 0 ? inputImageElements : inputImageElements.slice(3);
+	if (detailSections.length > 0 || extraVisualBlocks.length > 0 || foldedInputImages.length > 0) {
 		const panelElements = [];
 		if (detailSections.length > 0) panelElements.push({
 			tag: "markdown",
 			content: detailSections.join("\n\n")
 		});
 		for (const block of extraVisualBlocks) panelElements.push(...block);
+		if (foldedInputImages.length > 0) panelElements.push(...foldedInputImages);
+		const hasMoreImages = extraVisualBlocks.length > 0 || foldedInputImages.length > 0;
 		elements.push({
 			tag: "collapsible_panel",
 			expanded: false,
@@ -35472,7 +37785,7 @@ function buildFeishuResultCard(data, options) {
 			},
 			header: { title: {
 				tag: "plain_text",
-				content: extraVisualBlocks.length > 0 ? "查看改动明细、验证与更多截图" : "查看改动明细与验证"
+				content: hasMoreImages ? "查看明细、发起图片与更多截图" : "查看改动明细与验证"
 			} },
 			elements: panelElements
 		});
@@ -35480,7 +37793,7 @@ function buildFeishuResultCard(data, options) {
 	const tailLines = [];
 	const urlArtifacts = (pkg?.artifacts ?? []).filter((artifact) => artifact.kind === "url" && isAbsoluteHttpUrl(artifact.url));
 	if (urlArtifacts.length > 0) tailLines.push(`**相关链接：** ${urlArtifacts.slice(0, 4).map((a) => `[${a.title}](${a.url})`).join(" · ")}`);
-	if (data.repositories.length > 0) {
+	if (!isTask && data.repositories.length > 0) {
 		if (tailLines.length > 0) tailLines.push("");
 		for (const repo of data.repositories) {
 			const statusTag = RESULT_REPO_STATUS_TAGS[repo.status] ?? `<text_tag color='neutral'>${REPO_STATUS_LABELS[repo.status] ?? repo.status}</text_tag>`;
@@ -35499,7 +37812,7 @@ function buildFeishuResultCard(data, options) {
 		content: tailLines.join("\n")
 	});
 	const actionColumns = [];
-	if (isReady) {
+	if (isReady && !isTask) {
 		if (data.repositories.length === 0) actionColumns.push(v2ButtonColumn({
 			tag: "button",
 			text: {
@@ -35624,7 +37937,7 @@ function buildFeishuResultCard(data, options) {
 		horizontal_spacing: "small",
 		columns: actionColumns
 	});
-	if (isReady) elements.push({
+	if (isReady || isTask && isDone) elements.push({
 		tag: "form",
 		name: `result_reject_form_${data.ticketId.replace(/[^\w-]/g, "_")}`,
 		elements: [{
@@ -35632,7 +37945,7 @@ function buildFeishuResultCard(data, options) {
 			name: "reject_reason",
 			placeholder: {
 				tag: "plain_text",
-				content: "如需打回修改，请填写修改原因或具体意见…"
+				content: isTask ? "如需继续处理或补充修改，请填写反馈意见…" : "如需打回修改，请填写修改原因或具体意见…"
 			},
 			width: "fill"
 		}, {
@@ -35640,9 +37953,9 @@ function buildFeishuResultCard(data, options) {
 			name: "submit_reject",
 			text: {
 				tag: "plain_text",
-				content: "提交打回"
+				content: isTask ? "继续处理" : "提交打回"
 			},
-			type: "danger",
+			type: isTask ? "default" : "danger",
 			form_action_type: "submit",
 			behaviors: [{
 				type: "callback",
@@ -35911,7 +38224,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-b9xnlsBL.js");
+	const { chat } = await import("./chat-C2sLvHJr.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -36006,7 +38319,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-b9xnlsBL.js");
+		const { chat } = await import("./chat-C2sLvHJr.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -36275,10 +38588,15 @@ const TRIGGER_KIND_LABELS = {
 	ci: "CI 变化",
 	push: "推送"
 };
-function formatWorkerExecutionConfig(settings) {
-	const lines = ["执行配置：", `Auto Merge：${settings.autoMerge ? "开启" : "关闭"}`];
-	if (settings.autoMerge) lines.push(`Auto Merge Max Lines：${settings.autoMergeMaxLines}`);
-	return lines.join("\n");
+const UI_VIDEO_DEMO_HINT = "UI 演示视频：开启（涉及交互、动效、多步 UI 流程或用户明确要求时，交付前按 ui-demo-video skill 委托 subagent 单脚本连续录制突出重点的演示视频，控制在 60 秒内，并附入 deliverables.artifacts）";
+function formatWorkerExecutionConfig(settings, options) {
+	const lines = [];
+	if (options?.deliveryMode !== "task") {
+		lines.push(`Auto Merge：${settings.autoMerge ? "开启" : "关闭"}`);
+		if (settings.autoMerge) lines.push(`Auto Merge Max Lines：${settings.autoMergeMaxLines}`);
+	}
+	if (settings.uiVideoDemo) lines.push(UI_VIDEO_DEMO_HINT);
+	return lines.length ? ["执行配置：", ...lines].join("\n") : "";
 }
 function triggerDetailLabel(latest) {
 	if (!latest) return null;
@@ -36340,11 +38658,15 @@ function formatWorkerDispatchPrompt(input, refs) {
 		"参与仓库（各子目录均为独立 Git worktree）：",
 		...input.repositories.map((repo) => `- ./${repo.slug} (${repo.name}) | branch=${repo.branch ?? "-"} | base=${repo.baseBranch ?? "-"} | mode=${repo.remoteUrl ? "remote" : "local"}`)
 	].join("\n") : "";
+	const modeLine = !input.dispatched && input.ticket.deliveryMode === "task" ? "交付模式：task（非代码执行，如 OPS 运维/排障/调研/报告/评审）。挂载仓库仅作工作区与参考，不要提交代码或开 PR，完成后通过 report(ready) 交付摘要与 deliverables 产物即可自动收口。" : "";
+	const mediaLines = !input.dispatched && input.inputMedia?.length ? ["工单发起图片（可直接用读图工具查看）：", ...input.inputMedia.map((item) => `- ${item.path}${item.caption ? ` (${item.caption})` : ""}`)].join("\n") : "";
 	const context = refs.text([
 		`${input.ticket.id}: ${input.ticket.title}`,
 		!input.dispatched && input.ticket.description,
+		modeLine,
+		mediaLines,
 		repoLines,
-		!input.dispatched && formatWorkerExecutionConfig(input.settings),
+		!input.dispatched && formatWorkerExecutionConfig(input.settings, { deliveryMode: input.ticket.deliveryMode }),
 		!input.dispatched && checkout,
 		input.dispatched && (input.recoveryNote ?? input.resumeNote)
 	].filter(Boolean).join("\n"));
@@ -36400,6 +38722,7 @@ function decideTransientRetry(input) {
 	};
 }
 // src/service/worker.ts
+const execGit = promisify(execFile);
 const eventQueues = /* @__PURE__ */ new Map();
 let recoveryId = randomUUID();
 let stopped = false;
@@ -36407,6 +38730,42 @@ let observing = false;
 let slotTail = Promise.resolve();
 let slotActive = 0;
 const closed = (ticket) => ticket.status === "done" || ticket.status === "cancelled";
+async function allPullRequestsSettled(ticketId) {
+	const repos = await db.ticketRepository.listByTicket(ticketId);
+	if (!repos.filter((repo) => Boolean(repo.prUrl)).length) return false;
+	return repos.every((repo) => repo.status === "merged" || repo.status === "closed" || repo.prState === "merged" || repo.prState === "closed");
+}
+async function repoHasLocalChanges(repo) {
+	const cwd = repo.worktreePath && await access$1(repo.worktreePath).then(() => true, () => false) ? repo.worktreePath : repo.directory;
+	if (!await access$1(cwd).then(() => true, () => false)) return false;
+	const env = {
+		...process.env,
+		LC_ALL: "C",
+		GIT_TERMINAL_PROMPT: "0",
+		GCM_INTERACTIVE: "never"
+	};
+	if ((await execGit("git", ["status", "--porcelain=v1"], {
+		cwd,
+		timeout: 15e3,
+		windowsHide: true,
+		env
+	}).then((res) => res.stdout.trim(), () => "")).length > 0) return true;
+	const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null);
+	if (!baseBranch) return true;
+	const compareTarget = repo.worktreePath ? "HEAD" : repo.branch || "HEAD";
+	const aheadRaw = await execGit("git", [
+		"rev-list",
+		"--count",
+		`${baseBranch}..${compareTarget}`
+	], {
+		cwd,
+		timeout: 15e3,
+		windowsHide: true,
+		env
+	}).then((res) => res.stdout.trim(), () => null);
+	if (aheadRaw === null) return true;
+	return (Number.parseInt(aheadRaw, 10) || 0) > 0;
+}
 function samePath(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
 }
@@ -36480,15 +38839,16 @@ const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, 
 	const ticket = await db.ticket.findById(ticketId);
 	if (!ticket) return;
 	const finished = closed(ticket);
-	const ctx = getServerContext(server);
-	for (const current of await db.worker.listByTicket(ticketId)) {
-		if (current.status !== "ended" || !current.startedAt) continue;
-		if (!finished && !await session.isDedicatedWorker(current.id).catch(() => false)) continue;
-		if (await archive.session(current.id, finished ? { force: true } : void 0).catch((error) => {
-			ctx.logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
-			return false;
-		})) ctx.logger.info("supermesh: reclaimed worker session ticket=%s session=%s at=%s", ticketId, current.id, (/* @__PURE__ */ new Date()).toISOString());
-		if (finished && current.worktree) await db.worker.update(current.id, { worktree: null }).catch(() => void 0);
+	const endedWorkers = (await db.worker.listByTicket(ticketId)).filter((current) => current.status === "ended" && current.startedAt);
+	if (endedWorkers.length) {
+		const ctx = getServerContext(server);
+		for (const current of endedWorkers) {
+			if (!finished && !await session.isDedicatedWorker(current.id).catch(() => false)) continue;
+			if (await archive.session(current.id, finished ? { force: true } : void 0).catch((error) => {
+				ctx.logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
+				return false;
+			})) ctx.logger.info("supermesh: reclaimed worker session ticket=%s session=%s at=%s", ticketId, current.id, (/* @__PURE__ */ new Date()).toISOString());
+		}
 	}
 	if (finished) {
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
@@ -36512,10 +38872,18 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 		}
 		const answered = asks.filter((message) => message.answer);
 		if (answered.length) {
-			const receipts = await session.receipts(workerRow.id);
-			if (answered.some((message) => !receipts.some((receipt) => receipt.requestId === `supermesh:answer:${message.id}`))) {
+			if (answered.some((message) => !message.answerRelayedAt)) {
 				await deferWhileWaiting(workerRow);
 				return;
+			}
+			const needsReceipt = answered.filter((message) => !askWait.wasResolvedInProcess(message.id));
+			if (needsReceipt.length) {
+				const receipts = await session.receipts(workerRow.id);
+				const missing = needsReceipt.filter((message) => !receipts.some((receipt) => receipt.requestId === `supermesh:answer:${message.id}`));
+				if (missing.length && !await allAnsweredInSessionHistory(workerRow.id, missing)) {
+					await deferWhileWaiting(workerRow);
+					return;
+				}
 			}
 		}
 	}
@@ -36527,8 +38895,8 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === "failed" ? "failed" : "completed"), now);
 	const ticket = await db.ticket.findById(workerRow.ticketId);
 	if (ticket && !closed(ticket)) {
-		if (ticket.prState === "merged" || ticket.prState === "closed") await finishTicket(ticket.id, "done", now, now);
-		else if (!reason && workerRow.reportState === "dropped") await finishTicket(ticket.id, "done", now, now);
+		if (await allPullRequestsSettled(ticket.id)) await finishTicket(ticket.id, "done", now, now);
+		else if (!reason && workerRow.reportState === "dropped") await finishTicket(ticket.id, "cancelled", now, now, workerRow.report ?? "worker_dropped");
 		else if (!reason && workerRow.reportState === "ready") await settleReady(ticket, workerRow, now);
 		else {
 			await db.ticket.setOpenStatus(ticket.id, "running", now);
@@ -36545,7 +38913,7 @@ async function retryOrFail(current, failure) {
 	const activity = await session.activity(worker.id).catch(() => null);
 	if (activity && (activity.running || activity.queued)) return;
 	const ticket = await db.ticket.findById(worker.ticketId);
-	if (!ticket || closed(ticket) || ticket.paused || ticket.prState === "merged" || ticket.prState === "closed") {
+	if (!ticket || closed(ticket) || ticket.paused || await allPullRequestsSettled(ticket.id)) {
 		await finish(worker, "failed");
 		return;
 	}
@@ -36565,18 +38933,22 @@ async function dispatchRetry(worker, ticket, project, now) {
 	if (!retryAt || !await db.worker.claimRetry(worker.id, now)) return;
 	try {
 		const agent = await session.activate(worker.id);
-		const direct = worker.branch === "";
+		const direct = worker.directCheckout === 1;
 		let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
 		if (!attached.length) {
-			const projectRepos = await db.repository.listEnabledByProject(project.id);
-			if (projectRepos.length) {
-				await db.ticketRepository.attachMany(ticket.id, projectRepos.map((repo) => repo.id));
+			let projectRepos = await db.repository.listEnabledByProject(project.id);
+			if (!projectRepos.length) {
+				await repository.ensureDefaultWorkspace(project.id);
+				projectRepos = await db.repository.listEnabledByProject(project.id);
+			}
+			if (projectRepos.length === 1) {
+				await db.ticketRepository.attachMany(ticket.id, [projectRepos[0].id]);
 				attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
 			}
 		}
 		let targetDir = ticket.workspaceDir || worker.workspaceDir || null;
 		if (!direct && attached.length) {
-			const preferredBranch = worker.branch?.trim() || void 0;
+			const preferredBranch = attached.find((repo) => repo.branch)?.branch?.trim() || void 0;
 			const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
 				repositoryId: repo.repositoryId,
 				directory: repo.directory,
@@ -36585,7 +38957,10 @@ async function dispatchRetry(worker, ticket, project, now) {
 				branch: repo.branch,
 				baseBranch: repo.baseBranch,
 				worktreePath: repo.worktreePath
-			})), preferredBranch ? { branch: preferredBranch } : void 0);
+			})), {
+				...preferredBranch ? { branch: preferredBranch } : {},
+				title: ticket.title
+			});
 			targetDir = prepared.workspaceDir;
 			for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
 				worktreePath: entry.worktreePath,
@@ -36594,12 +38969,6 @@ async function dispatchRetry(worker, ticket, project, now) {
 			}, now);
 			await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, now);
 			await db.worker.setWorkspaceDir(worker.id, prepared.workspaceDir);
-			const firstEntry = prepared.entries[0];
-			await db.worker.update(worker.id, {
-				workspaceDir: prepared.workspaceDir,
-				branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
-				worktree: firstEntry?.worktreePath ?? prepared.workspaceDir
-			});
 		} else if (direct && attached[0]) targetDir = attached[0].directory;
 		const wd = getServerContext(server).workingDirectory;
 		if (wd && targetDir && !samePath(wd.get(agent.session), targetDir)) await wd.set(agent, targetDir);
@@ -36615,7 +38984,7 @@ async function dispatchRetry(worker, ticket, project, now) {
 		if (activity.running || activity.queued) return;
 		const latestWorker = await db.worker.findById(worker.id);
 		const latestTicket = await db.ticket.findById(ticket.id);
-		if (!latestWorker || latestWorker.status !== "running" || !latestTicket || latestTicket.paused || closed(latestTicket) || latestTicket.prState === "merged" || latestTicket.prState === "closed") {
+		if (!latestWorker || latestWorker.status !== "running" || !latestTicket || latestTicket.paused || closed(latestTicket) || await allPullRequestsSettled(latestTicket.id)) {
 			await db.worker.restoreRetry(worker.id, retryAt);
 			return;
 		}
@@ -36679,7 +39048,7 @@ const worker = defineService({
 		}
 		if (!owner) return { allowed: false };
 		const current = await db.worker.findDirectExecution(id);
-		if (!current) return {
+		if (!current || await allPullRequestsSettled(ticket.id)) return {
 			allowed: false,
 			notice: await directInputNotice(ticket, workerRow, identity.projectId)
 		};
@@ -36689,9 +39058,9 @@ const worker = defineService({
 			notice: await directInputNotice(ticket, workerRow, identity.projectId)
 		};
 		const ctx = getServerContext(server);
-		const direct = current.branch === "";
+		const direct = current.directCheckout === 1;
 		const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
-		const expectedDir = direct ? current.workspaceDir || ticket.workspaceDir || attached[0]?.directory || ticketWorkspaceDir(ticket.id) : ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id);
+		const expectedDir = direct ? current.workspaceDir || ticket.workspaceDir || ticketWorkspaceDir(ticket.id) : ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id);
 		const activeDir = ctx.workingDirectory.get(agent.session);
 		if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || !samePath(activeDir, expectedDir)) return {
 			allowed: false,
@@ -36768,7 +39137,7 @@ const worker = defineService({
 					await archiveEndedWorkers(ticket.id);
 					continue;
 				}
-				if (ticket.prState === "merged" || ticket.prState === "closed") {
+				if (await allPullRequestsSettled(ticket.id)) {
 					const now = (/* @__PURE__ */ new Date()).toISOString();
 					await db.worker.end(workerRow.id, "stopped", now);
 					await finishTicket(ticket.id, "done", now, now);
@@ -36806,7 +39175,7 @@ const worker = defineService({
 					await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
 					continue;
 				}
-				if (ticket.prState === "merged" || ticket.prState === "closed") {
+				if (await allPullRequestsSettled(ticket.id)) {
 					const now = (/* @__PURE__ */ new Date()).toISOString();
 					await db.worker.end(workerRow.id, "stopped", now);
 					await finishTicket(ticket.id, "done", now, now);
@@ -36831,32 +39200,33 @@ const worker = defineService({
 					if (priority === "human" && counts.backgroundRunning > 0 && await yieldBackgroundSlot()) counts = countWorkerSlots(await db.worker.listRunning());
 					if (!canStartWorker(priority, counts, settings)) continue;
 				}
-				const direct = workerRow.branch === "";
+				const direct = workerRow.directCheckout === 1;
 				if (direct && await db.worker.projectCheckoutBusy(project.id, workerRow.id)) continue;
 				let started = false;
 				let createdSession = false;
 				try {
 					let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
 					if (!attached.length) {
-						const projectRepos = await db.repository.listEnabledByProject(project.id);
-						if (projectRepos.length) {
-							await db.ticketRepository.attachMany(ticket.id, projectRepos.map((repo) => repo.id));
-							attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+						let projectRepos = await db.repository.listEnabledByProject(project.id);
+						if (!projectRepos.length) {
+							await repository.ensureDefaultWorkspace(project.id);
+							projectRepos = await db.repository.listEnabledByProject(project.id);
 						}
+						if (projectRepos.length === 1) {
+							await db.ticketRepository.attachMany(ticket.id, [projectRepos[0].id]);
+							attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+						} else if (projectRepos.length > 1) throw new Error(`项目绑定了多个仓库（${projectRepos.map((repo) => repo.slug).join(", ")}），请显式指定 repositoryIds 后再派工`);
 					}
 					const prepAt = (/* @__PURE__ */ new Date()).toISOString();
 					await db.ticket.start(ticket.id, prepAt, prepAt);
 					let targetDir;
 					if (direct) {
 						targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id);
+						if (!attached[0]?.directory) await mkdir(targetDir, { recursive: true });
 						await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt);
-						await db.worker.update(workerRow.id, {
-							workspaceDir: targetDir,
-							branch: "",
-							worktree: null
-						});
+						await db.worker.setWorkspaceDir(workerRow.id, targetDir);
 					} else {
-						const preferredBranch = workerRow.branch?.trim() || void 0;
+						const preferredBranch = attached.find((repo) => repo.branch)?.branch?.trim() || void 0;
 						const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
 							repositoryId: repo.repositoryId,
 							directory: repo.directory,
@@ -36865,7 +39235,10 @@ const worker = defineService({
 							branch: repo.branch,
 							baseBranch: repo.baseBranch,
 							worktreePath: repo.worktreePath
-						})), preferredBranch ? { branch: preferredBranch } : void 0);
+						})), {
+							...preferredBranch ? { branch: preferredBranch } : {},
+							title: ticket.title
+						});
 						targetDir = prepared.workspaceDir;
 						await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, prepAt);
 						await db.worker.setWorkspaceDir(workerRow.id, prepared.workspaceDir);
@@ -36874,20 +39247,11 @@ const worker = defineService({
 							branch: entry.branch,
 							baseBranch: entry.baseBranch
 						}, prepAt);
-						const firstEntry = prepared.entries[0];
-						await db.worker.update(workerRow.id, {
-							workspaceDir: prepared.workspaceDir,
-							branch: firstEntry?.branch ?? (preferredBranch || ticketBranch(ticket.id)),
-							worktree: firstEntry?.worktreePath ?? prepared.workspaceDir
-						});
 					}
 					if (stopped) throw new Error("worker_stopped");
 					const existing = await session.resolve(workerRow.id);
 					if (!existing) {
-						if (session.isArchived(workerRow.id)) {
-							if (workerRow.worktree) await worktree.waitForCleanup(SessionId(workerRow.id));
-							throw new Error("session_identity_conflict");
-						}
+						if (session.isArchived(workerRow.id)) throw new Error("session_identity_conflict");
 						await session.create("worker", {
 							sessionId: workerRow.id,
 							ticketId: ticket.id,
@@ -36907,7 +39271,7 @@ const worker = defineService({
 						name: repo.repositoryName,
 						slug: repo.repositorySlug
 					})));
-					const threads = await db.ticketThread.listSubscriptionsByTicket(ticket.id);
+					const [threads, inputMedia] = await Promise.all([db.ticketThread.listSubscriptionsByTicket(ticket.id), ticketMedia.list(ticket.id, "input")]);
 					const sources = await Promise.all(threads.map(async (link) => {
 						const [thread, latest] = await Promise.all([db.thread.findById(link.threadId), db.trigger.findLatestByThread(link.threadId)]);
 						return {
@@ -36917,13 +39281,17 @@ const worker = defineService({
 						};
 					}));
 					const dispatched = Boolean(existing) && await session.dispatched(workerRow.id);
+					const uiVideoDemo = setting.resolveUiVideoDemo(project, settings);
 					const prompt = formatWorkerDispatchPrompt({
 						ticket: {
 							...ticket,
 							workspaceDir: targetDir
 						},
 						worktree: !direct,
-						settings,
+						settings: {
+							...settings,
+							uiVideoDemo
+						},
 						sources,
 						repositories: latestRepos.map((repo) => ({
 							name: repo.repositoryName,
@@ -36932,6 +39300,11 @@ const worker = defineService({
 							baseBranch: repo.baseBranch ?? repo.defaultBranch,
 							remoteUrl: repo.remoteUrl,
 							worktreePath: repo.worktreePath
+						})),
+						inputMedia: inputMedia.map((item) => ({
+							name: item.name,
+							path: item.path,
+							caption: item.caption
 						})),
 						dispatched,
 						recoveryNote: workerRow.recoveryNote,
@@ -36962,7 +39335,7 @@ const worker = defineService({
 							backgroundRunning: Math.max(0, counts.backgroundRunning - 1)
 						};
 						await db.worker.end(workerRow.id, "stopped", now);
-						const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.branch ?? void 0, true, priority).catch(() => void 0);
+						const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.directCheckout === 1, true, priority).catch(() => void 0);
 						if (replacement && !rotated.has(ticket.id)) {
 							rotated.add(ticket.id);
 							queueable.set(replacement.id, replacement);
@@ -36983,7 +39356,7 @@ const worker = defineService({
 					if (createdSession ? !await session.dispatched(workerRow.id).catch(() => true) : !started && !await session.dispatched(workerRow.id).catch(() => true)) await archive.session(workerRow.id, { force: true }).catch(() => void 0);
 					await db.worker.end(workerRow.id, "failed", now);
 					const latest = await db.ticket.findById(ticket.id);
-					if (latest && latest.prState === "merged" && !closed(latest)) await finishTicket(latest.id, "done", now, now);
+					if (latest && !closed(latest) && await allPullRequestsSettled(latest.id)) await finishTicket(latest.id, "done", now, now);
 					else if (await db.ticket.setOpenStatus(ticket.id, "queued", now)) await db.ticket.setPrepareError(ticket.id, reason, now);
 					await notifyDispatchFailure(ticket.id, reason, now);
 					if (stopped) break;
@@ -37021,7 +39394,7 @@ const worker = defineService({
 				await db.ticket.setOpenStatus(ticket.id, "running", now);
 				continue;
 			}
-			if (ticket.prState === "merged" || ticket.prState === "closed") {
+			if (await allPullRequestsSettled(ticket.id)) {
 				await db.worker.clearRetry(worker.id);
 				await db.worker.end(worker.id, "stopped", now);
 				await finishTicket(ticket.id, "done", now, now);
@@ -37068,6 +39441,46 @@ const worker = defineService({
 		}
 	},
 	archiveSessions: archiveEndedWorkers,
+	async archiveWorker(workerId, projectId) {
+		const current = await db.worker.findById(workerId);
+		if (!current) throw new Error("Worker 不存在");
+		const ticket = await db.ticket.findById(current.ticketId);
+		if (!ticket || ticket.projectId !== projectId) throw new Error("Worker 不属于当前项目");
+		if (current.status !== "ended") throw new Error(`Worker 当前状态为 ${current.status}，仅允许归档已结束（ended）的 Worker`);
+		if (session.isArchived(current.id) || !await session.resolve(current.id)) return {
+			worker: current,
+			alreadyArchived: true
+		};
+		if (!await archive.session(current.id, { force: true }) && !session.isArchived(current.id)) throw new Error("归档 Worker 会话失败");
+		return {
+			worker: current,
+			alreadyArchived: false
+		};
+	},
+	async closeTicketWithoutChanges(ticketId, projectId, summary) {
+		return withSlotLock(async () => {
+			const trimmed = summary.trim();
+			if (!trimmed) throw new Error("结案摘要不能为空");
+			const ticket = await db.ticket.requireOpen(ticketId, projectId);
+			const active = (await db.worker.listByTicket(ticket.id)).find((item) => item.status === "running" || item.status === "queued");
+			if (active) throw new Error(`存在状态为 ${active.status} 的 Worker，请先 cancel 或等待其结束后再结案`);
+			const repos = await db.ticketRepository.listByTicket(ticket.id);
+			const openPr = repos.find((repo) => repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed");
+			if (openPr) throw new Error(`存在未关闭的 PR/MR（${openPr.prUrl}），不能无代码直接结案；请等待 PR 合并/关闭或由人工处理`);
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			await db.ticket.setResultSummary(ticket.id, trimmed, now);
+			for (const repo of repos) if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticket.id, repo.repositoryId, "closed", now, {
+				mergeMethod: "task_done",
+				mergedAt: now,
+				mergeError: null
+			});
+			await deliverable.ensureForTicket(ticket.id).catch(() => void 0);
+			await db.ticket.finish(ticket.id, "done", now, now);
+			if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId)) await notifyTicketReady(ticket.id).catch(() => void 0);
+			await archiveEndedWorkers(ticket.id);
+			return await db.ticket.findById(ticket.id);
+		});
+	},
 	async stopTicket(ticketId, reason) {
 		return withSlotLock(async () => {
 			const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -37096,8 +39509,7 @@ const worker = defineService({
 	rescue: singlet("worker:rescue", async () => {
 		for (const ticket of await db.ticket.listOpen()) {
 			if (stopped) break;
-			if (ticket.prState !== "merged" && ticket.prState !== "closed") continue;
-			if ((await db.ticketRepository.listByTicket(ticket.id)).length > 1 && !await db.ticketRepository.areAllSettled(ticket.id)) continue;
+			if (!await allPullRequestsSettled(ticket.id)) continue;
 			const now = (/* @__PURE__ */ new Date()).toISOString();
 			await finishTicket(ticket.id, "done", now, now);
 		}
@@ -37124,7 +39536,7 @@ const worker = defineService({
 			if (ticket.paused) continue;
 			try {
 				const project = await db.project.findById(ticket.projectId);
-				if (ticket.prState === "merged" || ticket.prState === "closed") {
+				if (await allPullRequestsSettled(ticket.id)) {
 					await db.worker.end(workerRow.id, "stopped", (/* @__PURE__ */ new Date()).toISOString());
 					await finishTicket(ticket.id, "done", (/* @__PURE__ */ new Date()).toISOString(), (/* @__PURE__ */ new Date()).toISOString());
 					continue;
@@ -37169,11 +39581,11 @@ const worker = defineService({
 				if (workerRow.retryAt) continue;
 				if ((await db.inbox.listByTicket(ticket.id)).some((message) => isOpenAsk(message) && message.workerId === workerRow.id)) continue;
 				const agent = await session.activate(workerRow.id);
-				const direct = workerRow.branch === "";
+				const direct = workerRow.directCheckout === 1;
 				const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
 				let targetDir = ticket.workspaceDir || workerRow.workspaceDir || null;
 				if (!direct && attached.length) {
-					const preferredBranch = workerRow.branch?.trim() || void 0;
+					const preferredBranch = attached.find((repo) => repo.branch)?.branch?.trim() || void 0;
 					const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
 						repositoryId: repo.repositoryId,
 						directory: repo.directory,
@@ -37182,7 +39594,10 @@ const worker = defineService({
 						branch: repo.branch,
 						baseBranch: repo.baseBranch,
 						worktreePath: repo.worktreePath
-					})), preferredBranch ? { branch: preferredBranch } : void 0);
+					})), {
+						...preferredBranch ? { branch: preferredBranch } : {},
+						title: ticket.title
+					});
 					targetDir = prepared.workspaceDir;
 					for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
 						worktreePath: entry.worktreePath,
@@ -37201,7 +39616,7 @@ const worker = defineService({
 				if (workerRow.backgroundUntil) await db.worker.setBackgroundUntil(workerRow.id, null);
 				if (activity.running || stopped) continue;
 				const latest = await db.ticket.findById(ticket.id);
-				if (!latest || latest.paused || closed(latest) || latest.prState === "closed" || latest.prState === "merged" || (await db.worker.findById(workerRow.id))?.status !== "running" || session.isArchived(workerRow.id)) continue;
+				if (!latest || latest.paused || closed(latest) || await allPullRequestsSettled(latest.id) || (await db.worker.findById(workerRow.id))?.status !== "running" || session.isArchived(workerRow.id)) continue;
 				const note = "运行已恢复。先检查目录、git 历史与渠道的当前事实，再决定是否重做外部动作；不要重复开 PR 或发布评论。";
 				await session.send(workerRow.id, note, "recover", `supermesh:recovery:${workerRow.id}:${recoveryId}`);
 				if (latest.prepareError) await db.ticket.setPrepareError(ticket.id, null, (/* @__PURE__ */ new Date()).toISOString());
@@ -37210,8 +39625,8 @@ const worker = defineService({
 				if (stopped) break;
 				const now = (/* @__PURE__ */ new Date()).toISOString();
 				const latest = await db.ticket.findById(ticket.id);
-				if (latest && (closed(latest) || latest.prState === "merged")) {
-					if (latest.prState === "merged" && !closed(latest)) await finishTicket(latest.id, "done", now, now);
+				if (latest && (closed(latest) || await allPullRequestsSettled(latest.id))) {
+					if (!closed(latest)) await finishTicket(latest.id, "done", now, now);
 					await db.worker.end(workerRow.id, "stopped", now);
 					continue;
 				}
@@ -37221,11 +39636,6 @@ const worker = defineService({
 			}
 		}
 		const staleTickets = /* @__PURE__ */ new Set();
-		for (const workerRow of await db.worker.listEndedWorktrees()) {
-			if (stopped) break;
-			const ticket = await db.ticket.findById(workerRow.ticketId);
-			if (ticket && closed(ticket)) staleTickets.add(ticket.id);
-		}
 		for (const repoRow of await db.ticketRepository.listActiveWorktrees()) {
 			if (stopped) break;
 			const ticket = await db.ticket.findById(repoRow.ticketId);
@@ -37265,7 +39675,31 @@ const worker = defineService({
 });
 async function settleReady(ticket, workerRow, now) {
 	const summary = ticket.resultSummary?.trim() || workerRow.report?.trim() || null;
+	if (ticket.deliveryMode === "task") {
+		if (summary !== null) await db.ticket.setResultSummary(ticket.id, summary, now);
+		const repos = await db.ticketRepository.listByTicket(ticket.id);
+		for (const repo of repos) if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticket.id, repo.repositoryId, "closed", now, {
+			mergeMethod: "task_done",
+			mergedAt: now,
+			mergeError: null
+		});
+		await deliverable.ensureForTicket(ticket.id).catch(() => void 0);
+		await db.ticket.finish(ticket.id, "done", now, now);
+		if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId)) await notifyTicketReady(ticket.id).catch(() => void 0);
+		await archiveEndedWorkers(ticket.id);
+		return;
+	}
 	await db.ticketRepository.markAllReady(ticket.id, now);
+	const repos = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
+	if (repos.length > 1) {
+		const inspected = await Promise.all(repos.map(async (repo) => ({
+			repo,
+			changed: Boolean(repo.prUrl) || await repoHasLocalChanges(repo)
+		})));
+		if (inspected.some((item) => item.changed)) {
+			for (const item of inspected) if (!item.changed && item.repo.status === "ready") await db.ticketRepository.markNoChanges(ticket.id, item.repo.repositoryId, now);
+		}
+	}
 	await db.ticket.markReady(ticket.id, summary, now);
 	await deliverable.ensureForTicket(ticket.id).catch(() => void 0);
 	if (isChatChannelId(ticket.channelId) || isBotChannelId(ticket.channelId)) await notifyTicketReady(ticket.id).catch(() => void 0);
@@ -37305,7 +39739,10 @@ async function blockedByDependency(ticketId) {
 async function directInputNotice(ticket, workerRow, projectId) {
 	if (!(await db.project.findById(projectId))?.enabled) return `项目未启用，Worker 不能继续执行工单 ${ticket.id}；请先启用项目再重新发送消息。`;
 	if (ticket.paused) return `工单 ${ticket.id} 已暂停，Worker 不能开始这一轮；请先在工单面板解除暂停，再重新发送消息。`;
-	if (ticket.prState === "merged" || ticket.prState === "closed") return `工单 ${ticket.id} 的变更请求已${ticket.prState === "merged" ? "合并" : "关闭"}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`;
+	if (await allPullRequestsSettled(ticket.id)) {
+		const prSummary = summarizeTicketPullRequests(await db.ticketRepository.listByTicket(ticket.id));
+		return `工单 ${ticket.id} 的变更请求已${prSummary.prState === "merged" ? "合并" : "关闭"}，Worker 不能继续执行；请等待工单结单，或让项目编排新建工单。`;
+	}
 	if (ticket.status !== "running" && ticket.status !== "ready") return `工单 ${ticket.id} 当前状态为 ${ticket.status}，不能直接续跑；请等待当前调度完成，或让项目编排重新派工。`;
 	if (ticket.prepareError) return `工单 ${ticket.id} 准备失败（${ticket.prepareError}），Worker 不能继续执行；请让项目编排重新派工。`;
 	if (await blockedByDependency(ticket.id)) return `工单 ${ticket.id} 有未完成的前置依赖，暂不能继续执行；请等待依赖完成后再试。`;
@@ -37319,9 +39756,9 @@ async function directInputNotice(ticket, workerRow, projectId) {
 	if (workers.some((row) => row.status !== "ended" && row.id !== workerRow.id)) return `工单 ${ticket.id} 已有其他 Worker 在执行或排队，不能重复开始这一轮；请等待当前执行结束。`;
 	return `工单 ${ticket.id} 当前执行状态不允许直接续跑；请让项目编排重新派工，或稍后重试。`;
 }
-async function finishTicket(id, status, endedAt, updatedAt) {
-	await db.ticket.finish(id, status, endedAt, updatedAt);
-	if (status === "cancelled") finalizeFeishuProgressCard(id, "cancelled").catch(() => void 0);
+async function finishTicket(id, status, endedAt, updatedAt, reason) {
+	await db.ticket.finish(id, status, endedAt, updatedAt, reason);
+	if (status === "cancelled") finalizeFeishuProgressCard(id, "cancelled", reason).catch(() => void 0);
 	await archiveEndedWorkers(id);
 }
 function isDispatchNotice(row) {
@@ -37358,7 +39795,7 @@ async function queueDispatchNotice(ticket, input) {
 	});
 }
 async function remindMissedDispatch(ticket) {
-	if (ticket.paused || ticket.prepareError || ticket.prState === "merged" || ticket.prState === "closed") return;
+	if (ticket.paused || ticket.prepareError || await allPullRequestsSettled(ticket.id)) return;
 	const queuedAt = Math.min(Date.parse(ticket.createdAt), Date.parse(ticket.updatedAt));
 	if (!Number.isFinite(queuedAt) || Date.now() - queuedAt < DISPATCH_REMINDER_DELAY_MS) return;
 	if (await findDispatchNotice(ticket.id)) return;
@@ -37391,12 +39828,27 @@ async function notifyDispatchFailure(ticketId, reason, at) {
 		message: `${ticket.id} 派工失败：${reason}。票已退回 queued；用 dispatch_worker 重新派工。`
 	}).catch(() => void 0);
 }
+async function allAnsweredInSessionHistory(workerId, asks) {
+	const { events } = await session.history(workerId).catch(() => ({ events: [] }));
+	if (!events.length) return false;
+	const refs = await references.load();
+	const toolTexts = [];
+	for (const event of events) {
+		if (event.type !== "tool/result") continue;
+		for (const part of event.data.message.content) if (part.type === "text" && part.text.includes("answered ")) toolTexts.push(part.text);
+	}
+	if (!toolTexts.length) return false;
+	return asks.every((ask) => {
+		const shortId = refs.short("i", ask.id);
+		return toolTexts.some((text) => text.includes(`answered ${shortId} ·`) || text.includes(`answered ${ask.id} ·`));
+	});
+}
 async function deferWhileWaiting(current) {
 	const ticket = await db.ticket.findById(current.ticketId);
 	if (!ticket || closed(ticket)) return;
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	await db.worker.end(current.id, "completed", now);
-	if (ticket.prState === "merged") await finishTicket(ticket.id, "done", now, now);
+	if (await allPullRequestsSettled(ticket.id)) await finishTicket(ticket.id, "done", now, now);
 	else await db.ticket.setOpenStatus(ticket.id, "running", now);
 	await notifyRouter(current, "waiting");
 }
@@ -37607,6 +40059,44 @@ function parseDsBotChatId(chatId) {
 function isRecord(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function extractDsBotContentText(content) {
+	const parts = [];
+	for (const raw of content) {
+		if (!isRecord(raw)) continue;
+		if (raw.type === "text" && typeof raw.text === "string" && raw.text.trim()) {
+			parts.push(raw.text);
+			continue;
+		}
+		if (raw.type === "image") {
+			const localPath = typeof raw.path === "string" && raw.path.trim() ? raw.path.trim() : typeof raw.filePath === "string" && raw.filePath.trim() ? raw.filePath.trim() : null;
+			if (localPath) {
+				parts.push(`[图片附件: ${localPath}]`);
+				continue;
+			}
+			const url = typeof raw.url === "string" && raw.url.trim() ? raw.url.trim() : isRecord(raw.source) && typeof raw.source.url === "string" && raw.source.url.trim() ? raw.source.url.trim() : null;
+			if (url && !url.startsWith("data:")) {
+				parts.push(`[图片附件: ${url}]`);
+				continue;
+			}
+			const dataStr = typeof raw.data === "string" && raw.data.trim() ? raw.data.trim() : isRecord(raw.source) && typeof raw.source.data === "string" && raw.source.data.trim() ? raw.source.data.trim() : url?.startsWith("data:image/") ? url.split(",")[1] ?? "" : "";
+			if (dataStr) try {
+				const bytes = Buffer.from(dataStr, "base64");
+				if (bytes.byteLength > 0 && bytes.byteLength <= 10485760) {
+					const mediaType = (typeof raw.mediaType === "string" ? raw.mediaType : isRecord(raw.source) && typeof raw.source.media_type === "string" ? raw.source.media_type : "image/png").toLowerCase();
+					const ext = mediaType.includes("jpeg") || mediaType.includes("jpg") ? ".jpg" : mediaType.includes("webp") ? ".webp" : mediaType.includes("gif") ? ".gif" : ".png";
+					const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+					const dshHome = process.env.DSH_HOME ?? join(homedir(), ".dsh");
+					const dir = join(dshHome, ".supermesh", "uploads", "ds-bot");
+					mkdirSync(dir, { recursive: true });
+					const target = join(dir, `${hash}${ext}`);
+					if (!existsSync(target)) writeFileSync(target, bytes);
+					parts.push(`[图片附件: ${target}]`);
+				}
+			} catch {}
+		}
+	}
+	return parts.join("\n").trim();
+}
 function dsBotTurn(messages, claimed) {
 	const inputs = [];
 	for (let i = messages.length - 1; i >= 0; i--) {
@@ -37615,14 +40105,14 @@ function dsBotTurn(messages, claimed) {
 		if (message.role !== "user" || !message.id || !claimed.has(message.id) || !isRecord(message.source)) continue;
 		const source = message.source;
 		if (source.kind === "user" || source.kind === "user-question-reply") {
-			const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim();
+			const text = extractDsBotContentText(message.content);
 			inputs.push({
 				source,
 				id: message.id,
 				text
 			});
 		} else if (source.kind === "bot" && (source.role === "room" || source.role === "request")) {
-			const text = source.role === "request" ? message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n").trim() : "";
+			const text = source.role === "request" ? extractDsBotContentText(message.content) : "";
 			inputs.push({
 				source,
 				id: message.id,
@@ -38377,14 +40867,16 @@ function createDsBotChannel(driver, deps) {
 		}
 		if (!targetTicketId && effectiveMentioned) {
 			const linkedTicketIds = await db.ticketThread.listTicketIds(threadId);
-			const readyTickets = (await Promise.all(linkedTicketIds.map((id) => db.ticket.findById(id)))).filter((ticket) => Boolean(ticket && ticket.status === "ready")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-			if (readyTickets.length > 0) targetTicketId = readyTickets[0].id;
+			const candidates = (await Promise.all(linkedTicketIds.map((id) => db.ticket.findById(id)))).filter((ticket) => Boolean(ticket && (ticket.status === "ready" || parsed.action === "reject" && ticket.status === "done"))).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+			if (candidates.length > 0) targetTicketId = candidates[0].id;
 		}
 		if (!targetTicketId) return null;
 		const ticket = await db.ticket.findById(targetTicketId);
-		if (!ticket || ticket.status !== "ready") return null;
+		if (!ticket) return null;
+		if (!(parsed.action === "reject" ? ticket.status === "ready" || ticket.status === "done" : ticket.status === "ready")) return null;
 		if (parsed.action === "merge") {
-			if ((await db.ticketRepository.listByTicket(ticket.id)).length === 0) {
+			const repos = await db.ticketRepository.listByTicket(ticket.id);
+			if (ticket.deliveryMode === "task" || repos.length === 0) {
 				await result.accept(ticket.id);
 				await sendSystemReply(message, resolvedRef.refId, threadId, `result-accept:${message.messageId}`, `已确认完成工单 ${ticket.id}（${ticket.title}）。`, signal);
 				return {
@@ -40851,4 +43343,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { markThread as $, bot as A, timestamp as At, isChannelAdministrator as B, git$1 as C, DSH_PLUGIN_HOME as Ct, isGitChannelId as D, number as Dt, hasGitCapability as E, now as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, worktree as N, githubResource as O, record$2 as Ot, references as P, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, isOpenAsk as St, getGitProvider as T, digest as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, resolveEffectivePersona as _t, worker as a, questionParameters as at, resolveEffectiveTicketPolicy as b, listChatChannelIds as bt, notifyTicketReady as c, ticketAuthorizationRequired as ct, server as d, singlet as dt, relayChatAskToReception as et, isMemorySection as f, deliverable as ft, findTicketApprovalGrant as g, isGroupListened as gt, consumeTicketApprovalGrant as h, extractChatScopeAndId as ht, extractBotScopeAndId as i, shortKind as it, inbox as j, ChannelError as jt, project as k, text as kt, result as l, triggerRouting as lt, channel as m, CHAT_SCENARIO_PRESET_LABELS as mt, formatRoundContext as n, replyKey as nt, notifyFeishuTicketCreated as o, addressedToBot as ot, memory as p, defineService as pt, setting as q, enqueueQuestion as r, requireObserved as rt, syncRunningFeishuProgressCards as s, ticketAllowed as st, registerDsBot as t, relayChatReplyToReception as tt, session as u, readChatArchive as ut, normalizeAndValidateTicketApproval as v, resolveGroupPolicy as vt, shell as w, isForbiddenRepoPath as wt, isBotChannelId as x, db as xt, registerTicketApproval as y, isChatChannelId as yt, askWait as z };
+export { markThread as $, bot as A, record$2 as At, isChannelAdministrator as B, git$1 as C, summarizeTicketPullRequests as Ct, isGitChannelId as D, digest as Dt, hasGitCapability as E, isForbiddenRepoPath as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, timestamp as Mt, worktree as N, ChannelError as Nt, githubResource as O, now as Ot, references as P, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, db as St, getGitProvider as T, DSH_PLUGIN_HOME as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, isGroupListened as _t, worker as a, questionParameters as at, resolveEffectiveTicketPolicy as b, isChatChannelId as bt, notifyTicketReady as c, ticketAuthorizationRequired as ct, server as d, singlet as dt, relayChatAskToReception as et, isMemorySection as f, deliverable as ft, findTicketApprovalGrant as g, extractChatScopeAndId as gt, consumeTicketApprovalGrant as h, CHAT_SCENARIO_PRESET_LABELS as ht, extractBotScopeAndId as i, shortKind as it, inbox as j, text as jt, project as k, number as kt, result as l, triggerRouting as lt, channel as m, defineService as mt, formatRoundContext as n, replyKey as nt, notifyFeishuTicketCreated as o, addressedToBot as ot, memory as p, ticketMedia as pt, setting as q, enqueueQuestion as r, requireObserved as rt, syncRunningFeishuProgressCards as s, ticketAllowed as st, registerDsBot as t, relayChatReplyToReception as tt, session as u, readChatArchive as ut, normalizeAndValidateTicketApproval as v, resolveEffectivePersona as vt, shell as w, isOpenAsk as wt, isBotChannelId as x, listChatChannelIds as xt, registerTicketApproval as y, resolveGroupPolicy as yt, askWait as z };

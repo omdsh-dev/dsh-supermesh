@@ -36,7 +36,7 @@ export const memory_list = defineTool({
 
 export const memory_upsert = defineTool({
   name: 'memory_upsert',
-  description: '写入或更新一条持久记忆（硬限总条数与单条字数）。仅保存跨会话仍有效的长期事实、人物偏好、群聊约定或重要决策；临时寒暄或一次性的工单过程不要写入。传 id 表示就地更新/合并已有条目。',
+  description: '写入或更新一条持久记忆（默认单条上限 500 字、总条数 40 条、总字数 8000 字，具体以 memory_list 配额为准）。仅保存跨会话仍有效的长期事实、人物偏好、群聊约定或重要决策；临时寒暄或一次性的工单过程不要写入。传 id 表示就地更新/合并已有条目。',
   parameters: {
     id: {
       type: 'string',

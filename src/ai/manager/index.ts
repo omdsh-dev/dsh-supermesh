@@ -37,6 +37,7 @@ export const manager = definePreset({
     contextTools.link_context_thread,
     contextTools.unlink_context_thread,
     ticketTools.stop_ticket,
+    ticketTools.close_ticket,
     ticketTools.retry_ticket,
     ticketTools.set_ticket_delivery_mode,
 
@@ -44,6 +45,7 @@ export const manager = definePreset({
     workerTools.send,
     workerTools.view,
     workerTools.cancel,
+    workerTools.archive_worker,
     workerTools.list_worker,
   ],
   plugins: [

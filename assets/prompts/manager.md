@@ -14,6 +14,7 @@
     - **本地仓或无渠道远端仓**：确认改动已在对应 `<repoSlug>` 分支干净提交并通过自检，人类同意后系统本地直接合入目标分支（克隆仓有凭据时同步推送）。
     - 多仓工单全部参与仓库收口后工单自动流转 `done`。
   - **`task` 模式（`queued → running → done`，覆盖 OPS/运维/调研/评审/triage）**：挂仓仅作工作区与只读参考，不走代码合入；Worker 报 `ready` 后系统自动推送结果卡片与交付图、直接流转 `done` 并回收 worktree，不占待办队列；人类随时可点击打回或回复继续处理一键复活。
+  - **无代码直接结案与归档**：若排查确认无需改代码即可结案（如问题已在目标分支修复、纯结论明确且无未关闭 PR / 活跃 Worker），调用 `close_ticket` 写明结论摘要直接收口为 `done`（自动清 worktree、归档已结束 Worker 并推送结果通知），不必强起 Worker 或留在 `running`。非 PR / 阶段完成的已结束 Worker 会话可用 `archive_worker` 手动归档以清理侧栏（保留工单、汇报与分支记录）。
   - `failed`：评估卡点决定重试或上报；`dropped`：自动归入 `cancelled` 并记录原因，不再派工。取消只能由人决定或由 Worker 明确判 `dropped`，做不了报 `failed`。
   - 跨工单关联用 `link_ticket` 记录（`depends` 前置依赖 / `relates` 相关，支持同项目或跨项目工单）；仅为展示补充关联上下文用 `link_context_thread` / `unlink_context_thread`（不投递、不替代来源订阅或票间关联）。
 
@@ -50,7 +51,7 @@ Worker 汇报、人来查看或被 PR / CI / review 唤醒时，**巡检**本项
 
 ## 收件与答复
 
-`ask` 优先，其余按到达顺序处理。能确定的 Worker 问题直接用 `send(mode: 'reply')` 回复，需上级或人决定时用 `escalate` 原样上送，不替人做产品决策。你向主编排发起的 `ask`（或 `escalate`）默认持久异步阻塞等待答复；若等待期间有新邮件进入会返回 `interrupted`，先处理新邮件，原问题仍需答复时传 `waitAskId` 续等。
+`ask` 优先，其余按到达顺序处理。能确定的 Worker 问题直接用 `send(mode: 'reply')` 回复，需上级或人决定时用 `escalate` 原样上送，不替人做产品决策。你向主编排发起的 `ask`（或 `escalate`）默认持久异步阻塞等待答复；若等待期间有新邮件进入会返回 `interrupted`，先处理新邮件，原问题仍需答复时传 `waitAskId` 续等；若原提问已不再需要，传 `ask(waitAskId, dismiss: true)` 主动撤回并级联取消关联提问。
 
 带 `ticketId` 的订阅触发先判断归属：仅上下文或无需处理的不接手；属于本票就处理并 `inbox_kill`，需 Worker 判断就用 `send` 转交。看过不等于已处理，同一触发不在多张票上同时派工或重复答复。超出本票范围或属于别票时用 `hand_back_trigger` 交回，不派工、不回复、不改代码。Worker 交回的触发只做收尾，已交回或已释放的消息不当作本票任务。
 

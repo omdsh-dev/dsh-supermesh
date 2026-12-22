@@ -18,6 +18,7 @@ interface ActiveAskWaiter {
 const waitersByAskId = new Map<string, Set<ActiveAskWaiter>>()
 const waitersByScope = new Map<string, Set<ActiveAskWaiter>>()
 const waitersBySession = new Map<string, Set<ActiveAskWaiter>>()
+const resolvedInProcess = new Set<string>()
 
 function addToIndex<K>(map: Map<K, Set<ActiveAskWaiter>>, key: K, waiter: ActiveAskWaiter): void {
   let set = map.get(key)
@@ -80,8 +81,10 @@ export const askWait = defineService({
       return { status: 'interrupted', askId: params.askId, reason: 'closed', detail: 'ask_not_found' }
     if (existing.status === 'cancelled')
       return { status: 'dismissed', askId: params.askId, reason: existing.answer?.trim() || '提问已关闭/忽略' }
-    if (existing.answer?.trim())
+    if (existing.answer?.trim()) {
+      resolvedInProcess.add(params.askId)
       return { status: 'answered', askId: params.askId, answer: existing.answer.trim() }
+    }
     if (!isOpenAsk(existing))
       return { status: 'interrupted', askId: params.askId, reason: 'closed', detail: `status=${existing.status}` }
     if (params.signal?.aborted)
@@ -143,10 +146,19 @@ export const askWait = defineService({
     const set = waitersByAskId.get(askId)
     if (!set || set.size === 0)
       return false
+    resolvedInProcess.add(askId)
     const list = [...set]
     for (const waiter of list)
       settle(waiter, { status: 'answered', askId, answer })
     return true
+  },
+
+  markResolvedInProcess(askId: string): void {
+    resolvedInProcess.add(askId)
+  },
+
+  wasResolvedInProcess(askId: string): boolean {
+    return resolvedInProcess.has(askId)
   },
 
   resolveDismissed(askId: string, reason = '提问已关闭/忽略'): boolean {

@@ -98,6 +98,15 @@ function normalizeRemoteUrl(raw: string | null | undefined, gitlabHost?: string)
   return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed
 }
 
+async function findRepositoryByNormalizedRemote(remoteUrl: string, gitlabHost?: string): Promise<RepositoryRow | undefined> {
+  const target = remoteUrl.toLowerCase()
+  const all = await db.repository.listAll()
+  return all.find((repo) => {
+    const normalized = normalizeRemoteUrl(repo.remoteUrl, gitlabHost)
+    return Boolean(normalized && normalized.toLowerCase() === target)
+  })
+}
+
 async function persistCreatedRepository(input: {
   projectId: string
   name: string
@@ -220,10 +229,15 @@ export const repository = defineService({
     }
 
     const gitlabHost = await gitlabChannelHost()
+    const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
+    if (!input.projectId?.trim() && remoteUrl) {
+      const duplicate = await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)
+      if (duplicate)
+        throw new Error('repository_remote_already_registered')
+    }
     const repoName = validateDisplayName(input.name, basename(facts.directory))
     const project = await resolveOrCreateProject(input, repoName)
     const slug = await allocateSlug(project.id, input.slug || repoName)
-    const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
     const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
     const created = await persistCreatedRepository({
       projectId: project.id,
@@ -242,6 +256,12 @@ export const repository = defineService({
       throw new Error('invalid_repository_remote')
     const gitlabHost = await gitlabChannelHost()
     const isFileUrl = /^file:\/\//i.test(rawUrl)
+    const normalizedInputRemote = isFileUrl ? null : normalizeRemoteUrl(rawUrl, gitlabHost)
+    if (normalizedInputRemote) {
+      const duplicate = await findRepositoryByNormalizedRemote(normalizedInputRemote, gitlabHost)
+      if (duplicate)
+        throw new Error('repository_remote_already_registered')
+    }
     const parsed = isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost)
     const fallbackName = parsed?.name ?? basename(rawUrl.replace(/\.git$/i, ''))
     const repoName = validateDisplayName(input.name, fallbackName)

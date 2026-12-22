@@ -15,13 +15,13 @@ export interface MemoryLimits {
 
 export const DEFAULT_MEMORY_LIMITS: MemoryLimits = {
   maxEntries: 40,
-  maxEntryChars: 200,
+  maxEntryChars: 500,
   maxTotalChars: 8000,
 }
 
 export const MEMORY_LIMIT_BOUNDS = {
   maxEntries: [5, 200],
-  maxEntryChars: [50, 500],
+  maxEntryChars: [50, 1000],
   maxTotalChars: [1000, 32000],
 } as const
 

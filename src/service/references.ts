@@ -17,6 +17,12 @@ const sources = { tr: new Map<string, string>(), m: new Map<string, string>() }
 let triggerCursor = 0
 let mailCursor = 0
 
+function matchesMainAgentScope(rowMainAgentId: string | null | undefined, scopeMainAgentId?: string | null): boolean {
+  const rowId = rowMainAgentId?.trim() || DEFAULT_MAIN_AGENT_ID
+  const scopeId = scopeMainAgentId?.trim() || DEFAULT_MAIN_AGENT_ID
+  return rowId === scopeId
+}
+
 export const references = defineService({
   scope(identity: Identity): InboxScope | null {
     if (identity.role === 'reception')
@@ -28,17 +34,44 @@ export const references = defineService({
     return null
   },
   async load(identity?: Identity) {
-    const { threads, triggers, projects, workers, mail, pending } = await db.reference.listCandidates(triggerCursor, mailCursor)
+    const { threads, triggers, projects, workers, mail, pending, recentMail } = await db.reference.listCandidates(triggerCursor, mailCursor)
     const linked = identity?.role === 'worker' && identity.ticketId
       ? new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map(link => link.threadId))
       : new Set<string>()
     const hidden = new Set<string>()
     const chats = new Set<string>()
     const scope = identity && references.scope(identity)
-    const owned = new Set(pending.filter(row => scope && db.inbox.owns({ ...row, type: roles[row.type], origin: roles[row.origin] }, scope)).map(row => row.id))
+    const accessible = new Set<string>()
+    for (const row of [...pending, ...recentMail]) {
+      const normalized = { ...row, type: roles[row.type], origin: roles[row.origin] }
+      if (!identity) {
+        accessible.add(row.id)
+        continue
+      }
+      if (identity.role === 'worker') {
+        if (normalized.origin === 'worker' && row.workerId === identity.workerId)
+          accessible.add(row.id)
+        continue
+      }
+      if (!scope)
+        continue
+      if (db.inbox.owns(normalized, scope)) {
+        accessible.add(row.id)
+        continue
+      }
+      const sameScope = scope.type === 'manager'
+        ? row.projectId === scope.projectId
+        : matchesMainAgentScope(row.mainAgentId, scope.mainAgentId)
+      if (normalized.origin === scope.type && sameScope) {
+        accessible.add(row.id)
+        continue
+      }
+      if ((scope.type === 'reception' || scope.type === 'orchestrator') && normalized.type === 'user' && row.kind === 'ask' && sameScope)
+        accessible.add(row.id)
+    }
     const refs = new ShortIds(history, (kind, id) => {
       if (kind === 'i')
-        return !identity || owned.has(id)
+        return !identity || accessible.has(id)
       if (kind === 'tr' || kind === 'm')
         return !hidden.has(sources[kind].get(id) ?? '')
       return true

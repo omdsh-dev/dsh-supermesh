@@ -84,6 +84,7 @@ export interface ChannelView {
   defaultHost?: string | null
   supportsMultiInstance?: boolean
   gitCapabilities?: ChannelGitCapabilities
+  missingScopes?: string[]
   proactiveNote?: string | null
   appId?: string
   dsBotAvailable?: boolean

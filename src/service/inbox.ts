@@ -3,6 +3,7 @@ import type { Selectable } from 'kysely'
 import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatRoundContext } from '@/channel/bot/types'
 import type { InboxRow as Message } from '@/database/inbox-roles'
+import type { InboxScope } from '@/database/models/inbox'
 import type { DB, ThreadKind, ThreadTriage } from '@/database/types'
 import type { RepoActionOutcome, RepoActionPayload } from '@/service/repository.types'
 import type { TriggerStrength } from '@/types/admission'
@@ -624,6 +625,40 @@ export const inbox = defineService({
         await db.inbox.settleAnswer(id, at)
     }
     return { inbox: row, ...(repoAction ? { repoAction } : {}) }
+  },
+  async dismissAskByScope(id: string, scope: InboxScope, reason = '已撤回该提问', at = new Date().toISOString()): Promise<{ inbox: Message, related: Message[] } | undefined> {
+    const row = await db.inbox.dismissScoped(id, scope, reason, at)
+    if (!row)
+      return undefined
+    askWait.resolveDismissed(id, reason)
+    const relatedOpen = row.ticketId
+      ? (await db.inbox.listByTicket(row.ticketId)).filter(item => item.id !== row.id && item.kind === 'ask' && item.status === 'pending')
+      : (await db.inbox.listRecent(200)).filter(item =>
+          item.id !== row.id
+          && item.kind === 'ask'
+          && item.status === 'pending'
+          && ((row.threadId && item.threadId === row.threadId) || (!row.threadId && row.triggerId && item.triggerId === row.triggerId)),
+        )
+    const allowedTargets = row.type === 'user'
+      ? new Set(['reception', 'orchestrator', 'manager', 'user'])
+      : row.type === 'reception'
+        ? new Set(['user', 'reception', 'orchestrator', 'manager'])
+        : new Set(['user', 'reception', 'orchestrator', 'manager'])
+    const cascaded: Message[] = []
+    for (const related of relatedOpen) {
+      if (!allowedTargets.has(related.type))
+        continue
+      const cancelled = await db.inbox.dismissScoped(related.id, {
+        type: related.type === 'user' ? (scope.type === 'manager' ? 'orchestrator' : scope.type) : related.type,
+        mainAgentId: related.mainAgentId,
+        projectId: related.projectId ?? undefined,
+      } as InboxScope, 'parent_ask_dismissed', at).catch(() => undefined)
+      if (cancelled) {
+        askWait.resolveDismissed(related.id, reason)
+        cascaded.push(cancelled)
+      }
+    }
+    return { inbox: row, related: cascaded }
   },
   async dismissAskByUser(id: string, reason = '用户已关闭该提问', at = new Date().toISOString()): Promise<Message | undefined> {
     const row = await db.inbox.dismissByUser(id, reason, at)

@@ -431,7 +431,7 @@ export async function notifyTicketReady(
   }
 
   if (platform === 'feishu')
-    await finalizeFeishuProgressCard(ticket.id, ticket.deliveryMode === 'task' ? 'done' : 'ready').catch(() => undefined)
+    await finalizeFeishuProgressCard(ticket.id, ticket.status === 'done' || ticket.deliveryMode === 'task' ? 'done' : 'ready').catch(() => undefined)
 
   if (!options?.forceNew) {
     const existing = await db.inbox.findLatestResultByTicket(ticket.id, channelId)

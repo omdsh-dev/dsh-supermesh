@@ -174,6 +174,56 @@ async function readGroupTarget(
   return renderDiscussion(shortenChannelItems(refs, page, target.channelId), nextOffset, null)
 }
 
+function matchDiscussionPattern(item: { body?: string, actor?: string }, pattern: string): boolean {
+  const trimmed = pattern.trim()
+  if (!trimmed)
+    return true
+  const haystack = `${item.actor ?? ''}\n${item.body ?? ''}`
+  try {
+    return new RegExp(trimmed, 'i').test(haystack)
+  }
+  catch {
+    return haystack.toLowerCase().includes(trimmed.toLowerCase())
+  }
+}
+
+async function readGitDiscussion(
+  adapter: ReturnType<typeof git.getChannel>,
+  normalized: Awaited<ReturnType<ReturnType<typeof git.getChannel>['normalize']>>,
+  options: { offset: number, limit: number, latest?: boolean, pattern?: string },
+  signal?: AbortSignal,
+) {
+  if (!options.latest && !options.pattern?.trim())
+    return adapter.read(normalized, options.offset, options.limit, signal)
+  const collected: Awaited<ReturnType<typeof adapter.read>>['items'] = []
+  let cursor: number | null = 0
+  const maxItems = 500
+  while (cursor !== null && collected.length < maxItems) {
+    const page = await adapter.read(normalized, cursor, Math.min(100, maxItems - collected.length), signal)
+    collected.push(...page.items)
+    cursor = page.next_offset
+  }
+  const filtered = options.pattern?.trim()
+    ? collected.filter(item => matchDiscussionPattern(item, options.pattern!))
+    : collected
+  if (options.latest) {
+    const end = Math.max(0, filtered.length - options.offset)
+    const start = Math.max(0, end - options.limit)
+    const items = filtered.slice(start, end)
+    return {
+      items,
+      next_offset: start > 0 ? options.offset + items.length : null,
+      next_resource: null,
+    }
+  }
+  const items = filtered.slice(options.offset, options.offset + options.limit)
+  return {
+    items,
+    next_offset: options.offset + items.length < filtered.length ? options.offset + items.length : null,
+    next_resource: null,
+  }
+}
+
 function assertNoChatOnlyOptions(
   args: { includeDismissed?: boolean, pattern?: string, latest?: boolean },
   contextLabel: string,
@@ -360,10 +410,14 @@ export const read_channel = defineTool({
       if (isGitChannelId(thread.channelId) && thread.url) {
         if (targetView !== 'messages')
           throw new Error(`view=${targetView} 仅适用于聊天渠道触发`)
-        assertNoChatOnlyOptions(args, 'GitHub/GitLab 触发')
         const adapter = git.getChannel(thread.channelId)
         const normalized = await adapter.normalize(thread.url)
-        const result = await adapter.read(normalized, offset, limit, exec.signal)
+        const result = await readGitDiscussion(adapter, normalized, {
+          offset,
+          limit,
+          latest: args.latest,
+          pattern: args.pattern,
+        }, exec.signal)
         const round = await triggerRound(trigger)
         const triggerOut = channelTrigger(refs, trigger, thread, { round })
         const threadOut = channelThread(refs, thread)
@@ -419,10 +473,14 @@ export const read_channel = defineTool({
       }
 
       if (isGitChannelId(thread.channelId) && thread.url) {
-        assertNoChatOnlyOptions(args, 'GitHub/GitLab 话题')
         const adapter = git.getChannel(thread.channelId)
         const normalized = await adapter.normalize(thread.url)
-        const result = await adapter.read(normalized, offset, limit, exec.signal)
+        const result = await readGitDiscussion(adapter, normalized, {
+          offset,
+          limit,
+          latest: args.latest,
+          pattern: args.pattern,
+        }, exec.signal)
         const threadOut = channelThread(refs, thread)
         if (detailed)
           return JSON.stringify({ thread: threadOut, ...result })
