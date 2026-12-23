@@ -74,6 +74,7 @@ export type GetApiSupermeshTicketQueryProjectId = undefined | string;
 export type GetApiSupermeshTicketQueryMainAgentId = undefined | string;
 export type GetApiSupermeshTicketQueryStatus = undefined | string;
 export type GetApiSupermeshTicketQueryHasPrOnly = undefined | string;
+export type GetApiSupermeshTicketQueryExcludeCancelled = undefined | string;
 export type GetApiSupermeshTicketCountResponse = { queued: number; running: number; ready: number; done: number; cancelled: number; all: number; added: number; inProgress: number; completed: number; blocked: number };
 export type GetApiSupermeshTicketCountQueryQuery = undefined | string;
 export type GetApiSupermeshTicketCountQueryChannel = undefined | string;
@@ -654,6 +655,7 @@ export type GetApiSupermeshChannelResponse = {
   configured: false | true;
   supported: false | true;
   hasCredential: false | true;
+  credentialLocations?: undefined | { ref: string; source: "file" | "env" | "project-env" | "user-env" | "other" | "unset"; path?: undefined | string }[];
   status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
   commitName: string;
   commitEmail: string;
@@ -726,6 +728,7 @@ export type PostApiSupermeshChannelResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
+    credentialLocations?: undefined | { ref: string; source: "file" | "env" | "project-env" | "user-env" | "other" | "unset"; path?: undefined | string }[];
     status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
@@ -800,6 +803,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
+    credentialLocations?: undefined | { ref: string; source: "file" | "env" | "project-env" | "user-env" | "other" | "unset"; path?: undefined | string }[];
     status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
@@ -874,6 +878,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
+    credentialLocations?: undefined | { ref: string; source: "file" | "env" | "project-env" | "user-env" | "other" | "unset"; path?: undefined | string }[];
     status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
@@ -947,6 +952,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     configured: false | true;
     supported: false | true;
     hasCredential: false | true;
+    credentialLocations?: undefined | { ref: string; source: "file" | "env" | "project-env" | "user-env" | "other" | "unset"; path?: undefined | string }[];
     status: "online" | "offline" | "disabled" | "unsupported" | "unconfigured";
     commitName: string;
     commitEmail: string;
@@ -1431,7 +1437,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@17230": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@17253": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
@@ -1752,6 +1758,7 @@ export interface GetApiSupermeshTicketQuery {
   mainAgentId?: GetApiSupermeshTicketQueryMainAgentId;
   status?: GetApiSupermeshTicketQueryStatus;
   hasPrOnly?: GetApiSupermeshTicketQueryHasPrOnly;
+  excludeCancelled?: GetApiSupermeshTicketQueryExcludeCancelled;
 }
 export interface GetApiSupermeshTicketCountQuery {
   query?: GetApiSupermeshTicketCountQueryQuery;

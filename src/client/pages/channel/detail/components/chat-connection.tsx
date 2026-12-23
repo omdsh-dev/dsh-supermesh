@@ -137,16 +137,18 @@ export function ChatConnectionSection({
       {hasCredential && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) pb-4">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)">
-              <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
-              <span>{t(status.label)}</span>
+            <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5 font-medium text-(--dsw-alias-label-primary)">
+              <span className="inline-flex items-center gap-2">
+                <StateDot state={status.dot} size={status.dot === 'ongoing' ? 12 : 8} />
+                <span>{t(status.label)}</span>
+              </span>
               {botAccount && (
                 <span className="font-normal break-all text-(--dsw-alias-label-secondary)">
                   {`· ${t('channelChatBotIdentity', { name: botAccount })}`}
                 </span>
               )}
               {channel?.appId && (
-                <span className="font-mono text-[11px] font-normal text-(--dsw-alias-label-tertiary)">
+                <span className="font-normal text-(--dsw-alias-label-tertiary) tabular-nums">
                   {`(${middleEllipsis(channel.appId, { head: 8, tail: 6 })})`}
                 </span>
               )}

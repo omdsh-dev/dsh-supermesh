@@ -181,7 +181,9 @@ export function AdministratorsSetting({
                 </>
               )}
               {(channel === 'qq' || channel === 'feishu') && (
-                <ChatAdminBind key={channel} channelId={channel} disabled={disabled || save.isPending} />
+                <div className="mt-2 min-w-0">
+                  <ChatAdminBind key={channel} channelId={channel} disabled={disabled || save.isPending} />
+                </div>
               )}
             </>
           )}

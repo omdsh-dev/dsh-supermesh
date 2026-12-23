@@ -1,5 +1,9 @@
 # Third-party icon licenses
 
+## Tencent QQ
+
+The [QQ logo](https://static-res.qq.com/static-res/imqq/qq-logo.png) is a Tencent brand mark used to identify the QQ service. It is not covered by the open-source licenses below. No trademark rights or endorsement are implied.
+
 ## Primer Octicons
 
 MIT License

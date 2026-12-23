@@ -2,7 +2,7 @@ import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { TicketViewMode } from '@/client/pages/ticket/model'
 import { Button, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId } from 'react'
 import { getApiSupermeshTicketCount } from '@/client/apis'
 import { MaximizeIcon, MinimizeIcon } from '@/client/components/icons'
@@ -57,15 +57,15 @@ export function TicketWorkspace(): ReactNode {
   )
   const listFilterParams: Record<string, string> = {
     ...filterParams,
+    ...(!filters.showCancelled ? { excludeCancelled: 'true' } : {}),
     ...(filters.status === 'all' ? {} : { status: filters.status }),
   }
   const listFilterKey = JSON.stringify(listFilterParams)
 
   const counts = useQuery({
     queryKey: keys.ticketCountFiltered(filterParams),
-    queryFn: () => getApiSupermeshTicketCount(filterParams),
+    queryFn: ({ signal }) => getApiSupermeshTicketCount(filterParams, { signal }),
     refetchInterval: 4_000,
-    placeholderData: keepPreviousData,
   })
 
   const sectionClass = fullscreen
@@ -83,9 +83,9 @@ export function TicketWorkspace(): ReactNode {
     >
       <div key={viewMode} className={`${fullscreen ? '' : 'supermesh-view-enter'} ${viewMode === 'board' ? 'h-full' : ''} min-w-0`}>
         {viewMode === 'list'
-          ? <TicketListView key={listFilterKey} filterParams={listFilterParams} showCancelled={filters.showCancelled} />
+          ? <TicketListView key={listFilterKey} filterParams={listFilterParams} />
           : (
-              <div className="flex h-full gap-3.5 overflow-x-auto overflow-y-hidden pb-2">
+              <div key={JSON.stringify(filterParams)} className="flex h-full gap-3.5 overflow-x-auto overflow-y-hidden pb-2">
                 {BOARD_COLUMNS.map(column => (
                   <BoardColumn
                     key={column.status}
@@ -143,7 +143,8 @@ export function TicketWorkspace(): ReactNode {
             <h2 className="m-0 text-base leading-6 font-medium">{t('ticketTitle')}</h2>
             <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('ticketListDescription')}</p>
           </div>
-          <TicketSummary filters={filterParams} />
+          {counts.isLoading && <p role="status" className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>}
+          {counts.data && <TicketSummary counts={counts.data} />}
         </div>
       )}
 

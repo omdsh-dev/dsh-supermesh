@@ -4,6 +4,7 @@ import { NodeSqliteDialect } from '@fileshed/kysely-node-sqlite'
 import { Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
+import { DEFAULT_MAIN_AGENT_ID, MainAgent } from '@/database/models/main-agent'
 import { Ticket } from '@/database/models/ticket'
 import { Trigger } from '@/database/models/trigger'
 
@@ -11,12 +12,19 @@ let native: DatabaseSync
 let connection: Kysely<DB>
 let model: Ticket
 let trigger: Trigger
+const statements: string[] = []
 
 beforeEach(async () => {
   native = new DatabaseSync(':memory:')
   for (const sql of Object.values(migrations))
     native.exec(sql)
-  connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
+  connection = new Kysely<DB>({
+    dialect: new NodeSqliteDialect({ database: native }),
+    log(event) {
+      if (event.level === 'query')
+        statements.push(event.query.sql)
+    },
+  })
   model = new Ticket(connection)
   trigger = new Trigger(connection)
 
@@ -89,6 +97,108 @@ describe('ticket backend filtering, pagination and enrichment', () => {
     expect(await model.countFiltered()).toEqual({ all: 4, added: 1, inProgress: 1, completed: 1, blocked: 1 })
     expect(await model.countFiltered({ channel: 'github' })).toEqual({ all: 2, added: 1, inProgress: 1, completed: 0, blocked: 1 })
     expect(await model.countFiltered({ projectId: 'p2' })).toEqual({ all: 2, added: 0, inProgress: 0, completed: 1, blocked: 0 })
+  })
+
+  it('aggregates over 100 tickets in a single statement and applies status before pagination', async () => {
+    const at = '2024-04-01T00:00:00.000Z'
+    const statuses = ['queued', 'running', 'ready', 'done', 'cancelled'] as const
+    const batch = Array.from({ length: 125 }, (_, index) => ({
+      id: `batch-${String(index).padStart(3, '0')}`,
+      title: 'Batch 50%_complete',
+      status: statuses[index % statuses.length]!,
+      paused: index % 5 === 0 ? 1 : 0,
+      channelId: 'github',
+      projectId: 'p1',
+      createdAt: at,
+      updatedAt: at,
+    }))
+    await connection.insertInto('ticket').values(batch).execute()
+    const filters = { query: ' 50%_COMPLETE ', projectId: 'p1', channel: 'github' }
+    statements.length = 0
+    const counts = await model.countByStatus({ ...filters, status: 'done' })
+    expect(counts).toEqual({ all: 125, added: 0, inProgress: 50, completed: 25, blocked: 25, queued: 25, running: 25, ready: 25, done: 25, cancelled: 25 })
+    expect(statements).toHaveLength(1)
+    statements.length = 0
+    const page = await model.findManyPage(2, 250, filters)
+    expect(page.total).toBe(125)
+    expect(page.data.map(row => row.id)).toEqual(batch.slice(100).map(row => row.id))
+    expect(statements.some(statement => /from "ticket" .*limit \? offset \?/i.test(statement))).toBe(true)
+    expect(await model.findManyPage(3, 100, filters)).toEqual({ data: [], total: 125 })
+    const visible = batch.filter(row => row.status !== 'cancelled')
+    for (const number of [1, 2, 10]) {
+      const result = await model.findManyPage(number, 10, { ...filters, excludeCancelled: true })
+      expect(result.total).toBe(100)
+      expect(result.data.map(row => row.id)).toEqual(visible.slice((number - 1) * 10, number * 10).map(row => row.id))
+    }
+    for (const status of [...statuses, 'in_progress', 'blocked'] as const) {
+      const result = await model.findManyPage(3, 10, { ...filters, status })
+      expect(result.total).toBe(status === 'in_progress' ? counts.inProgress : counts[status])
+      expect(result.data).toHaveLength(Math.min(10, result.total - 20))
+    }
+  })
+
+  it('shares agent, project, channel, escaped text and PR predicates without duplicate counts', async () => {
+    const now = new Date().toISOString()
+    await new MainAgent(connection).ensureDefault()
+    await model.save('T-001', { mainAgentId: DEFAULT_MAIN_AGENT_ID, description: 'rate 50%_done' })
+    await model.save('T-002', { description: 'rate 50xxdone' })
+    await connection.insertInto('repository').values({ id: 'r2', projectId: 'p1', name: 'api', slug: 'api', directory: '/repo/api', sourceKind: 'local', enabled: 1, createdAt: now, updatedAt: now }).execute()
+    await connection.insertInto('ticket_repository').values({ ticketId: 'T-001', repositoryId: 'r2', status: 'ready', prUrl: 'https://github.com/org/api/pull/12', createdAt: now, updatedAt: now }).execute()
+    expect((await model.countByStatus({ mainAgentId: DEFAULT_MAIN_AGENT_ID, projectId: 'p1' })).all).toBe(2)
+    for (const query of ['50%_', 'ORG/API/PULL', 'Alpha', 'Login', 'T-001']) {
+      const filters = { query, channel: 'github', mainAgentId: DEFAULT_MAIN_AGENT_ID, hasPrOnly: true }
+      expect(await model.countByStatus(filters)).toMatchObject({ all: 1, running: 1, added: 1 })
+      expect((await model.findManyPage(1, 8, filters)).data.map(row => row.id)).toEqual(['T-001'])
+    }
+    expect((await model.countByStatus({ query: '50%_' })).all).toBe(1)
+    expect(await model.countByStatus({ mainAgentId: 'missing' })).toEqual({ all: 0, added: 0, inProgress: 0, completed: 0, blocked: 0, queued: 0, running: 0, ready: 0, done: 0, cancelled: 0 })
+  })
+
+  it('matches derived blocking for latest worker failures, retryable questions, pauses, and closed tickets', async () => {
+    const at = '2024-02-01T00:00:00.000Z'
+    const ids = ['stale', 'failure', 'latest', 'retry', 'exhausted', 'closed', 'ignored']
+    await connection.insertInto('ticket').values(ids.map(id => ({
+      id,
+      channelId: 'github',
+      projectId: 'p1',
+      title: 'derived state',
+      createdAt: at,
+      updatedAt: at,
+      status: id === 'closed' ? 'done' as const : 'running' as const,
+      paused: id === 'closed' ? 1 : 0,
+    }))).execute()
+    await connection.insertInto('worker').values([
+      { ticketId: 'stale', id: 'old', status: 'ended', endedReason: 'failed', createdAt: at },
+      { ticketId: 'stale', id: 'new', status: 'running', createdAt: '2024-02-02T00:00:00.000Z' },
+      { ticketId: 'failure', id: 'a', status: 'ended', endedReason: 'failed', createdAt: at },
+      { ticketId: 'latest', id: 'b', status: 'ended', endedReason: 'completed', createdAt: at },
+      { ticketId: 'latest', id: 'c', status: 'running', reportState: 'failed', createdAt: at },
+      { ticketId: 'closed', id: 'd', status: 'ended', endedReason: 'failed', createdAt: at },
+      { ticketId: 'ignored', id: 'e', status: 'running', endedReason: 'failed', createdAt: at },
+    ]).execute()
+    for (const [index, ticketId] of ['retry', 'exhausted', 'closed'].entries()) {
+      await connection.insertInto('inbox').values({
+        id: `ask-${ticketId}`,
+        seq: index + 1,
+        ticketId,
+        projectId: 'p1',
+        origin: 'worker',
+        type: 'project',
+        kind: 'ask',
+        status: 'pending',
+        deliveryState: 'failed',
+        nextRetryAt: ticketId === 'exhausted' ? null : at,
+        message: '请确认',
+        createdAt: at,
+      }).execute()
+    }
+    const filters = { query: 'derived state' }
+    const all = await model.findManyPage(1, 100, filters)
+    const expected = all.data.filter(row => row.needsHuman).map(row => row.id)
+    expect(expected).toEqual(['failure', 'latest', 'retry'])
+    const page = await model.findManyPage(1, 100, { ...filters, status: 'blocked' })
+    expect(page.data.map(row => row.id)).toEqual(expected)
+    expect(await model.countByStatus(filters)).toMatchObject({ blocked: expected.length, inProgress: 6, completed: 1 })
   })
 
   it('resolves each ticket own trigger separately when multiple tickets share one chat thread', async () => {

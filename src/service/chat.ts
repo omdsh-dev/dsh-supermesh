@@ -110,6 +110,7 @@ import { inbox } from '@/service/inbox'
 import { mainAgent } from '@/service/main-agent'
 import { chatUploadUrlFromPath } from '@/service/ticket-media'
 import { storage } from '@/storage'
+import { credentialLocation } from '@/utils/credential-location'
 import { formatChannelName, isOpaqueIdentifier, isSyntheticChatTitle, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
@@ -1216,6 +1217,7 @@ export const chat = defineService({
       configured,
       supported: Boolean(driver),
       hasCredential: credSummary.hasCredential,
+      credentialLocations: credSummary.credentialLocations,
       status: !driver ? 'unsupported' : !configured ? 'unconfigured' : !enabled ? 'disabled' : isOnline ? 'online' : 'offline',
       commitName: metadata.commitName,
       commitEmail: metadata.commitEmail,
@@ -2142,6 +2144,7 @@ export const chat = defineService({
     return {
       hasCredential: Boolean(appId && appSecret),
       appId,
+      credentialLocations: [credentialLocation(keys.appId, appIdRef?.source), credentialLocation(keys.appSecret, appSecretRef?.source)],
     }
   },
 

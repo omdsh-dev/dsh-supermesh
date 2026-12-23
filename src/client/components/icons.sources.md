@@ -1,13 +1,13 @@
 # Icon sources
 
-Downloaded on 2026-11-14 from the immutable revisions below. All components live in [icons.tsx](./icons.tsx), use `SVGProps<SVGSVGElement>`, and retain the original SVG geometry and brand colors. XML/title metadata was removed and attributes were converted to JSX. No runtime downloads or icon-library dependency.
+Unless noted otherwise, icons were downloaded on 2026-11-14 from the revisions below. All components live in [icons.tsx](./icons.tsx) and use `SVGProps<SVGSVGElement>`. SVG metadata was removed and attributes were converted to JSX. No runtime downloads or icon-library dependency.
 
-| Component | Original SVG | License |
+| Component | Original asset | License or attribution |
 | --- | --- | --- |
 | GitHubIcon | [github.svg](https://raw.githubusercontent.com/simple-icons/simple-icons/cd796c98565fc466923fc1128b962e133fa3c612/icons/github.svg) | CC0-1.0 |
 | FeishuIcon | [feishu.svg](https://raw.githubusercontent.com/macula-projects/macula-cloud/48ef77a1179c7928a52ad2a1eb128772e3fca354/macula-cloud-iam/src/main/resources/static/iam/icons/feishu.svg) | Apache-2.0 |
 | GitLabIcon | [gitlab-icon.svg](https://raw.githubusercontent.com/gilbarbara/logos/b9edc65f8946027cb5e2fe6c772e914cf3649fba/logos/gitlab-icon.svg) | CC0-1.0 |
-| QQIcon | [tencentqq.svg](https://raw.githubusercontent.com/simple-icons/simple-icons/cd796c98565fc466923fc1128b962e133fa3c612/icons/tencentqq.svg) | CC0-1.0 |
+| QQIcon | [qq-logo.png](https://static-res.qq.com/static-res/imqq/qq-logo.png) from the [QQ homepage](https://im.qq.com/index) | Tencent brand mark, not CC0 |
 | WeChatIcon | [wechat.svg](https://raw.githubusercontent.com/simple-icons/simple-icons/cd796c98565fc466923fc1128b962e133fa3c612/icons/wechat.svg) | CC0-1.0 |
 | CheckIcon | [check.svg](https://raw.githubusercontent.com/lucide-icons/lucide/55782beff3a0133df79c417eb68f96e8f19e2404/icons/check.svg) | ISC / MIT |
 | ChannelsIcon | [radio-tower.svg](https://raw.githubusercontent.com/lucide-icons/lucide/55782beff3a0133df79c417eb68f96e8f19e2404/icons/radio-tower.svg) | ISC / MIT |
@@ -23,6 +23,8 @@ Downloaded on 2026-11-14 from the immutable revisions below. All components live
 | FitViewIcon | [scan.svg](https://raw.githubusercontent.com/lucide-icons/lucide/55782beff3a0133df79c417eb68f96e8f19e2404/icons/scan.svg) | ISC / MIT |
 | GitBranchIcon | [git-branch.svg](https://raw.githubusercontent.com/lucide-icons/lucide/55782beff3a0133df79c417eb68f96e8f19e2404/icons/git-branch.svg) | ISC / MIT |
 | SupermeshIcon | [workflow.svg](https://raw.githubusercontent.com/lucide-icons/lucide/55782beff3a0133df79c417eb68f96e8f19e2404/icons/workflow.svg) | ISC / MIT |
+
+`QQIcon` embeds the original transparent 62×62 PNG retrieved on 2026-12-23 as a data URI. SHA-256: `ee3ab39d757df98d57d676779b97fb8e20d70c97900976b4ffe239f3b6a54bfe`.
 
 Task detail glyphs downloaded on 2026-11-14 from [Primer Octicons](https://github.com/primer/octicons) (MIT), retaining the upstream SVG geometry:
 

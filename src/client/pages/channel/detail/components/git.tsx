@@ -548,7 +548,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
           </Section>
         </div>
 
-        <Environment description={t('channelGitWorkerIdentity', { name: displayName })} />
+        <Environment channel={channel} description={t('channelGitWorkerIdentity', { name: displayName })} />
       </div>
 
       <Modal

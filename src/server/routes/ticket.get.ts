@@ -83,7 +83,7 @@ function summarizeTimeline(snapshot: TimelineSnapshot | null): TicketTimelineSum
 }
 
 export default defineHandler(async (event): Promise<{ data: TicketBoardItem[], total: number, page: number, pageSize: number, queue: WorkerQueueStatus }> => {
-  const query = getQuery<{ page?: string, pageSize?: string, query?: string, channel?: string, projectId?: string, mainAgentId?: string, status?: string, hasPrOnly?: string }>(event)
+  const query = getQuery<{ page?: string, pageSize?: string, query?: string, channel?: string, projectId?: string, mainAgentId?: string, status?: string, hasPrOnly?: string, excludeCancelled?: string }>(event)
   const page = Math.max(1, Number(query.page) || 1)
   const pageSize = Math.max(1, Math.min(100, Number(query.pageSize) || 8))
   const [result, settings, runningWorkers, queuedWorkers] = await Promise.all([
@@ -94,6 +94,7 @@ export default defineHandler(async (event): Promise<{ data: TicketBoardItem[], t
       mainAgentId: query.mainAgentId || undefined,
       status: query.status as TicketStatusFilter | undefined,
       hasPrOnly: query.hasPrOnly === 'true',
+      excludeCancelled: query.excludeCancelled === 'true',
     }),
     setting.load(),
     db.worker.listRunning(),

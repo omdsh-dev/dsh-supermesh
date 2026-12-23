@@ -51,6 +51,14 @@ export const TICKET_DELIVERY_MODE_META: Record<'code' | 'task', { label: DshSupe
   task: { label: 'ticketDeliveryModeTask', tone: 'neutral' },
 }
 
+export const REPO_STATUS_LABELS = {
+  pending: 'resultPageRepoStatusPending',
+  ready: 'resultPageRepoStatusReady',
+  merged: 'resultPageRepoStatusMerged',
+  closed: 'resultPageRepoStatusClosed',
+  rejected: 'resultPageRepoStatusRejected',
+} as const
+
 export function ticketPrimaryPrUrl(repositories: readonly { prUrl: string | null }[]): string | null {
   for (const repo of repositories) {
     if (repo.prUrl && /^https?:\/\//i.test(repo.prUrl))

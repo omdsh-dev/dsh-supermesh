@@ -622,7 +622,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
           )}
         </div>
 
-        <Environment description={t('channelChatEnvironmentGeneric')} />
+        <Environment channel={channel} description={t(channel?.kind === 'wechat' ? 'channelWechatEnvironment' : channel?.kind === 'qq' ? 'channelQqEnvironment' : channel?.kind === 'feishu' ? 'channelFeishuEnvironment' : 'channelChatEnvironmentGeneric')} />
       </div>
 
       <DeleteConfirmation

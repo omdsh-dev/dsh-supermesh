@@ -271,7 +271,7 @@ var require_dist = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		useRenderCounter
 	});
 }));
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/QueryClientProvider.js
 /**
 * The context that `useQueryClient` reads from. `QueryClientProvider` is the normal way to set it.
 */
@@ -1524,6 +1524,27 @@ function getNextPageParam(options, { pages, pageParams }) {
 function getPreviousPageParam(options, { pages, pageParams }) {
 	return pages.length > 0 ? options.getPreviousPageParam?.(pages[0], pages, pageParams[0], pageParams) : void 0;
 }
+/**
+* Checks if there is a next page.
+* @param options - The infinite query options with `getNextPageParam`.
+* @param data - The current pages and page params.
+* @returns `true` if `getNextPageParam` returns a value other than `null` or `undefined`.
+*/
+function hasNextPage(options, data) {
+	if (!data) return false;
+	return getNextPageParam(options, data) != null;
+}
+/**
+* Checks if there is a previous page.
+* @param options - The infinite query options with `getPreviousPageParam`.
+* @param data - The current pages and page params.
+* @returns `true` if `getPreviousPageParam` is set and returns a value other than `null` or
+* `undefined`.
+*/
+function hasPreviousPage(options, data) {
+	if (!data || !options.getPreviousPageParam) return false;
+	return getPreviousPageParam(options, data) != null;
+}
 // node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/query.js
 /**
 * Represents a single cached query. A `Query` holds the query's key, options,
@@ -2640,6 +2661,133 @@ function shouldFetchOptionally(query, prevQuery, options, prevOptions) {
 function isStale(query, options) {
 	return resolveQueryValue(options.enabled, query) !== false && query.isStaleByTime(resolveQueryValue(options.staleTime, query));
 }
+// node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/infiniteQueryObserver.js
+/**
+* An `InfiniteQueryObserver` extends `QueryObserver` to observe and switch
+* between infinite queries. It augments the base `QueryObserverResult` with
+* infinite-query-specific fields and methods, such as `hasNextPage` and
+* `fetchNextPage`, and is the primitive that framework adapters (e.g.
+* `useInfiniteQuery`) build their hooks on top of.
+* @example
+* ```ts
+* const observer = new InfiniteQueryObserver(queryClient, {
+*   queryKey: ['projects'],
+*   queryFn: ({ pageParam }) => fetchProjects(pageParam),
+*   initialPageParam: 0,
+*   getNextPageParam: (lastPage) => lastPage.nextCursor,
+* })
+*
+* const unsubscribe = observer.subscribe((result) => console.log(result))
+* ```
+*/
+var InfiniteQueryObserver = class extends QueryObserver {
+	constructor(client, options) {
+		super(client, options);
+	}
+	bindMethods() {
+		super.bindMethods();
+		this.fetchNextPage = this.fetchNextPage.bind(this);
+		this.fetchPreviousPage = this.fetchPreviousPage.bind(this);
+	}
+	/**
+	* Updates the observer's options. Behaves the same as
+	* `QueryObserver.setOptions`, additionally marking the options as
+	* belonging to an infinite query before delegating to the base
+	* implementation.
+	* @param options - The new infinite query observer options.
+	*/
+	setOptions(options) {
+		options._type = "infinite";
+		super.setOptions(options);
+	}
+	/**
+	* The infinite-query counterpart of {@link QueryObserver#getOptimisticResult}, marking the
+	* options as an infinite query before delegating to it. Called by framework adapters (e.g.
+	* `useInfiniteQuery`) ahead of subscribing, to compute the current `InfiniteQueryObserverResult`
+	* synchronously.
+	* @param options - The defaulted infinite query observer options to compute the result for.
+	* @returns The result for the given options.
+	*/
+	getOptimisticResult(options) {
+		options._type = "infinite";
+		return super.getOptimisticResult(options);
+	}
+	/**
+	* Fetches the next page of the infinite query and returns a promise that
+	* resolves with the resulting `InfiniteQueryObserverResult`. The page
+	* param used for the fetch is determined by `getNextPageParam`, which
+	* receives the current pages/page params and whose result also determines
+	* `hasNextPage`.
+	* @param options - Set `cancelRefetch` to `false` to ignore the call while a fetch is running,
+	* and `throwOnError` to `true` to reject when the fetch fails.
+	* @returns A promise that resolves with the result after the next page is fetched. With
+	* `cancelRefetch: false`, a running fetch is reused instead, so the next page may not be fetched.
+	* @see {@link InfiniteQueryObserver#fetchPreviousPage}
+	* @example
+	* ```ts
+	* const { hasNextPage } = observer.getCurrentResult()
+	*
+	* if (hasNextPage) {
+	*   await observer.fetchNextPage()
+	* }
+	* ```
+	*/
+	fetchNextPage(options) {
+		return this.fetch({
+			...options,
+			meta: { fetchMore: { direction: "forward" } }
+		});
+	}
+	/**
+	* Fetches the previous page of the infinite query and returns a promise
+	* that resolves with the resulting `InfiniteQueryObserverResult`. The page
+	* param used for the fetch is determined by `getPreviousPageParam`, which
+	* receives the current pages/page params and whose result also determines
+	* `hasPreviousPage`.
+	* @param options - Set `cancelRefetch` to `false` to ignore the call while a fetch is running,
+	* and `throwOnError` to `true` to reject when the fetch fails.
+	* @returns A promise that resolves with the result after the previous page is fetched. With
+	* `cancelRefetch: false`, a running fetch is reused instead, so the previous page may not be fetched.
+	* @see {@link InfiniteQueryObserver#fetchNextPage}
+	* @example
+	* ```ts
+	* const { hasPreviousPage } = observer.getCurrentResult()
+	*
+	* if (hasPreviousPage) {
+	*   await observer.fetchPreviousPage()
+	* }
+	* ```
+	*/
+	fetchPreviousPage(options) {
+		return this.fetch({
+			...options,
+			meta: { fetchMore: { direction: "backward" } }
+		});
+	}
+	createResult(query, options) {
+		const { state } = query;
+		const parentResult = super.createResult(query, options);
+		const { isFetching, isRefetching, isError, isRefetchError } = parentResult;
+		const fetchDirection = state.fetchMeta?.fetchMore?.direction;
+		const isFetchNextPageError = isError && fetchDirection === "forward";
+		const isFetchingNextPage = isFetching && fetchDirection === "forward";
+		const isFetchPreviousPageError = isError && fetchDirection === "backward";
+		const isFetchingPreviousPage = isFetching && fetchDirection === "backward";
+		return {
+			...parentResult,
+			fetchNextPage: this.fetchNextPage,
+			fetchPreviousPage: this.fetchPreviousPage,
+			hasNextPage: hasNextPage(options, state.data),
+			hasPreviousPage: hasPreviousPage(options, state.data),
+			isFetchNextPageError,
+			isFetchingNextPage,
+			isFetchPreviousPageError,
+			isFetchingPreviousPage,
+			isRefetchError: isRefetchError && !isFetchNextPageError && !isFetchPreviousPageError,
+			isRefetching: isRefetching && !isFetchingNextPage && !isFetchingPreviousPage
+		};
+	}
+};
 // node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/mutation.js
 /**
 * Represents a single mutation attempt. A `Mutation` holds the mutation's
@@ -3359,6 +3507,256 @@ var MutationObserver$1 = class extends Subscribable {
 				listener(this.#currentResult);
 			});
 		});
+	}
+};
+// node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/queriesObserver.js
+/**
+* Returns the items of `array1` that are not in `array2`.
+* @param array1 - The items to filter.
+* @param array2 - The items to exclude.
+* @returns A new array with the items of `array1` that are not in `array2`.
+*/
+function difference(array1, array2) {
+	const excludeSet = new Set(array2);
+	return array1.filter((x) => !excludeSet.has(x));
+}
+/**
+* A `QueriesObserver` watches an array of queries at once, exposing them as
+* a single array of `QueryObserverResult`s (or, when a `combine` option is
+* given, as a combined value derived from that array). It manages one
+* internal `QueryObserver` per query, and is the primitive that framework
+* adapters (e.g. `useQueries`) build their hooks on top of.
+* @example
+* ```ts
+* const observer = new QueriesObserver(queryClient, [
+*   { queryKey: ['post', 1], queryFn: fetchPost },
+*   { queryKey: ['post', 2], queryFn: fetchPost },
+* ])
+*
+* const unsubscribe = observer.subscribe((result) => {
+*   console.log(result)
+* })
+* ```
+*/
+var QueriesObserver = class extends Subscribable {
+	#client;
+	#result;
+	#queries;
+	#options;
+	#observers;
+	#combinedResult;
+	#lastCombine;
+	#lastResult;
+	#lastQueryHashes;
+	#observerMatches = [];
+	constructor(client, queries, options) {
+		super();
+		this.#client = client;
+		this.#options = options;
+		this.#queries = [];
+		this.#observers = [];
+		this.#result = [];
+		this.setQueries(queries);
+	}
+	onSubscribe() {
+		if (this.listeners.size === 1) this.#observers.forEach((observer) => {
+			observer.subscribe((result) => {
+				this.#onUpdate(observer, result);
+			});
+		});
+	}
+	onUnsubscribe() {
+		if (!this.listeners.size) this.destroy();
+	}
+	/**
+	* Stops observing all queries: clears all listeners and destroys every
+	* underlying `QueryObserver` this observer manages.
+	*/
+	destroy() {
+		this.listeners = /* @__PURE__ */ new Set();
+		this.#observers.forEach((observer) => {
+			observer.destroy();
+		});
+	}
+	/**
+	* Replaces the set of queries being observed. Existing `QueryObserver`s
+	* are reused for queries that match an already-observed query hash;
+	* observers for queries that are no longer present are destroyed, and new
+	* observers are created and subscribed to for newly added queries.
+	* @param queries - The options of the queries to observe.
+	* @param options - Replaces the observer's options, e.g. its `combine` function.
+	* @example
+	* ```ts
+	* observer.setQueries([
+	*   { queryKey: ['post', 1], queryFn: fetchPost },
+	*   { queryKey: ['post', 3], queryFn: fetchPost },
+	* ])
+	* ```
+	*/
+	setQueries(queries, options) {
+		this.#queries = queries;
+		this.#options = options;
+		notifyManager.batch(() => {
+			const prevObservers = this.#observers;
+			const newObserverMatches = this.#findMatchingObservers(this.#queries);
+			newObserverMatches.forEach((match) => match.observer.setOptions(match.defaultedQueryOptions));
+			const newObservers = newObserverMatches.map((match) => match.observer);
+			const newResult = newObservers.map((observer) => observer.getCurrentResult());
+			const hasLengthChange = prevObservers.length !== newObservers.length;
+			const hasIndexChange = newObservers.some((observer, index) => observer !== prevObservers[index]);
+			const hasStructuralChange = hasLengthChange || hasIndexChange;
+			const hasResultChange = hasStructuralChange ? true : newResult.some((result, index) => {
+				const prev = this.#result[index];
+				return !prev || !shallowEqualObjects(result, prev);
+			});
+			if (!hasStructuralChange && !hasResultChange) return;
+			if (hasStructuralChange) {
+				this.#observerMatches = newObserverMatches;
+				this.#observers = newObservers;
+			}
+			this.#result = newResult;
+			if (!this.hasListeners()) return;
+			if (hasStructuralChange) {
+				difference(prevObservers, newObservers).forEach((observer) => {
+					observer.destroy();
+				});
+				difference(newObservers, prevObservers).forEach((observer) => {
+					observer.subscribe((result) => {
+						this.#onUpdate(observer, result);
+					});
+				});
+			}
+			this.#notify();
+		});
+	}
+	/**
+	* Returns the most recently computed array of `QueryObserverResult`s, one
+	* per observed query, in the same order as the queries passed to the
+	* constructor or `setQueries`.
+	* @returns The current results.
+	* @example
+	* ```ts
+	* const results = observer.getCurrentResult()
+	* const data = results.map((result) => result.data)
+	* ```
+	*/
+	getCurrentResult() {
+		return this.#result;
+	}
+	/**
+	* Returns the underlying `Query` instances currently being observed, in
+	* the same order as the queries passed to the constructor or `setQueries`.
+	* @returns The observed queries.
+	*/
+	getQueries() {
+		return this.#observers.map((observer) => observer.getCurrentQuery());
+	}
+	/**
+	* Returns the underlying `QueryObserver` instances this observer manages,
+	* in the same order as the queries passed to the constructor or
+	* `setQueries`.
+	* @returns The managed query observers.
+	*/
+	getObservers() {
+		return this.#observers;
+	}
+	/**
+	* The `QueriesObserver` counterpart of {@link QueryObserver#getOptimisticResult} — computes
+	* the result for the given (already-defaulted) queries right now, synchronously. Called by
+	* framework adapters (e.g. `useQueries`) ahead of subscribing, returning a tuple of the raw
+	* per-query results, a function to compute the combined result from them, and a function to
+	* wrap the results for property-access tracking.
+	* @param queries - The defaulted options of the queries to compute the result for.
+	* @param combine - The `combine` function used by the returned `combineResult`, if any.
+	* @returns A tuple of the per-query results, a function that computes the combined result, and a
+	* function that returns the results wrapped for property-access tracking.
+	*/
+	getOptimisticResult(queries, combine) {
+		const matches = this.#findMatchingObservers(queries);
+		const result = matches.map((match) => match.observer.getOptimisticResult(match.defaultedQueryOptions));
+		const queryHashes = matches.map((match) => match.defaultedQueryOptions.queryHash);
+		return [
+			result,
+			(r) => {
+				return this.#combineResult(r ?? result, combine, queryHashes);
+			},
+			() => {
+				return this.#trackResult(result, matches);
+			}
+		];
+	}
+	#trackResult(result, matches) {
+		const trackedProps = /* @__PURE__ */ new Set();
+		return matches.map((match, index) => {
+			const observerResult = result[index];
+			return !match.defaultedQueryOptions.notifyOnChangeProps ? match.observer.trackResult(observerResult, (accessedProp) => {
+				if (!trackedProps.has(accessedProp)) {
+					trackedProps.add(accessedProp);
+					matches.forEach((m) => {
+						m.observer.trackProp(accessedProp);
+					});
+				}
+			}) : observerResult;
+		});
+	}
+	#combineResult(input, combine, queryHashes) {
+		if (combine) {
+			const lastHashes = this.#lastQueryHashes;
+			const queryHashesChanged = queryHashes !== void 0 && lastHashes !== void 0 && (lastHashes.length !== queryHashes.length || queryHashes.some((hash, i) => hash !== lastHashes[i]));
+			if (this.#result !== this.#lastResult || queryHashesChanged || combine !== this.#lastCombine) {
+				this.#lastCombine = combine;
+				this.#lastResult = this.#result;
+				if (queryHashes !== void 0) this.#lastQueryHashes = queryHashes;
+				this.#combinedResult = replaceEqualDeep(this.#combinedResult, combine(input));
+			}
+			return this.#combinedResult;
+		}
+		return input;
+	}
+	#shouldSkipCombine() {
+		return !this.#options?.combine || this.#observers.some((observer, index) => {
+			return observer.options.suspense && this.#result[index]?.data === void 0;
+		});
+	}
+	#findMatchingObservers(queries) {
+		const prevObserversMap = /* @__PURE__ */ new Map();
+		this.#observers.forEach((observer) => {
+			const key = observer.options.queryHash;
+			if (!key) return;
+			const previousObservers = prevObserversMap.get(key);
+			if (previousObservers) previousObservers.push(observer);
+			else prevObserversMap.set(key, [observer]);
+		});
+		const observers = [];
+		queries.forEach((options) => {
+			const defaultedOptions = this.#client.defaultQueryOptions(options);
+			const observer = prevObserversMap.get(defaultedOptions.queryHash)?.shift() ?? new QueryObserver(this.#client, defaultedOptions);
+			observers.push({
+				defaultedQueryOptions: defaultedOptions,
+				observer
+			});
+		});
+		return observers;
+	}
+	#onUpdate(observer, result) {
+		const index = this.#observers.indexOf(observer);
+		if (index !== -1) {
+			this.#result = this.#result.slice();
+			this.#result[index] = result;
+			this.#notify();
+		}
+	}
+	#notify() {
+		if (this.hasListeners()) {
+			const shouldSkipCombine = this.#shouldSkipCombine();
+			const previousResult = this.#combinedResult;
+			const newResult = shouldSkipCombine ? previousResult : this.#combineResult(this.#trackResult(this.#result, this.#observerMatches), this.#options?.combine);
+			if (shouldSkipCombine || previousResult !== newResult) notifyManager.batch(() => {
+				this.listeners.forEach((listener) => {
+					listener(this.#result);
+				});
+			});
+		}
 	}
 };
 // node_modules/.pnpm/@tanstack+query-core@5.107.1/node_modules/@tanstack/query-core/build/modern/queryCache.js
@@ -4313,7 +4711,7 @@ var QueryClient = class {
 		this.#mutationCache.clear();
 	}
 };
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/IsRestoringProvider.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/IsRestoringProvider.js
 const IsRestoringContext = react.createContext(false);
 /**
 * If you are using `PersistQueryClientProvider`, you can also use the `useIsRestoring` hook alongside it to
@@ -4323,7 +4721,7 @@ const IsRestoringContext = react.createContext(false);
 */
 const useIsRestoring = () => react.useContext(IsRestoringContext);
 IsRestoringContext.Provider;
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/QueryErrorResetBoundary.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/QueryErrorResetBoundary.js
 /**
 * Creates the value shared through the boundary's context, which tracks whether a reset was
 * requested.
@@ -4383,7 +4781,7 @@ const QueryErrorResetBoundaryContext = react.createContext(createValue());
 * ```
 */
 const useQueryErrorResetBoundary = () => react.useContext(QueryErrorResetBoundaryContext);
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/errorBoundaryUtils.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/errorBoundaryUtils.js
 /**
 * Turns off `retryOnMount` for a query that throws its errors (with `suspense` or `throwOnError`),
 * unless the error boundary has been reset, so a remount doesn't retry the failed query before the
@@ -4419,7 +4817,7 @@ const useClearResetErrorBoundary = (errorResetBoundary) => {
 const getHasError = ({ result, errorResetBoundary, throwOnError, query, suspense }) => {
 	return result.isError && !errorResetBoundary.isReset() && !result.isFetching && query && (suspense && result.data === void 0 || shouldThrowError(throwOnError, [result.error, query]));
 };
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/suspense.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/suspense.js
 /**
 * Raises `staleTime` and a numeric `gcTime` to at least 1000ms when `suspense` is enabled, so a
 * component that remounts after suspending doesn't refetch right away or find the query garbage
@@ -4453,7 +4851,191 @@ const shouldSuspend = (defaultedOptions, result) => defaultedOptions?.suspense &
 const fetchOptimistic = (defaultedOptions, observer, errorResetBoundary) => observer.fetchOptimistic(defaultedOptions).catch(() => {
 	errorResetBoundary.clearReset();
 });
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useBaseQuery.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useQueries.js
+/**
+* The `useQueries` hook can be used to fetch a variable number of queries.
+*
+* The `queries` key accepts an array with query option objects mostly identical to `useQuery` — the top-level
+* `subscribed` option isn't accepted per query (see `placeholderData` below for another difference). A custom
+* `QueryClient` is supplied once, as `useQueries`' own top-level second argument, rather than per query.
+*
+* Having the same query key more than once in the array of query objects may cause some data to be shared
+* between queries. To avoid this, consider de-duplicating the queries and map the results back to the desired
+* structure.
+*
+* The `combine` option can be used to combine the results of the queries into a single value. The result will
+* be structurally shared to be as referentially stable as possible.
+* @param options - The `queries` array to run, and the optional `combine` and `subscribed` options.
+* @param queryClient - Use this to provide a custom `QueryClient`. Otherwise, the one from the nearest context
+* will be used.
+* @returns The combined result. Without `combine`, this is an array with all the query results, in the same
+* order as the input. When `combine` is provided, this is the value returned by `combine` instead.
+* @throws {Error} The error of the first query that should be thrown to the nearest error boundary (see
+* `throwOnError`). While suspending, it throws a promise instead.
+* @remarks The `combine` function only re-runs if it changed referentially, or if any of the query results
+* changed. An inlined `combine` function, as shown in the example below, therefore runs on every render — wrap
+* it in `useCallback`, or extract it to a stable function reference if it doesn't have any dependencies, to
+* avoid that.
+*
+* Unlike `useQuery`, `useQueries` cannot infer the `data` argument of an _inline_ `select` from its sibling
+* `queryFn`. Because `useQueries` infers the type of the whole `queries` array at once, the `select` parameter
+* of a query object written inline cannot be contextually typed from that same object's `queryFn`, so it falls
+* back to `unknown` — a [known TypeScript limitation](https://github.com/TanStack/query/issues/6556). Annotate
+* the `select` parameter explicitly, or define the query with {@link queryOptions}, which resolves its types in
+* a single object _before_ it reaches `useQueries`, to work around this — see the example below. The same
+* limitation applies to {@link useSuspenseQueries}.
+*
+* `placeholderData` is supported here too, but unlike `useQuery`, it doesn't receive information from
+* previously rendered queries, because the number of queries can differ between renders.
+* @example
+* ```tsx
+* import { useQueries } from '@tanstack/react-query'
+*
+* function Posts({ ids }: { ids: Array<number> }) {
+*   const postQueries = useQueries({
+*     queries: ids.map((id) => ({
+*       queryKey: ['post', id],
+*       queryFn: () => fetchPost(id),
+*       staleTime: Infinity,
+*     })),
+*   })
+*
+*   return (
+*     <ul>
+*       {postQueries.map((query, index) => {
+*         if (query.isPending) return <li key={ids[index]}>Loading...</li>
+*         if (query.isError) return <li key={ids[index]}>Error: {query.error.message}</li>
+*         return <li key={ids[index]}>{query.data.title}</li>
+*       })}
+*     </ul>
+*   )
+* }
+* ```
+* @example
+* Combining results into a single value:
+* ```tsx
+* import { useQueries } from '@tanstack/react-query'
+*
+* function Posts({ ids }: { ids: Array<number> }) {
+*   const { data, isPending, isError } = useQueries({
+*     queries: ids.map((id) => ({
+*       queryKey: ['post', id],
+*       queryFn: () => fetchPost(id),
+*     })),
+*     combine: (postQueries) => {
+*       return {
+*         data: postQueries.map((query) => query.data),
+*         isPending: postQueries.some((query) => query.isPending),
+*         isError: postQueries.some((query) => query.isError),
+*       }
+*     },
+*   })
+*
+*   if (isPending) return 'Loading...'
+*   if (isError) return 'Error loading posts'
+*
+*   return (
+*     <ul>
+*       {data.map((post) => (
+*         <li key={post?.id}>{post?.title}</li>
+*       ))}
+*     </ul>
+*   )
+* }
+* ```
+* @example
+* Typing `select` via {@link queryOptions}. Note that spreading a `queryOptions` result and overriding
+* `select` inline still falls back to `unknown` — wrap the spread in `queryOptions` again so the override is
+* resolved before it reaches `useQueries`:
+* ```tsx
+* import { queryOptions, useQueries } from '@tanstack/react-query'
+*
+* const postOptions = (id: number) =>
+*   queryOptions({
+*     queryKey: ['post', id],
+*     queryFn: () => fetchPost(id),
+*   })
+*
+* function PostTitle({ id }: { id: number }) {
+*   const [{ data: broken }] = useQueries({
+*     queries: [
+*       {
+*         ...postOptions(id),
+*         // ❌ `data` is `unknown` here
+*         select: (data) => data.title,
+*       },
+*     ],
+*   })
+*
+*   const [{ data: fixed }] = useQueries({
+*     queries: [
+*       queryOptions({
+*         ...postOptions(id),
+*         // ✅ `data` is `Post`
+*         select: (data) => data.title,
+*       }),
+*     ],
+*   })
+*
+*   return <h1>{fixed}</h1>
+* }
+* ```
+*/
+function useQueries({ queries, ...options }, queryClient) {
+	const client = useQueryClient(queryClient);
+	const isRestoring = useIsRestoring();
+	const errorResetBoundary = useQueryErrorResetBoundary();
+	const subscribed = options.subscribed !== false;
+	const defaultedQueries = react.useMemo(() => queries.map((opts) => {
+		const defaultedOptions = client.defaultQueryOptions(opts);
+		defaultedOptions._optimisticResults = isRestoring ? "isRestoring" : subscribed ? "optimistic" : void 0;
+		return defaultedOptions;
+	}), [
+		queries,
+		client,
+		isRestoring,
+		subscribed
+	]);
+	defaultedQueries.forEach((queryOptions) => {
+		ensureSuspenseTimers(queryOptions);
+		const query = client.getQueryCache().get(queryOptions.queryHash);
+		ensurePreventErrorBoundaryRetry(queryOptions, errorResetBoundary, query);
+	});
+	useClearResetErrorBoundary(errorResetBoundary);
+	const [observer] = react.useState(() => new QueriesObserver(client, defaultedQueries, options));
+	const [optimisticResult, getCombinedResult, trackResult] = observer.getOptimisticResult(defaultedQueries, options.combine);
+	react.useEffect(() => {
+		observer.setQueries(defaultedQueries, options);
+	}, [
+		defaultedQueries,
+		options,
+		observer
+	]);
+	const shouldSubscribe = !isRestoring && subscribed;
+	react.useSyncExternalStore(react.useCallback((onStoreChange) => shouldSubscribe ? observer.subscribe(notifyManager.batchCalls(onStoreChange)) : noop$3, [observer, shouldSubscribe]), () => observer.getCurrentResult(), () => observer.getCurrentResult());
+	const suspensePromises = optimisticResult.some((result, index) => shouldSuspend(defaultedQueries[index], result)) ? optimisticResult.flatMap((result, index) => {
+		const opts = defaultedQueries[index];
+		if (opts && shouldSuspend(opts, result)) {
+			const queryObserver = new QueryObserver(client, opts);
+			return fetchOptimistic(opts, queryObserver, errorResetBoundary);
+		}
+		return [];
+	}) : [];
+	if (suspensePromises.length > 0) throw Promise.all(suspensePromises);
+	const firstSingleResultWhichShouldThrow = optimisticResult.find((result, index) => {
+		const query = defaultedQueries[index];
+		return query && getHasError({
+			result,
+			errorResetBoundary,
+			throwOnError: query.throwOnError,
+			query: client.getQueryCache().get(query.queryHash),
+			suspense: query.suspense
+		});
+	});
+	if (firstSingleResultWhichShouldThrow) throw firstSingleResultWhichShouldThrow.error;
+	return getCombinedResult(trackResult());
+}
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useBaseQuery.js
 /**
 * Base implementation shared by `useQuery`, `useInfiniteQuery`, `useSuspenseQuery`, and
 * `useSuspenseInfiniteQuery`.
@@ -4499,11 +5081,11 @@ function useBaseQuery(options, Observer, queryClient) {
 	})) throw result.error;
 	return !defaultedOptions.notifyOnChangeProps ? observer.trackResult(result) : result;
 }
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useQuery.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useQuery.js
 function useQuery(options, queryClient) {
 	return useBaseQuery(options, QueryObserver, queryClient);
 }
-// node_modules/.pnpm/@tanstack+react-query@5.107.1_@types+react@19.3.0_react@18.3.1/node_modules/@tanstack/react-query/build/modern/useMutation.js
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useMutation.js
 /**
 * Unlike queries, mutations are typically used to create/update/delete data or perform server side-effects.
 * `useMutation` is the hook for that.
@@ -4688,6 +5270,10 @@ function useMutation(options, queryClient) {
 		mutate,
 		mutateAsync: result.mutate
 	};
+}
+// node_modules/.pnpm/@tanstack+react-query@5.107_304e4b457c1f69aa40b2b8c23f0965b9/node_modules/@tanstack/react-query/build/modern/useInfiniteQuery.js
+function useInfiniteQuery(options, queryClient) {
+	return useBaseQuery(options, InfiniteQueryObserver, queryClient);
 }
 // src/client/apis/index.ts
 var import_dist = require_dist();
@@ -5367,7 +5953,11 @@ function QQIcon(props) {
 	const $ = (0, import_dist.c)(3);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M21.395 15.035a40 40 0 0 0-.803-2.264l-1.079-2.695c.001-.032.014-.562.014-.836C19.526 4.632 17.351 0 12 0S4.474 4.632 4.474 9.241c0 .274.013.804.014.836l-1.08 2.695a39 39 0 0 0-.802 2.264c-1.021 3.283-.69 4.643-.438 4.673.54.065 2.103-2.472 2.103-2.472 0 1.469.756 3.387 2.394 4.771-.612.188-1.363.479-1.845.835-.434.32-.379.646-.301.778.343.578 5.883.369 7.482.189 1.6.18 7.14.389 7.483-.189.078-.132.132-.458-.301-.778-.483-.356-1.233-.646-1.846-.836 1.637-1.384 2.393-3.302 2.393-4.771 0 0 1.563 2.537 2.103 2.472.251-.03.581-1.39-.438-4.673Z" });
+		t0 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("image", {
+			width: 62,
+			height: 62,
+			href: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAD4AAAA+CAMAAABEH1h2AAABOFBMVEUAAAAAAAAAAAAAAAAAAAAAAAAAAAD/qgAAAAAAAAAAAAAAAAAAAAAAAAD/qwA6JQAAAAD/qgAAAAAAAAD/AAr/AAb/qgD6pADWigDDfgAAAACDVQD/qgD/qgD/AAf/qQD/AAb/AAmrAAn/AAZuRwD/AAmwAAz/AAP/qwDEAAz/qwD/qwAAAAD/////AAb/qgAgICDf39+AgIDv7++/v7//3+QQEBDmlACgoKBAQEDGAAn/naxgYGDFfwCvr68RCwCQkJAwMDDnAAoyAAZiQABBKwBwcHD/LFZQUFBTAwshCwIRAAL1nwAxIADPz8+2AApvAAn3AAiTYACEVQD/tsD/jJ3/WHP/RGT/BkaVAAmFAAnWAAhDAAfWigC0dACkagBzSgBSNQD/e4//aoJ/f39fX191Ljj/ACNyaO4HAAAALHRSTlMAvyDf72Cf34AQQDBwryCjULqQfxXv79fX18+/kIBoWEDf37+/n5CQj0AwEMawQLgAAALaSURBVEjHzZbXWuJAGIbFhC6uuq69bW/fQEIwAZeOioDYe3fr/d/BkhlGWJKZxPXE9yhPwpu/zDD5h54p0ZHQnAJACUyMRR8rxwLoJzT8GHmYyv/7gqAKJ4pf/yVcUeN+7Sf4cQhRot7rpYCiZYiu0atfBimDkfCduk4I0U37PaRDGoyY15KBkSM2mwCy9oVhghLw0ENgpDsRtWIRgEH0jE4q/sIrYGSJAeQyAGjiO1vwE34MPLqtV2w9kzNI0cihS9Qrd177T2TLtk5rByfoI3du2SuXZ53nhOR952g6MfK8i1k8oHiVztFMMEwNHHnxEXBK94e311bKxirc3G2UwIl7d+6wkBqksO7duwAo7ZQL22CMeOpYt5zR22BEZDpnvfBP5NsNwFtX0KN5f1C4trYt6+aANo4zIY0uRx79TaMmd1u1vQ9CeyXZ4XL3Yu+q1hrwmrXG3vlutfP81aRIf5/sY796ucaoVvf7HywJ7MmkL94K9KWkP1bc9dc+9Y+u9mdfrrB5oWbjfG3fQ63uXly13LZ9VIVN7ffxiZv35+z0x3GjJTwvg2BsklWufGMcHa2uEkoFjKh4w5Z7Ohlki29c8TGXleh54Wkf5HpRom+ii2NUSKBLRqKnITpyVH+6IPsYOEU/ujqgj8BX60THdaJPJ99P6vX6Wf3UfeFUl+M6QO+xbSMmR9tGTzxn5yJ07bckuknLDji/lADm2EtMsb3Dmj6sOlrPpsYEWzkR5W7VMYeuqHG+fGmhXuEbLjI4ogXjD98J05DlHmI/H3MfhmXh8zy4/Dtj6q52lv1VZdCuouKWvq4JRhPn5s8ZAluaeq98bTD/jE/76+Js064/rfeHpl1rzyyPyuXRcXsWomOMmS/qzC3TrV467Dya+iR7wfJUdxLhw4SmaaCU+LwSlvjTKY5118YDpY2D7RRnUax/WRgPh1OM8PTs/IsO7+ZnevfC4wujQ8+Gv2sec3AKXOACAAAAAElFTkSuQmCC"
+		});
 		$[0] = t0;
 	} else t0 = $[0];
 	let t1;
@@ -5375,9 +5965,8 @@ function QQIcon(props) {
 		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
 			width: 24,
 			height: 24,
-			viewBox: "0 0 24 24",
+			viewBox: "0 0 62 62",
 			xmlns: "http://www.w3.org/2000/svg",
-			fill: "currentColor",
 			"aria-hidden": "true",
 			...props,
 			children: t0
@@ -6809,15 +7398,13 @@ const keys = {
 		page,
 		pageSize
 	],
-	ticketBoard: (status, filters) => filters ? [
+	ticketBoardPages: (status, pageSize, filters) => [
 		"ticket",
 		"board",
 		status,
+		"infinite",
+		pageSize,
 		filters
-	] : [
-		"ticket",
-		"board",
-		status
 	],
 	ticketCount: ["ticket", "count"],
 	ticketCountFiltered: (filters) => [
@@ -7205,7 +7792,9 @@ const dicts = {
 		channelSave: "验证并保存",
 		channelGithubAvailability: "支持 GitHub CLI 授权登录及 Token 验证，使用 Supermesh 独立凭据，不改变系统 CLI 的登录状态。",
 		channelGitlabAvailability: "支持 GitLab 官方站与自建站，通过 Token 验证实际账号并接收项目事件。",
-		channelCredentialManaged: "宿主凭据服务",
+		channelCredentialRefs: "凭证键名",
+		channelCredentialTarget: "保存位置（配置后）",
+		channelCredentialEnv: "环境变量",
 		channelCredentialSaved: "已保存，Token 不会回显",
 		channelCredentialMissing: "尚未配置凭据",
 		channelAuthorizeUnavailable: "网页授权登录暂未接入，请使用填写 Token。",
@@ -7229,9 +7818,9 @@ const dicts = {
 		ticketPendingAskTitle: "等待回答",
 		ticketPause: "暂停任务",
 		ticketPauseFailed: "任务状态更新失败；若授权复核未通过，请先在授权区重新确认授权。",
-		authorizationTitle: "授权快照与复核",
+		authorizationTitle: "授权与复核",
 		authorizationEmpty: "暂无授权记录",
-		authorizationDeniedTitle: "授权复核未通过，任务已暂停继续",
+		authorizationDeniedTitle: "授权复核未通过，任务暂时无法继续",
 		authorizationReconfirmHelp: "确认后按当前规则记录一条人工授权，可继续派工或恢复任务。",
 		authorizationReconfirm: "重新确认授权",
 		authorizationReconfirming: "正在确认…",
@@ -7295,10 +7884,10 @@ const dicts = {
 		channelGithubWorkerIdentity: "GitHub 请求按需读取本渠道凭据，并清除继承环境中的冲突 Token；授权使用独立的 gh 配置目录。",
 		channelGitlabWorkerIdentity: "GitLab 请求按需读取本渠道凭据；glab 登录使用独立配置目录，不覆盖系统登录状态。",
 		channelIdentity: "凭证与执行环境",
-		channelCredentialLocation: "凭证目录",
+		channelCredentialLocation: "凭证文件",
 		channelCredentialProtection: "Token / cookie 不进入数据库、浏览器持久化或普通配置。数据库只记录账号与登录状态。",
 		channelWorkerIdentity: "GitHub 请求从宿主凭据服务按需取得本渠道 Token，并清除继承环境中的冲突 Token；不会改变系统 CLI 登录状态。",
-		channelSecurityNotice: "这不是安全隔离边界：同一系统用户仍可绕过默认配置。需要真正隔离时，应使用独立的操作系统用户。",
+		channelSecurityNotice: "这里只列出凭证的来源和键名，不显示密钥。请勿分享凭证文件。",
 		sessionListNotReady: "会话列表未就绪",
 		sessionNotListed: "会话未被列出",
 		overviewDemo: "示例数据",
@@ -7368,40 +7957,39 @@ const dicts = {
 		ticketQueuePosition: "排队位置 {position}/{queued}",
 		ticketQueueLength: "排队 {queued} 个",
 		ticketBranchPending: "待创建",
-		ticketArrivedAgo: "{count} 小时前",
-		ticketIssues: "关联 Issue",
-		ticketSourceSubscription: "来源订阅",
+		ticketIssues: "关联问题",
 		ticketContexts: "关联上下文",
 		ticketContextsEmpty: "暂无关联上下文",
 		ticketContextsHint: "仅作上下文参考，不改变订阅、路由或授权。",
-		ticketOpenTopic: "打开话题",
+		ticketIssueUntitled: "未命名问题",
 		ticketContextMessages: "最近消息（{count}）",
 		ticketExecutionFailedBadge: "执行失败",
 		ticketExecutionFailedTitle: "最近一次执行失败",
-		ticketExecutionFailedNoReport: "Worker 已回报失败，但没有留下摘要。",
+		ticketExecutionFailedNoReport: "本次执行失败，未留下摘要。",
 		ticketExecutionFailedHelp: "工单保持打开，等待项目编排接手、重试或取消；新的执行会接管这条状态。",
 		ticketIssueCount: "共 {total} 条，{open} 条未关闭",
 		ticketIssueOpen: "未关闭",
 		ticketIssueClosed: "已关闭",
 		ticketIssueUnknown: "状态未知",
-		ticketIssuesEmpty: "暂无关联 Issue",
+		ticketIssuesEmpty: "暂无关联问题",
 		ticketIssueToken: "认证模块在并发请求下 Token 校验偶发 401",
 		ticketIssueArchived: "设置页缺少「已归档会话」分区，导致无法删除会话",
 		ticketDependencies: "依赖任务",
 		ticketDependenciesEmpty: "暂无上游依赖任务（无阻塞）",
 		ticketRelatedTasks: "关联任务",
 		ticketRelatedTasksEmpty: "暂无下属或平行关联任务",
-		ticketArrivals: "到达记录",
-		ticketArrivalsEmpty: "暂无到达记录",
-		ticketFollowups: "跟进归属",
-		ticketFollowupsEmpty: "暂无跟进消息",
+		ticketArrivals: "触发记录",
+		ticketOtherMessages: "工单消息",
+		ticketMinuteSecond: "{minutes} 分 {seconds} 秒",
+		ticketHourMinute: "{hours} 小时 {minutes} 分",
+		ticketSeconds: "{seconds} 秒",
+		ticketBranches: "{count} 个分支",
+		ticketArrivalsEmpty: "暂无触发记录",
 		ticketArrivalResearch: "@bot 请以只读方式排查登录测试不稳定的原因",
 		ticketArrivalLinkedIssue: "已关联 GitHub Issue",
 		ticketArrivalProject: "已匹配项目路由",
 		ticketArrivalCreated: "已接收触发消息并创建任务",
 		ticketArrivalPullRequest: "已接收 GitHub PR 触发消息",
-		ticketExpandArrivals: "展开更多",
-		ticketCollapseArrivals: "收起记录",
 		ticketResend: "重新发送",
 		ticketExecutionUnavailable: "示例任务未绑定可打开的执行会话",
 		ticketResendUnavailable: "尚未创建执行会话；接入任务服务后可重新发送。",
@@ -7671,8 +8259,8 @@ const dicts = {
 		channelDsBotDanger: "危险操作",
 		channelChatShow: "展开",
 		channelChatHide: "收起",
-		channelFeishuEnvironment: "飞书 App ID 与 App Secret 保存在宿主凭据服务中，不在前端回显或写入普通配置。",
-		channelQqEnvironment: "QQ 机器人凭据保存在宿主凭据服务中；扫码绑定或手动保存后自动建立长连接。",
+		channelFeishuEnvironment: "飞书使用 App ID 和 App Secret 验证应用身份，接收消息并以机器人身份回复。",
+		channelQqEnvironment: "QQ 使用 App ID 和 App Secret 连接机器人，接收群聊和私聊消息并回复。",
 		channelChatConnectionTitle: "连接与凭据",
 		channelChatConnectionDescription: "查看实时长连接状态，配置平台机器人 App ID 与 App Secret。",
 		channelChatOnboardingTitle: "连接与凭据配置",
@@ -7715,7 +8303,7 @@ const dicts = {
 		channelQqQrExpired: "二维码已过期，请点击刷新二维码重试。",
 		channelQqQrFailed: "扫码绑定失败：{error}",
 		channelWechatAvailability: "私人微信单聊渠道（ClawBot / iLink 协议）：仅支持个人单聊，无需配置黑白名单或群聊规则；回复依赖 24 小时消息窗口，主动推送受平台频率限制，主机需保持在线。",
-		channelWechatEnvironment: "微信登录 Token 存放于宿主凭据服务，不写入数据库或普通配置；长轮询游标与 24 小时会话 context_token 持久化在插件本地状态目录，加密媒体附件解密后落本地上传目录。",
+		channelWechatEnvironment: "微信使用扫码绑定的账号和登录令牌接收、回复私聊消息。",
 		channelWechatSetupSteps: "1. 点击下方「微信扫码登录」生成官方 iLink 登录二维码；\n2. 使用手机微信扫码并确认绑定，凭据将自动保存到宿主并启动长轮询；\n3. 直接在微信中向该机器人发送消息即可触发任务或接收回复（登录态失效后在此重新扫码即可）。",
 		channelWechatQrSectionTitle: "微信扫码登录",
 		channelWechatQrSectionHelp: "使用手机微信扫描二维码即可登录 ClawBot 个人单聊通道，无需手动填写密钥。",
@@ -8025,7 +8613,7 @@ const dicts = {
 		settingMainAgentModelOverrides: "专属模型覆盖（留空则继承全局角色模型）",
 		settingMainAgentMemoryTitle: "长期记忆 (MEMORY.md)",
 		settingMainAgentMemoryQuota: "{entries}/{maxEntries} 条 · {chars}/{maxChars} 字",
-		settingMainAgentMemoryAddPlaceholder: "输入一条精简的长期记忆（不超过 200 字）…",
+		settingMainAgentMemoryAddPlaceholder: "输入一条精简的长期记忆（不超过 {max} 字）…",
 		settingMainAgentMemoryAdd: "写入记忆",
 		settingMainAgentMemoryEmpty: "当前还没有写入长期记忆，对话中 Agent 也会按需自动记录。",
 		settingMainAgentMemoryRawEdit: "编辑原始 Markdown",
@@ -8134,7 +8722,7 @@ const dicts = {
 		channelGitAvailabilityCustomHost: "支持官方站与自建实例，通过 Token 验证账号并接收项目事件。",
 		channelGitAuthorizeDescription: "通过 {name} 授权登录，授权提示和验证码会显示在下方。",
 		channelGitTokenDescription: "通过当前站点验证 Token 和实际账号；凭据保存在宿主凭据服务，不会回显。",
-		channelGitWorkerIdentity: "{name} 请求按需读取本渠道凭据并隔离冲突环境变量，不覆盖系统 CLI 登录状态。",
+		channelGitWorkerIdentity: "使用渠道账号访问 {name} 仓库、读取议题并提交合并请求，不改变系统 CLI 的登录状态。",
 		channelChatQrTitle: "扫码登录 / 绑定",
 		channelChatQrHelp: "使用对应手机客户端扫描二维码，自动保存凭据并建立连接。",
 		channelChatQrBind: "扫码绑定",
@@ -8242,17 +8830,22 @@ const dicts = {
 		resultPageOpenDetail: "查看工单详情",
 		resultPageLoadFailed: "无法读取交付结果，请重试。",
 		resultPageSummaryTitle: "交付摘要",
-		resultPageSummaryEmpty: "Worker 未留下结构化交付摘要，请参考下方交付仓库与执行记录。",
+		resultOverviewTab: "交付概览",
+		resultAttachmentsTab: "交付附件",
+		resultAttachmentsEmpty: "暂无交付附件。",
+		resultProcessTab: "过程记录",
+		resultReviewConflict: "处理冲突",
+		resultReviewRepos: "检查并合入",
+		resultPageSummaryEmpty: "暂无交付摘要。",
 		resultPageDeliverablesTitle: "交付成果",
 		resultPageHighlightsTitle: "核心成果要点",
 		resultPageFullSummaryToggle: "完整文字说明",
-		resultPageChangeOverviewTitle: "改动全景",
-		resultPageChangeRadarTitle: "改动维度全景",
+		resultPageChangeOverviewTitle: "变更明细",
 		resultPageChangeAutoGenerated: "自动识别",
 		resultPageRadarStatusChanged: "已变更",
 		resultPageRadarStatusUnchanged: "未变动",
 		resultPageRadarStatusRisk: "需注意",
-		resultPageChangedModulesTitle: "涉及模块与变更内容",
+		resultPageChangedModulesTitle: "变更模块",
 		resultPageModuleActionAdded: "新增",
 		resultPageModuleActionModified: "修改",
 		resultPageModuleActionRefactored: "重构",
@@ -8297,52 +8890,57 @@ const dicts = {
 		resultPageExporting: "正在导出…",
 		resultPageExportSuccess: "已生成高清长图 PNG。",
 		resultPageDownloadImage: "下载高清长图 PNG",
-		resultPageReposTitle: "仓库收口",
+		resultPageReposTitle: "仓库变更",
+		resultPageMergeMethod: "合入方式",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "本地",
 		resultPageNoReposTitle: "无代码仓库变更",
-		resultPageNoReposDesc: "该工单属于纯结论、分析或外部处理交付，确认无误后可直接标记完成。",
-		resultPageMergeAll: "一键全部合入",
+		resultPageNoReposDesc: "核对交付内容后可直接确认完成。",
+		resultPageMergeAll: "全部合入",
 		resultPageMerging: "正在合入…",
 		resultPageMergeRepo: "合入此仓",
-		resultPageMergeMethodSquash: "Squash 合入",
-		resultPageMergeMethodMerge: "Merge 合入",
-		resultPageMergeMethodPr: "合入 PR",
+		resultPageMergeMethodSquash: "压缩提交",
+		resultPageMergeMethodMerge: "保留提交",
+		resultPageMergeMethodPr: "远程合入",
 		resultPageAcceptComplete: "确认完成",
 		resultPageAccepting: "确认中…",
 		resultPageRejectButton: "打回修改",
-		resultPageRejectTitle: "打回修改并续跑 Worker",
+		resultPageRejectTitle: "需要修改的内容",
 		resultPageRejectPlaceholder: "请说明需要修改的问题或补充要求…",
 		resultPageRejectSubmit: "提交反馈并打回",
 		resultPageRejecting: "正在打回…",
-		resultPageDismissButton: "放弃取消",
+		resultPageDismissButton: "取消工单",
 		resultPageConflictTitle: "合并冲突",
 		resultPageConflictDesc: "以下文件存在合并冲突，已自动中止合入以保护目标分支：",
-		resultPageResolveConflict: "交回 Worker 解冲突",
-		resultPageResolvingConflict: "正在交回 Worker…",
+		resultPageResolveConflict: "交回处理冲突",
+		resultPageResolvingConflict: "正在交回…",
 		resultPageMergeErrorTitle: "合入失败",
 		resultPageRepoStatusPending: "待就绪",
 		resultPageRepoStatusReady: "待合入",
 		resultPageRepoStatusMerged: "已合入",
 		resultPageRepoStatusClosed: "已关闭",
 		resultPageRepoStatusRejected: "已打回",
-		resultPageTimelineTitle: "执行时间线摘要",
 		resultPageMergedSuccess: "合入成功。",
-		resultPageTicketDoneBanner: "该工单已完成收口。",
-		resultPageTicketCancelledBanner: "该工单已取消。",
 		ticketDetailDescriptionTitle: "需求描述",
+		ticketExpandMessage: "展开更多",
+		ticketWorkerWaiting: "任务 {name} 已暂停，收到答复后将自动继续。",
+		ticketWorkerFinished: "任务 {name} 已结束，不再接收跟进消息。",
+		ticketWorkerStopped: "任务 {name} 在完成前已停止。",
+		ticketWorkerFailed: "任务 {name} 执行失败。",
+		resultPageContinueSubmit: "提交并重新派发",
+		resultPageFeedbackSent: "已提交反馈。",
 		ticketDetailResultSummaryTitle: "交付摘要",
 		ticketDetailViewResult: "查看结果与合入",
 		ticketDetailRepositoriesTitle: "参与仓库",
 		ticketDetailRepositoriesEmpty: "未绑定代码仓库",
-		ticketDetailPendingAskTitle: "待你回复 / 确认",
-		ticketDetailTimelineTitle: "执行进度（DSH Timeline）",
-		ticketDetailTimelineEmpty: "当前尚无 Timeline 任务树记录。",
-		ticketDetailTimelineUnavailable: "Worker 会话未在线，当前为只读快照。",
+		ticketDetailPendingAskTitle: "待你回复",
+		ticketDetailTimelineTitle: "执行进度",
+		ticketDetailTimelineEmpty: "暂无执行进度。",
+		ticketDetailTimelineUnavailable: "执行会话已离线，当前记录只读。",
 		ticketDetailTimelineTasks: "任务树",
 		ticketDetailTimelineReports: "阶段汇报",
 		ticketDetailTimelineAnnotations: "人工标注与控制",
-		ticketDetailTimelineAnnotatePlaceholder: "输入给 Worker 的标注或补充指示…",
+		ticketDetailTimelineAnnotatePlaceholder: "输入标注或补充指示…",
 		ticketDetailTimelineAnnotateSubmit: "发送标注",
 		ticketDetailTimelineAnnotateTargetTree: "整个任务树",
 		ticketDetailTimelineAnnotateTargetTask: "任务：{title}",
@@ -8358,9 +8956,27 @@ const dicts = {
 		ticketDetailTimelineTaskPaused: "已暂停",
 		ticketDetailTimelineTaskBlocked: "阻塞",
 		ticketDetailTimelineTaskRetired: "已取消",
-		ticketDetailAuditDrawer: "执行与审计明细",
-		ticketDetailAuditDrawerDesc: "授权快照、触发到达记录、关联上下文、依赖关系与 Worker 原始会话。",
-		ticketDetailExecutionsTitle: "Worker 执行记录",
+		ticketDetailExecutionsTitle: "执行会话",
+		ticketTechnicalDetails: "技术明细",
+		ticketSessionId: "会话编号",
+		ticketEnded: "已结束",
+		ticketReported: "已交付",
+		ticketDropped: "已放弃",
+		ticketToolCount: "调用工具 {count} 次",
+		ticketControlApplied: "已生效",
+		ticketControlSuperseded: "已被替代",
+		ticketControlSending: "发送中",
+		ticketControlUnknown: "状态未知",
+		ticketControlAccepted: "已接收",
+		ticketControlAnswered: "已回复",
+		ticketControlUnavailable: "不可用",
+		resultFileRenamed: "重命名",
+		resultFileCopied: "复制",
+		resultFileUntracked: "未跟踪",
+		resultUncommitted: "有未提交的更改",
+		ticketPriority: "优先级",
+		ticketStopped: "已停止",
+		ticketRestarted: "已重启",
 		ticketDetailExecutionsEmpty: "暂无执行记录",
 		projectPageTitle: "仓库与分组",
 		projectPageDescription: "仓库列表只显示未分组的仓库。同一仓库可以加入多个分组，AI 会将每个分组作为一个项目处理。",
@@ -8395,7 +9011,7 @@ const dicts = {
 		projectSyncing: "同步中…",
 		projectSyncSuccess: "工作区已同步。",
 		projectSyncFailed: "同步工作区失败，请重试。",
-		projectOpenManager: "打开 Manager 会话",
+		projectOpenManager: "打开项目会话",
 		projectSearchPlaceholder: "搜索分组、仓库、路径或远端地址",
 		projectRepoSearchPlaceholder: "搜索仓库、路径或远端地址",
 		projectCountBadge: "{repos} 个仓库 · {projects} 个分组",
@@ -8424,8 +9040,7 @@ const dicts = {
 		settingPublicBaseUrlInvalid: "请输入以 http:// 或 https:// 开头的有效地址，或留空。",
 		ticketDeliveryModeCode: "代码交付",
 		ticketDeliveryModeTask: "任务交付",
-		ticketDetailInputMediaTitle: "发起图片",
-		resultPageInputMediaTitle: "工单发起图片",
+		ticketDetailInputMediaTitle: "需求原图",
 		resultPageRepoNoChanges: "无代码变更（免合入）",
 		resultPageDiffSummary: "{files} 个文件变更",
 		resultPageDiffAheadCommits: "{count} 个提交",
@@ -8433,7 +9048,7 @@ const dicts = {
 		resultPageDiffCollapse: "收起代码差异",
 		resultPageDiffBinary: "二进制文件",
 		resultPageDiffTruncated: "差异内容已截断，仅展示部分片段",
-		resultPageTaskDoneBanner: "任务交付已完成，工作区已清理。如需补充修改，可点击「继续处理」。",
+		resultPageTaskDoneBanner: "工作区已清理。如需补充修改，可继续处理。",
 		resultPageContinueWorkButton: "继续处理",
 		resultPageContinueWorkTitle: "补充反馈并重新派发执行",
 		resultPageContinueWorkPlaceholder: "描述需要补充、修正或继续执行的内容…",
@@ -8711,7 +9326,9 @@ const dicts = {
 		channelSave: "Verify and save",
 		channelGithubAvailability: "Sign in using GitHub CLI or verify a token. Supermesh credentials are isolated from system CLI sign-in.",
 		channelGitlabAvailability: "Use GitLab.com or a self-hosted instance, verify the actual account with a token, and receive project events.",
-		channelCredentialManaged: "Host credential service",
+		channelCredentialRefs: "Credential keys",
+		channelCredentialTarget: "Save location when configured",
+		channelCredentialEnv: "Environment variable",
 		channelCredentialSaved: "Saved; tokens are never returned",
 		channelCredentialMissing: "Credentials are not configured",
 		channelAuthorizeUnavailable: "Browser authorization is not connected. Use a token instead.",
@@ -8801,10 +9418,10 @@ const dicts = {
 		channelGithubWorkerIdentity: "GitHub requests resolve channel credentials and clear conflicting inherited tokens. Authorization uses an isolated gh configuration directory.",
 		channelGitlabWorkerIdentity: "GitLab requests resolve channel credentials. glab signs in using an isolated configuration directory without replacing system sign-in.",
 		channelIdentity: "Credentials and execution environment",
-		channelCredentialLocation: "Credential directory",
+		channelCredentialLocation: "Credential file",
 		channelCredentialProtection: "Tokens and cookies are not stored in the database, browser storage, or ordinary configuration. Only account metadata and sign-in status belong in the database.",
 		channelWorkerIdentity: "GitHub requests resolve this channel’s token from host credentials and remove conflicting inherited tokens. System CLI sign-in is not changed.",
-		channelSecurityNotice: "This is not a security boundary: the same OS user can bypass the defaults. Use a separate operating-system user for actual isolation.",
+		channelSecurityNotice: "Only credential sources and key names are shown, never secrets. Do not share credential files.",
 		sessionListNotReady: "Session list not ready",
 		sessionNotListed: "Session not listed",
 		overviewDemo: "Sample data",
@@ -8874,13 +9491,11 @@ const dicts = {
 		ticketQueuePosition: "Queue position {position}/{queued}",
 		ticketQueueLength: "{queued} queued",
 		ticketBranchPending: "Not created yet",
-		ticketArrivedAgo: "{count}h ago",
 		ticketIssues: "Linked issues",
-		ticketSourceSubscription: "Source subscription",
 		ticketContexts: "Related context",
 		ticketContextsEmpty: "No related context",
 		ticketContextsHint: "Context only; does not change subscriptions, routing, or permissions.",
-		ticketOpenTopic: "Open topic",
+		ticketIssueUntitled: "Untitled issue",
 		ticketContextMessages: "Recent messages ({count})",
 		ticketExecutionFailedBadge: "Execution failed",
 		ticketExecutionFailedTitle: "Latest execution failed",
@@ -8897,17 +9512,18 @@ const dicts = {
 		ticketDependenciesEmpty: "No upstream dependencies (not blocked)",
 		ticketRelatedTasks: "Related tasks",
 		ticketRelatedTasksEmpty: "No child or related tasks",
-		ticketArrivals: "Arrival history",
-		ticketArrivalsEmpty: "No arrivals yet",
-		ticketFollowups: "Follow-up ownership",
-		ticketFollowupsEmpty: "No follow-up messages",
+		ticketArrivals: "Trigger history",
+		ticketOtherMessages: "Ticket messages",
+		ticketMinuteSecond: "{minutes}m {seconds}s",
+		ticketHourMinute: "{hours}h {minutes}m",
+		ticketSeconds: "{seconds}s",
+		ticketBranches: "{count} branches",
+		ticketArrivalsEmpty: "No triggers yet",
 		ticketArrivalResearch: "@bot Investigate unstable login tests in read-only mode",
 		ticketArrivalLinkedIssue: "Linked a GitHub issue",
 		ticketArrivalProject: "Matched a project route",
 		ticketArrivalCreated: "Received the trigger message and created the task",
 		ticketArrivalPullRequest: "Received a GitHub pull request trigger",
-		ticketExpandArrivals: "Show more",
-		ticketCollapseArrivals: "Show less",
 		ticketResend: "Resend",
 		ticketExecutionUnavailable: "This sample task has no execution session to open",
 		ticketResendUnavailable: "No execution session was created. Resend will be available when the task service is connected.",
@@ -9177,8 +9793,8 @@ const dicts = {
 		channelDsBotDanger: "Danger zone",
 		channelChatShow: "Show",
 		channelChatHide: "Hide",
-		channelFeishuEnvironment: "Feishu App ID and App Secret are stored in the host credential service and are never echoed to the browser or written to plain config files.",
-		channelQqEnvironment: "QQ Bot credentials are stored in the host credential service and establish a long connection automatically after QR binding or manual save.",
+		channelFeishuEnvironment: "Feishu uses the App ID and App Secret to authenticate the app, receive messages and reply as the bot.",
+		channelQqEnvironment: "QQ uses the App ID and App Secret to connect the bot and exchange group and direct messages.",
 		channelChatConnectionTitle: "Connection & credentials",
 		channelChatConnectionDescription: "Monitor live WebSocket status and configure your bot App ID and App Secret.",
 		channelChatOnboardingTitle: "Connect & configure credentials",
@@ -9221,7 +9837,7 @@ const dicts = {
 		channelQqQrExpired: "QR code expired. Click Refresh QR code to generate a new one.",
 		channelQqQrFailed: "QR binding failed: {error}",
 		channelWechatAvailability: "Private WeChat DM channel (ClawBot / iLink protocol): personal direct chat only — no allowlist/denylist or group rules required. Replies use a 24-hour message window, proactive pushes are rate-limited, and the host must stay online.",
-		channelWechatEnvironment: "The WeChat bot token is stored in the host credentials service and never written to the database or plain config. Poll cursor and 24-hour context tokens persist in the local plugin state directory, and encrypted media attachments are decrypted to the local upload directory.",
+		channelWechatEnvironment: "WeChat uses the account and token from QR sign-in to receive and reply to direct messages.",
 		channelWechatSetupSteps: "1. Click \"Sign in with WeChat QR\" below to generate an official iLink login QR code;\n2. Scan and confirm in mobile WeChat to save credentials and start long-polling automatically;\n3. Message the bot directly in WeChat to trigger tasks and receive replies (rescan here if the session expires).",
 		channelWechatQrSectionTitle: "WeChat QR login",
 		channelWechatQrSectionHelp: "Scan with mobile WeChat to sign in to your private ClawBot direct channel — no manual API keys required.",
@@ -9531,7 +10147,7 @@ const dicts = {
 		settingMainAgentModelOverrides: "Model overrides (leave empty to inherit global role model)",
 		settingMainAgentMemoryTitle: "Long-term memory (MEMORY.md)",
 		settingMainAgentMemoryQuota: "{entries}/{maxEntries} items · {chars}/{maxChars} chars",
-		settingMainAgentMemoryAddPlaceholder: "Add a concise memory entry (up to 200 chars)…",
+		settingMainAgentMemoryAddPlaceholder: "Add a concise memory entry (up to {max} chars)…",
 		settingMainAgentMemoryAdd: "Add memory",
 		settingMainAgentMemoryEmpty: "No memory entries yet. Agents can also record useful facts during conversations.",
 		settingMainAgentMemoryRawEdit: "Edit raw Markdown",
@@ -9640,7 +10256,7 @@ const dicts = {
 		channelGitAvailabilityCustomHost: "Supports both official and self-hosted instances. Verify your account with a token to receive project events.",
 		channelGitAuthorizeDescription: "Authorize with {name}. Sign-in instructions and the device code appear below.",
 		channelGitTokenDescription: "Verify the token and actual account against the selected host. Credentials stay in the host credential store and are never echoed.",
-		channelGitWorkerIdentity: "{name} requests resolve channel credentials in an isolated environment without overriding system CLI sign-in.",
+		channelGitWorkerIdentity: "The channel account accesses {name} repositories, reads issues and opens pull or merge requests without changing your CLI sign-in.",
 		channelChatQrTitle: "QR Code Sign-In",
 		channelChatQrHelp: "Scan with the mobile app to authenticate, save credentials, and connect automatically.",
 		channelChatQrBind: "Bind with QR Code",
@@ -9748,12 +10364,17 @@ const dicts = {
 		resultPageOpenDetail: "Ticket details",
 		resultPageLoadFailed: "Could not load delivery result. Try again.",
 		resultPageSummaryTitle: "Delivery summary",
-		resultPageSummaryEmpty: "No structured delivery summary provided. Inspect repository status and timeline below.",
+		resultOverviewTab: "Overview",
+		resultAttachmentsTab: "Attachments",
+		resultAttachmentsEmpty: "No delivery attachments yet.",
+		resultProcessTab: "Activity",
+		resultReviewConflict: "Resolve conflicts",
+		resultReviewRepos: "Review and merge",
+		resultPageSummaryEmpty: "No delivery summary available.",
 		resultPageDeliverablesTitle: "Deliverables",
 		resultPageHighlightsTitle: "Key highlights",
 		resultPageFullSummaryToggle: "Full written summary",
-		resultPageChangeOverviewTitle: "Change overview",
-		resultPageChangeRadarTitle: "Change radar",
+		resultPageChangeOverviewTitle: "Change details",
 		resultPageChangeAutoGenerated: "Auto-detected",
 		resultPageRadarStatusChanged: "Changed",
 		resultPageRadarStatusUnchanged: "Unchanged",
@@ -9804,6 +10425,7 @@ const dicts = {
 		resultPageExportSuccess: "Exported high-res PNG poster.",
 		resultPageDownloadImage: "Download HD PNG",
 		resultPageReposTitle: "Repository delivery",
+		resultPageMergeMethod: "Merge method",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "Local",
 		resultPageNoReposTitle: "No code repository changes",
@@ -9821,7 +10443,7 @@ const dicts = {
 		resultPageRejectPlaceholder: "Describe what needs to be changed or fixed…",
 		resultPageRejectSubmit: "Send feedback",
 		resultPageRejecting: "Sending…",
-		resultPageDismissButton: "Dismiss & Cancel",
+		resultPageDismissButton: "Cancel ticket",
 		resultPageConflictTitle: "Merge conflict",
 		resultPageConflictDesc: "Conflicting files detected; merge was safely aborted to protect the base branch:",
 		resultPageResolveConflict: "Send to Worker to resolve",
@@ -9832,11 +10454,15 @@ const dicts = {
 		resultPageRepoStatusMerged: "Merged",
 		resultPageRepoStatusClosed: "Closed",
 		resultPageRepoStatusRejected: "Rejected",
-		resultPageTimelineTitle: "Timeline summary",
 		resultPageMergedSuccess: "Merged successfully.",
-		resultPageTicketDoneBanner: "This ticket is completed.",
-		resultPageTicketCancelledBanner: "This ticket was cancelled.",
 		ticketDetailDescriptionTitle: "Description",
+		ticketExpandMessage: "Show more",
+		ticketWorkerWaiting: "Worker {name} paused waiting for an answer. It will automatically resume once answered.",
+		ticketWorkerFinished: "Worker {name} finished. It cannot receive follow-up messages.",
+		ticketWorkerStopped: "Worker {name} was stopped before it finished.",
+		ticketWorkerFailed: "Worker {name} failed before it finished.",
+		resultPageContinueSubmit: "Submit and redispatch",
+		resultPageFeedbackSent: "Feedback submitted.",
 		ticketDetailResultSummaryTitle: "Delivery summary",
 		ticketDetailViewResult: "Review & Merge",
 		ticketDetailRepositoriesTitle: "Repositories",
@@ -9864,9 +10490,27 @@ const dicts = {
 		ticketDetailTimelineTaskPaused: "Paused",
 		ticketDetailTimelineTaskBlocked: "Blocked",
 		ticketDetailTimelineTaskRetired: "Retired",
-		ticketDetailAuditDrawer: "Execution & audit details",
-		ticketDetailAuditDrawerDesc: "Authorization snapshots, trigger arrivals, contexts, dependencies, and worker sessions.",
 		ticketDetailExecutionsTitle: "Worker executions",
+		ticketTechnicalDetails: "Technical details",
+		ticketSessionId: "Session ID",
+		ticketEnded: "Ended",
+		ticketReported: "Delivered",
+		ticketDropped: "Dropped",
+		ticketToolCount: "{count} tool calls",
+		ticketControlApplied: "Applied",
+		ticketControlSuperseded: "Superseded",
+		ticketControlSending: "Sending",
+		ticketControlUnknown: "Unknown",
+		ticketControlAccepted: "Accepted",
+		ticketControlAnswered: "Answered",
+		ticketControlUnavailable: "Unavailable",
+		resultFileRenamed: "Renamed",
+		resultFileCopied: "Copied",
+		resultFileUntracked: "Untracked",
+		resultUncommitted: "Uncommitted changes",
+		ticketPriority: "Priority",
+		ticketStopped: "Stopped",
+		ticketRestarted: "Restarted",
 		ticketDetailExecutionsEmpty: "No executions yet",
 		projectPageTitle: "Repositories & Groups",
 		projectPageDescription: "The repository list shows only ungrouped repositories. A repository can belong to multiple groups. AI treats each group as one project.",
@@ -9901,7 +10545,7 @@ const dicts = {
 		projectSyncing: "Syncing…",
 		projectSyncSuccess: "Workspaces synced.",
 		projectSyncFailed: "Failed to sync workspaces. Try again.",
-		projectOpenManager: "Open Manager",
+		projectOpenManager: "Open project session",
 		projectSearchPlaceholder: "Search group, repository, path, or remote URL",
 		projectRepoSearchPlaceholder: "Search repository, path, or remote URL",
 		projectCountBadge: "{repos} repos · {projects} groups",
@@ -9931,7 +10575,6 @@ const dicts = {
 		ticketDeliveryModeCode: "Code delivery",
 		ticketDeliveryModeTask: "Task delivery",
 		ticketDetailInputMediaTitle: "Input Images",
-		resultPageInputMediaTitle: "Ticket Input Images",
 		resultPageRepoNoChanges: "No code changes (skip merge)",
 		resultPageDiffSummary: "{files} files changed",
 		resultPageDiffAheadCommits: "{count} commits",
@@ -10778,7 +11421,7 @@ function MessageStream(t0) {
 					const sender = formatChatMessageSender(msg);
 					const bodyText = msg.text ? sanitizeChatText(msg.text) : "";
 					const runTitle = msg.runTitle ? sanitizeChatTitle(msg.runTitle) : "";
-					const imageUrls = (msg.imageUrls ?? []).filter(_temp$53);
+					const imageUrls = (msg.imageUrls ?? []).filter(_temp$54);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: `flex flex-col gap-1.5 border-b border-(--dsw-alias-border-l3) px-4 py-3 last:border-b-0 ${muted ? "opacity-70" : ""}`,
 						children: [
@@ -10864,7 +11507,7 @@ function MessageStream(t0) {
 	} else t15 = $[51];
 	return t15;
 }
-function _temp$53(url) {
+function _temp$54(url) {
 	return url.startsWith("/api/supermesh/");
 }
 // src/client/pages/chat/components/observer-history.tsx
@@ -11197,7 +11840,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$52)
+								children: run.keyQuotes.map(_temp$53)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -11237,7 +11880,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$52(quote) {
+function _temp$53(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/channel/chat/registry.ts
@@ -11387,7 +12030,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$51).filter(Boolean);
+	const items = value.map(_temp$52).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -11405,7 +12048,7 @@ function ObserverTopicList(t0) {
 	(0, react.useEffect)(t1, t2);
 	const commit = (raw, t3) => {
 		const keepOpen = t3 === void 0 ? false : t3;
-		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$34).filter(Boolean);
+		const tokens = raw.split(/[,，\r\n]+/).map(_temp2$36).filter(Boolean);
 		if (tokens.length === 0) {
 			setDraft("");
 			setDraftError(false);
@@ -11413,7 +12056,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$20));
+		const seen = new Set(items.map(_temp3$21));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -11542,13 +12185,13 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$20(entry_0) {
+function _temp3$21(entry_0) {
 	return entry_0.toLowerCase();
 }
-function _temp2$34(token) {
+function _temp2$36(token) {
 	return token.trim();
 }
-function _temp$51(entry) {
+function _temp$52(entry) {
 	return entry.trim();
 }
 function InlineChoiceMenu(t0) {
@@ -11557,7 +12200,7 @@ function InlineChoiceMenu(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp4$14);
+		t1 = options.map(_temp4$15);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -11656,7 +12299,7 @@ function InlineChoiceMenu(t0) {
 function _temp5$12(prev) {
 	return !prev;
 }
-function _temp4$14(option) {
+function _temp4$15(option) {
 	return {
 		id: option.id,
 		label: option.label
@@ -12404,7 +13047,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$50,
+			mutationFn: _temp$51,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
@@ -12428,9 +13071,9 @@ function ObserverRules(t0) {
 					scope: "group"
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
-				replaceFocusTopics: draft.focusTopics.map(_temp2$33).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$19).filter(Boolean),
-				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$13).filter(Boolean),
+				replaceFocusTopics: draft.focusTopics.map(_temp2$35).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$20).filter(Boolean),
+				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$14).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
 			saveMutation.mutate(body_0, {
@@ -12925,7 +13568,7 @@ function ObserverRules(t0) {
 	const t37 = `${baseId}-ch-panel`;
 	let t38;
 	if ($[127] !== setChannelOpen) {
-		t38 = () => setChannelOpen(_temp6$7);
+		t38 = () => setChannelOpen(_temp6$6);
 		$[127] = setChannelOpen;
 		$[128] = t38;
 	} else t38 = $[128];
@@ -13229,7 +13872,7 @@ function ObserverRules(t0) {
 	} else t53 = $[178];
 	return t53;
 }
-function _temp6$7(open) {
+function _temp6$6(open) {
 	return !open;
 }
 function _temp5$11(keyword) {
@@ -13238,16 +13881,16 @@ function _temp5$11(keyword) {
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: keyword })
 	}, `eff-kw-${keyword}`);
 }
-function _temp4$13(item_1) {
+function _temp4$14(item_1) {
 	return item_1.trim();
 }
-function _temp3$19(item_0) {
+function _temp3$20(item_0) {
 	return item_0.trim();
 }
-function _temp2$33(item) {
+function _temp2$35(item) {
 	return item.trim();
 }
-function _temp$50(body) {
+function _temp$51(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -14291,7 +14934,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$49);
+	const chatState = useStore(_temp$50);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -14596,7 +15239,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$49(state) {
+function _temp$50(state) {
 	return state.chat;
 }
 // src/client/components/pagination.tsx
@@ -14890,7 +15533,7 @@ const OUTCOMES = {
 function Filters$1() {
 	const $ = (0, import_dist.c)(48);
 	const { t } = useTranslation();
-	const { filters, openFilter } = useStore(_temp$48);
+	const { filters, openFilter } = useStore(_temp$49);
 	const { setTriggerFilters, resetTriggerFilters, setTriggerFilterMenu } = useActions();
 	let t0;
 	if ($[0] !== filters.channel || $[1] !== filters.kind || $[2] !== filters.mentionedOnly || $[3] !== filters.query || $[4] !== filters.status) {
@@ -15080,7 +15723,7 @@ function Filters$1() {
 	} else t9 = $[47];
 	return t9;
 }
-function _temp$48(state) {
+function _temp$49(state) {
 	return state.trigger;
 }
 // src/client/pages/trigger/components/row.tsx
@@ -15094,7 +15737,7 @@ function Row$1(t0) {
 	const Icon = source?.icon ?? ActivityIcon;
 	const status = STATUSES[deliveryStatus({
 		...record,
-		deliveries: topic.events.flatMap(_temp$47)
+		deliveries: topic.events.flatMap(_temp$48)
 	})];
 	let t1;
 	if ($[0] !== record.channel || $[1] !== source || $[2] !== t) {
@@ -15436,7 +16079,7 @@ function Row$1(t0) {
 	} else t39 = $[94];
 	return t39;
 }
-function _temp$47(event) {
+function _temp$48(event) {
 	return [...event.deliveries];
 }
 // src/client/pages/trigger/components/summary.tsx
@@ -15445,12 +16088,12 @@ function Summary(t0) {
 	const { filters } = t0;
 	const { t } = useTranslation();
 	const { setTriggerFilters } = useActions();
-	const selected = useStore(_temp$46);
+	const selected = useStore(_temp$47);
 	let t1;
 	let t2;
 	let t3;
 	if ($[0] !== filters) {
-		const params = Object.fromEntries(Object.entries(filters).filter(_temp2$32));
+		const params = Object.fromEntries(Object.entries(filters).filter(_temp2$34));
 		t2 = useQuery;
 		t1 = keys.topicCount(params);
 		t3 = () => getApiSupermeshTopicCount(params);
@@ -15572,17 +16215,17 @@ function Summary(t0) {
 	} else t13 = $[28];
 	return t13;
 }
-function _temp2$32(t0) {
+function _temp2$34(t0) {
 	const [, value] = t0;
 	return value !== void 0 && value !== "";
 }
-function _temp$46(state) {
+function _temp$47(state) {
 	return state.trigger.filters.status;
 }
 function Trigger() {
 	const $ = (0, import_dist.c)(112);
 	const { t } = useTranslation();
-	const filters = useStore(_temp$45);
+	const filters = useStore(_temp$46);
 	const { resetTriggerFilters } = useActions();
 	let t0;
 	if ($[0] !== filters.query) {
@@ -15635,7 +16278,7 @@ function Trigger() {
 			...countFilters,
 			status: filters.status === "all" ? void 0 : filters.status
 		};
-		params = Object.fromEntries(Object.entries(query).filter(_temp2$31));
+		params = Object.fromEntries(Object.entries(query).filter(_temp2$33));
 		t8 = useQuery;
 		t7 = keys.topicPage(page, 5, query);
 		$[9] = filters.status;
@@ -15726,7 +16369,7 @@ function Trigger() {
 			content = t20;
 		} else if (total) content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none p-0",
-			children: records.map(_temp3$18)
+			children: records.map(_temp3$19)
 		});
 		else {
 			let t20;
@@ -15982,21 +16625,21 @@ function Trigger() {
 	} else t27 = $[111];
 	return t27;
 }
-function _temp3$18(item) {
+function _temp3$19(item) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, { topic: item }, item.latest.thread.id);
 }
-function _temp2$31(t0) {
+function _temp2$33(t0) {
 	const [, value] = t0;
 	return value !== void 0;
 }
-function _temp$45(state) {
+function _temp$46(state) {
 	return state.trigger.filters;
 }
 // src/client/pages/activity/page.tsx
 function Activity() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
-	const subTab = useStore(_temp$44);
+	const subTab = useStore(_temp$45);
 	const { setActivitySubTab } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -16133,7 +16776,7 @@ function Activity() {
 	} else t19 = $[38];
 	return t19;
 }
-function _temp$44(state) {
+function _temp$45(state) {
 	return state.activity.subTab;
 }
 // src/channel/chat/config.ts
@@ -16674,20 +17317,23 @@ function ChatUserList({ id, value, disabled, describedBy, members = [], bindings
 					const hasNickname_0 = Boolean(matchedMember && matchedMember.senderName && matchedMember.senderName !== matchedMember.senderId);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						title: matchedMember ? `${matchedMember.senderName} (${userId_0})` : userId_0,
-						className: "inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs text-(--dsw-alias-label-primary)",
+						className: "inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs leading-4 text-(--dsw-alias-label-primary)",
 						children: [matchedBinding ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "truncate font-medium",
 							children: userId_0
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "shrink-0 text-[11px] text-(--dsw-alias-label-tertiary)",
 							children: t("channelChatMemberBoundTag", { count: matchedBinding.userIds.length })
-						})] }) : hasNickname_0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "truncate font-medium",
-							children: matchedMember.senderName
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "shrink-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
-							children: formatShortMemberId(userId_0)
-						})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						})] }) : hasNickname_0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex min-w-0 items-baseline gap-1.5",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "truncate font-medium",
+								children: matchedMember.senderName
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "shrink-0 text-xs leading-4 text-(--dsw-alias-label-tertiary) tabular-nums",
+								children: formatShortMemberId(userId_0)
+							})]
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							title: userId_0,
 							className: "whitespace-nowrap font-mono",
 							children: formatShortMemberId(userId_0)
@@ -16696,7 +17342,7 @@ function ChatUserList({ id, value, disabled, describedBy, members = [], bindings
 							disabled,
 							"aria-label": t("settingAdministratorsRemove", { name: userId_0 }),
 							onClick: () => remove(userId_0),
-							className: "inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
+							className: "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default",
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 11 })
 						})]
 					}, userId_0);
@@ -16761,7 +17407,7 @@ function ChatUserList({ id, value, disabled, describedBy, members = [], bindings
 						"aria-haspopup": "menu",
 						"aria-expanded": pickerOpen,
 						onClick: () => setPickerOpen((open) => !open),
-						className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
+						className: "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 py-0 font-[inherit] text-xs leading-4 whitespace-nowrap text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("channelChatPickMember") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
 							size: 13,
 							className: `flex-none transition-transform duration-120 ${pickerOpen ? "rotate-180" : ""}`
@@ -17212,7 +17858,7 @@ function ChatAccessTab(t0) {
 					disabled,
 					"aria-haspopup": "menu",
 					"aria-expanded": memberPermissionMenuOpen,
-					onClick: () => setMemberPermissionMenuOpen(_temp$43),
+					onClick: () => setMemberPermissionMenuOpen(_temp$44),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-1.5",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: permissionLabel[form.memberPermission] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
@@ -17447,7 +18093,7 @@ function ChatAccessTab(t0) {
 	} else t34 = $[93];
 	return t34;
 }
-function _temp$43(prev) {
+function _temp$44(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-advanced-tab.tsx
@@ -18161,7 +18807,7 @@ function ChatConnectionSection(t0) {
 	let t3;
 	if ($[0] !== appSecret || $[1] !== bindMethod || $[2] !== busy || $[3] !== channel || $[4] !== credentialsDirty || $[5] !== credentialsValid || $[6] !== editingCredentials || $[7] !== effectiveAppId || $[8] !== hasCredential || $[9] !== id || $[10] !== onAppIdChange || $[11] !== onAppSecretChange || $[12] !== onEditingCredentialsChange || $[13] !== onSaveCredentials || $[14] !== savingCredentials || $[15] !== supportsManual || $[16] !== supportsQr || $[17] !== t) {
 		const status = channelStatus(channel);
-		const botAccount = channel?.accounts.find(_temp$42)?.name;
+		const botAccount = channel?.accounts.find(_temp$43)?.name;
 		effectiveMethod = supportsQr && supportsManual ? bindMethod ?? "qr" : supportsQr ? "qr" : "manual";
 		showCredentialForm = !hasCredential || editingCredentials;
 		let t4;
@@ -18442,19 +19088,21 @@ function ChatConnectionSection(t0) {
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex min-w-0 flex-col gap-0.5",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: "inline-flex flex-wrap items-center gap-2 text-xs font-medium text-(--dsw-alias-label-primary)",
+					className: "inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5 font-medium text-(--dsw-alias-label-primary)",
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-							state: status.dot,
-							size: status.dot === "ongoing" ? 12 : 8
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							className: "inline-flex items-center gap-2",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+								state: status.dot,
+								size: status.dot === "ongoing" ? 12 : 8
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(status.label) })]
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(status.label) }),
 						botAccount && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "font-normal break-all text-(--dsw-alias-label-secondary)",
 							children: `· ${t("channelChatBotIdentity", { name: botAccount })}`
 						}),
 						channel?.appId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "font-mono text-[11px] font-normal text-(--dsw-alias-label-tertiary)",
+							className: "font-normal text-(--dsw-alias-label-tertiary) tabular-nums",
 							children: `(${middleEllipsis(channel.appId, {
 								head: 8,
 								tail: 6
@@ -18622,7 +19270,7 @@ function ChatConnectionSection(t0) {
 						"aria-haspopup": "menu",
 						"aria-expanded": personaModeMenuOpen,
 						"aria-label": t("channelPersonaModeLabel"),
-						onClick: () => setPersonaModeMenuOpen(_temp2$30),
+						onClick: () => setPersonaModeMenuOpen(_temp2$32),
 						className: "inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) pr-2 pl-2.5 text-xs leading-4 font-normal text-(--dsw-alias-label-primary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) focus-visible:ring-2 focus-visible:ring-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:text-(--dsw-alias-label-dimmed)",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "truncate",
@@ -18721,10 +19369,10 @@ function ChatConnectionSection(t0) {
 	} else t8 = $[150];
 	return t8;
 }
-function _temp2$30(open) {
+function _temp2$32(open) {
 	return !open;
 }
-function _temp$42(account) {
+function _temp$43(account) {
 	return account.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat-groups-tab.tsx
@@ -19080,7 +19728,7 @@ function ChatGroupsTab(t0) {
 	} else t43 = $[89];
 	let t44;
 	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setPolicyMenuOpen(_temp$41);
+		t44 = () => setPolicyMenuOpen(_temp$42);
 		$[90] = t44;
 	} else t44 = $[90];
 	const t45 = form.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval";
@@ -19707,7 +20355,7 @@ function ChatGroupsTab(t0) {
 	} else t123 = $[279];
 	return t123;
 }
-function _temp$41(open) {
+function _temp$42(open) {
 	return !open;
 }
 // src/client/pages/channel/detail/components/chat-model.ts
@@ -20008,121 +20656,242 @@ function DeleteConfirmation(t0) {
 }
 // src/client/pages/channel/detail/components/environment.tsx
 function Environment(t0) {
-	const $ = (0, import_dist.c)(31);
-	const { description } = t0;
+	const $ = (0, import_dist.c)(59);
+	const { channel, description } = t0;
 	const { t } = useTranslation();
 	let t1;
-	if ($[0] !== t) {
-		t1 = t("channelIdentity");
-		$[0] = t;
+	if ($[0] !== channel?.credentialLocations) {
+		t1 = channel?.credentialLocations ?? [];
+		$[0] = channel?.credentialLocations;
 		$[1] = t1;
 	} else t1 = $[1];
+	const locations = t1;
 	let t2;
-	if ($[2] !== t) {
-		t2 = t("channelCredentialLocation");
-		$[2] = t;
+	if ($[2] !== channel?.accounts) {
+		t2 = channel?.accounts.find(_temp$41)?.name;
+		$[2] = channel?.accounts;
 		$[3] = t2;
 	} else t2 = $[3];
+	const account = t2;
+	const site = channel?.host || channel?.defaultHost;
 	let t3;
-	if ($[4] !== t2) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-			className: "text-xs text-(--dsw-alias-label-secondary)",
-			children: t2
-		});
-		$[4] = t2;
+	if ($[4] !== site) {
+		t3 = site && URL.canParse(site) ? new URL(site) : null;
+		$[4] = site;
 		$[5] = t3;
 	} else t3 = $[5];
+	const url = t3;
 	let t4;
-	if ($[6] !== t) {
-		t4 = t("channelCredentialManaged");
-		$[6] = t;
+	if ($[6] !== url) {
+		t4 = url && ["https:", "http:"].includes(url.protocol) ? url.origin : null;
+		$[6] = url;
 		$[7] = t4;
 	} else t4 = $[7];
+	const host = t4;
 	let t5;
-	if ($[8] !== t4) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-			className: "m-0 break-all rounded-lg bg-(--dsw-alias-card-fill) px-3 py-2 font-mono text-xs",
-			children: t4
-		});
-		$[8] = t4;
+	if ($[8] !== locations) {
+		t5 = locations.every((item_0) => item_0.path === locations[0]?.path) ? locations[0]?.path : void 0;
+		$[8] = locations;
 		$[9] = t5;
 	} else t5 = $[9];
+	const commonPath = t5;
 	let t6;
-	if ($[10] !== t3 || $[11] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
-			className: "m-0 flex flex-col gap-2",
-			children: [t3, t5]
-		});
-		$[10] = t3;
-		$[11] = t5;
-		$[12] = t6;
-	} else t6 = $[12];
+	if ($[10] !== t) {
+		t6 = t("channelIdentity");
+		$[10] = t;
+		$[11] = t6;
+	} else t6 = $[11];
 	let t7;
-	if ($[13] !== t) {
-		t7 = t("channelCredentialProtection");
-		$[13] = t;
-		$[14] = t7;
-	} else t7 = $[14];
-	let t8;
-	if ($[15] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t7
+	if ($[12] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 text-[13px] font-medium",
+			children: t6
 		});
-		$[15] = t7;
+		$[12] = t6;
+		$[13] = t7;
+	} else t7 = $[13];
+	let t8;
+	if ($[14] !== host || $[15] !== t) {
+		t8 = host && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-secondary)",
+			children: t("channelSite")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+			className: "m-0 select-text",
+			children: host
+		})] });
+		$[14] = host;
+		$[15] = t;
 		$[16] = t8;
 	} else t8 = $[16];
 	let t9;
-	if ($[17] !== description) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: description
-		});
-		$[17] = description;
-		$[18] = t9;
-	} else t9 = $[18];
+	if ($[17] !== account || $[18] !== t) {
+		t9 = account && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-secondary)",
+			children: t("channelAccount")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+			className: "m-0 select-text",
+			children: account
+		})] });
+		$[17] = account;
+		$[18] = t;
+		$[19] = t9;
+	} else t9 = $[19];
 	let t10;
-	if ($[19] !== t1 || $[20] !== t6 || $[21] !== t8 || $[22] !== t9) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
-			title: t1,
-			children: [
-				t6,
-				t8,
-				t9
-			]
-		});
-		$[19] = t1;
-		$[20] = t6;
-		$[21] = t8;
-		$[22] = t9;
+	if ($[20] !== commonPath || $[21] !== locations || $[22] !== t) {
+		t10 = commonPath && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-secondary)",
+			children: t(locations.every(_temp2$31) ? "channelCredentialTarget" : "channelCredentialLocation")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+			className: "m-0 font-mono select-text",
+			children: commonPath
+		})] });
+		$[20] = commonPath;
+		$[21] = locations;
+		$[22] = t;
 		$[23] = t10;
 	} else t10 = $[23];
 	let t11;
 	if ($[24] !== t) {
-		t11 = t("channelSecurityNotice");
+		t11 = t("channelCredentialRefs");
 		$[24] = t;
 		$[25] = t11;
 	} else t11 = $[25];
 	let t12;
 	if ($[26] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 px-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-secondary)",
 			children: t11
 		});
 		$[26] = t11;
 		$[27] = t12;
 	} else t12 = $[27];
 	let t13;
-	if ($[28] !== t10 || $[29] !== t12) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
-			className: "flex min-w-0 flex-col gap-4",
-			children: [t10, t12]
+	if ($[28] !== commonPath || $[29] !== locations || $[30] !== t) {
+		let t14;
+		if ($[32] !== commonPath || $[33] !== t) {
+			t14 = (item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
+				className: "m-0 select-text",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "font-mono",
+						children: item_2.ref
+					}),
+					item_2.source === "unset" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "ml-2 text-(--dsw-alias-label-tertiary)",
+						children: t("channelNotConfigured")
+					}),
+					item_2.source === "env" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "ml-2 text-(--dsw-alias-label-secondary)",
+						children: t("channelCredentialEnv")
+					}),
+					!commonPath && item_2.path && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "block font-mono text-(--dsw-alias-label-secondary)",
+						children: item_2.path
+					}),
+					!item_2.path && (item_2.source === "user-env" || item_2.source === "project-env") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "ml-2",
+						children: item_2.source
+					})
+				]
+			}, item_2.ref);
+			$[32] = commonPath;
+			$[33] = t;
+			$[34] = t14;
+		} else t14 = $[34];
+		t13 = locations.map(t14);
+		$[28] = commonPath;
+		$[29] = locations;
+		$[30] = t;
+		$[31] = t13;
+	} else t13 = $[31];
+	let t14;
+	if ($[35] !== channel || $[36] !== locations.length || $[37] !== t) {
+		t14 = !locations.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+			className: "m-0",
+			children: t(!channel ? "commonLoading" : channel.hasCredential ? "channelConfigured" : "channelNotConfigured")
 		});
-		$[28] = t10;
-		$[29] = t12;
-		$[30] = t13;
-	} else t13 = $[30];
-	return t13;
+		$[35] = channel;
+		$[36] = locations.length;
+		$[37] = t;
+		$[38] = t14;
+	} else t14 = $[38];
+	let t15;
+	if ($[39] !== t12 || $[40] !== t13 || $[41] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
+			t12,
+			t13,
+			t14
+		] });
+		$[39] = t12;
+		$[40] = t13;
+		$[41] = t14;
+		$[42] = t15;
+	} else t15 = $[42];
+	let t16;
+	if ($[43] !== t10 || $[44] !== t15 || $[45] !== t8 || $[46] !== t9) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
+			className: "m-0 flex min-w-0 flex-col gap-3 text-xs leading-5 [overflow-wrap:anywhere]",
+			children: [
+				t8,
+				t9,
+				t10,
+				t15
+			]
+		});
+		$[43] = t10;
+		$[44] = t15;
+		$[45] = t8;
+		$[46] = t9;
+		$[47] = t16;
+	} else t16 = $[47];
+	let t17;
+	if ($[48] !== description) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: description
+		});
+		$[48] = description;
+		$[49] = t17;
+	} else t17 = $[49];
+	let t18;
+	if ($[50] !== t) {
+		t18 = t("channelSecurityNotice");
+		$[50] = t;
+		$[51] = t18;
+	} else t18 = $[51];
+	let t19;
+	if ($[52] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t18
+		});
+		$[52] = t18;
+		$[53] = t19;
+	} else t19 = $[53];
+	let t20;
+	if ($[54] !== t16 || $[55] !== t17 || $[56] !== t19 || $[57] !== t7) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+			className: "flex min-w-0 flex-col gap-3 px-1 pt-3",
+			children: [
+				t7,
+				t16,
+				t17,
+				t19
+			]
+		});
+		$[54] = t16;
+		$[55] = t17;
+		$[56] = t19;
+		$[57] = t7;
+		$[58] = t20;
+	} else t20 = $[58];
+	return t20;
+}
+function _temp2$31(item_1) {
+	return item_1.source === "unset";
+}
+function _temp$41(item) {
+	return item.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat.tsx
 function ChatDetail(t0) {
@@ -20170,7 +20939,7 @@ function _temp$40(t0) {
 	return getApiSupermeshChannel({ signal });
 }
 function ChatDetailForm(t0) {
-	const $ = (0, import_dist.c)(281);
+	const $ = (0, import_dist.c)(283);
 	const { kind, channel, loading, loadError } = t0;
 	const { t } = useTranslation();
 	const { go } = useActions();
@@ -20227,7 +20996,7 @@ function ChatDetailForm(t0) {
 	if ($[14] !== t7) {
 		t8 = {
 			queryKey: keys.project,
-			queryFn: _temp2$29,
+			queryFn: _temp2$30,
 			enabled: t7
 		};
 		$[14] = t7;
@@ -20272,7 +21041,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t12;
 	let t13;
 	if ($[26] !== projects.data) {
-		t13 = (projects.data ?? []).filter(_temp3$17).map(_temp4$12);
+		t13 = (projects.data ?? []).filter(_temp3$18).map(_temp4$13);
 		$[26] = projects.data;
 		$[27] = t13;
 	} else t13 = $[27];
@@ -20547,7 +21316,7 @@ function ChatDetailForm(t0) {
 				groups: fromGroupDrafts(effectiveForm.groups),
 				access: {
 					allowUsers: effectiveForm.allowUsers.map(_temp5$10).filter(Boolean),
-					denyUsers: effectiveForm.denyUsers.map(_temp6$6).filter(Boolean),
+					denyUsers: effectiveForm.denyUsers.map(_temp6$5).filter(Boolean),
 					bindings: fromBindingDrafts(effectiveForm.bindings)
 				},
 				passiveGroupEnabled: effectiveForm.passiveGroupEnabled,
@@ -20565,9 +21334,9 @@ function ChatDetailForm(t0) {
 					keywordBypassCooldown: effectiveForm.observer.keywordBypassCooldown ?? true,
 					criteria: {
 						instructions: effectiveForm.observer.criteria.instructions.trim(),
-						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$6).filter(Boolean),
-						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$5).filter(Boolean),
-						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$3).filter(Boolean)
+						focusTopics: effectiveForm.observer.criteria.focusTopics.map(_temp7$5).filter(Boolean),
+						ignoreTopics: effectiveForm.observer.criteria.ignoreTopics.map(_temp8$4).filter(Boolean),
+						triggerKeywords: (effectiveForm.observer.criteria.triggerKeywords ?? []).map(_temp9$2).filter(Boolean)
 					}
 				}
 			};
@@ -21158,51 +21927,57 @@ function ChatDetailForm(t0) {
 		$[254] = t63;
 		$[255] = t64;
 	} else t64 = $[255];
-	let t65;
-	if ($[256] !== t) {
-		t65 = t("channelChatEnvironmentGeneric");
+	const t65 = channel?.kind === "wechat" ? "channelWechatEnvironment" : channel?.kind === "qq" ? "channelQqEnvironment" : channel?.kind === "feishu" ? "channelFeishuEnvironment" : "channelChatEnvironmentGeneric";
+	let t66;
+	if ($[256] !== t || $[257] !== t65) {
+		t66 = t(t65);
 		$[256] = t;
 		$[257] = t65;
-	} else t65 = $[257];
-	let t66;
-	if ($[258] !== t65) {
-		t66 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t65 });
-		$[258] = t65;
-		$[259] = t66;
-	} else t66 = $[259];
+		$[258] = t66;
+	} else t66 = $[258];
 	let t67;
-	if ($[260] !== t64 || $[261] !== t66) {
-		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]",
-			children: [t64, t66]
+	if ($[259] !== channel || $[260] !== t66) {
+		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, {
+			channel,
+			description: t66
 		});
-		$[260] = t64;
-		$[261] = t66;
-		$[262] = t67;
-	} else t67 = $[262];
+		$[259] = channel;
+		$[260] = t66;
+		$[261] = t67;
+	} else t67 = $[261];
 	let t68;
-	if ($[263] !== setConfirmingDelete) {
-		t68 = () => setConfirmingDelete(false);
-		$[263] = setConfirmingDelete;
+	if ($[262] !== t64 || $[263] !== t67) {
+		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]",
+			children: [t64, t67]
+		});
+		$[262] = t64;
+		$[263] = t67;
 		$[264] = t68;
 	} else t68 = $[264];
 	let t69;
-	if ($[265] !== clearMutation.isPending || $[266] !== confirmingDelete || $[267] !== handleClearCredentials || $[268] !== t68) {
-		t69 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
+	if ($[265] !== setConfirmingDelete) {
+		t69 = () => setConfirmingDelete(false);
+		$[265] = setConfirmingDelete;
+		$[266] = t69;
+	} else t69 = $[266];
+	let t70;
+	if ($[267] !== clearMutation.isPending || $[268] !== confirmingDelete || $[269] !== handleClearCredentials || $[270] !== t69) {
+		t70 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteConfirmation, {
 			open: confirmingDelete,
 			deleting: clearMutation.isPending,
-			onClose: t68,
+			onClose: t69,
 			onConfirm: handleClearCredentials
 		});
-		$[265] = clearMutation.isPending;
-		$[266] = confirmingDelete;
-		$[267] = handleClearCredentials;
-		$[268] = t68;
-		$[269] = t69;
-	} else t69 = $[269];
-	let t70;
-	if ($[270] !== t49 || $[271] !== t51 || $[272] !== t52 || $[273] !== t53 || $[274] !== t54 || $[275] !== t55 || $[276] !== t56 || $[277] !== t57 || $[278] !== t67 || $[279] !== t69) {
-		t70 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		$[267] = clearMutation.isPending;
+		$[268] = confirmingDelete;
+		$[269] = handleClearCredentials;
+		$[270] = t69;
+		$[271] = t70;
+	} else t70 = $[271];
+	let t71;
+	if ($[272] !== t49 || $[273] !== t51 || $[274] !== t52 || $[275] !== t53 || $[276] !== t54 || $[277] !== t55 || $[278] !== t56 || $[279] !== t57 || $[280] !== t68 || $[281] !== t70) {
+		t71 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			t49,
 			t51,
 			t52,
@@ -21211,22 +21986,22 @@ function ChatDetailForm(t0) {
 			t55,
 			t56,
 			t57,
-			t67,
-			t69
+			t68,
+			t70
 		] });
-		$[270] = t49;
-		$[271] = t51;
-		$[272] = t52;
-		$[273] = t53;
-		$[274] = t54;
-		$[275] = t55;
-		$[276] = t56;
-		$[277] = t57;
-		$[278] = t67;
-		$[279] = t69;
-		$[280] = t70;
-	} else t70 = $[280];
-	return t70;
+		$[272] = t49;
+		$[273] = t51;
+		$[274] = t52;
+		$[275] = t53;
+		$[276] = t54;
+		$[277] = t55;
+		$[278] = t56;
+		$[279] = t57;
+		$[280] = t68;
+		$[281] = t70;
+		$[282] = t71;
+	} else t71 = $[282];
+	return t71;
 }
 function _temp0$1(item_4) {
 	return {
@@ -21234,31 +22009,31 @@ function _temp0$1(item_4) {
 		userIds: [...item_4.userIds]
 	};
 }
-function _temp9$3(item_3) {
+function _temp9$2(item_3) {
 	return item_3.trim();
 }
-function _temp8$5(item_2) {
+function _temp8$4(item_2) {
 	return item_2.trim();
 }
-function _temp7$6(item_1) {
+function _temp7$5(item_1) {
 	return item_1.trim();
 }
-function _temp6$6(item_0) {
+function _temp6$5(item_0) {
 	return item_0.trim();
 }
 function _temp5$10(item) {
 	return item.trim();
 }
-function _temp4$12(project_0) {
+function _temp4$13(project_0) {
 	return {
 		id: project_0.id,
 		name: project_0.name
 	};
 }
-function _temp3$17(project) {
+function _temp3$18(project) {
 	return project.available !== false;
 }
-function _temp2$29() {
+function _temp2$30() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/channel/detail/components/admission.tsx
@@ -21280,7 +22055,7 @@ function AdmissionNotice(t0) {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t2 = {
 			queryKey: keys.administrator,
-			queryFn: _temp2$28
+			queryFn: _temp2$29
 		};
 		$[1] = t2;
 	} else t2 = $[1];
@@ -21344,7 +22119,7 @@ function AdmissionNotice(t0) {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp2$28() {
+function _temp2$29() {
 	return getApiSupermeshAdministrator();
 }
 function _temp$39() {
@@ -21524,7 +22299,6 @@ function roomDrafts(channel) {
 		enabled: saved.get(room.chatId)?.enabled !== false,
 		defaultProjectId: saved.get(room.chatId)?.defaultProjectId ?? "",
 		joined: true,
-		projectSource: room.projectSource,
 		projectStatus: room.projectStatus,
 		directories: [...room.directories]
 	}));
@@ -21537,7 +22311,6 @@ function roomDrafts(channel) {
 			enabled: group.enabled !== false,
 			defaultProjectId: group.defaultProjectId ?? "",
 			joined: false,
-			projectSource: "none",
 			projectStatus: "unmatched",
 			directories: []
 		});
@@ -21709,7 +22482,7 @@ function DsBotDetail({ channelId = "ds-bot" }) {
 			}
 		});
 	};
-	const statusLabel = draft.rooms.length === 0 ? t("channelDsBotNoJoinedRooms") : t("channelDsBotRoomCount", { count: draft.rooms.length });
+	const joinedCount = draft.rooms.filter((room_2) => room_2.joined).length;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DetailHeader, {
 			kind: "ds-bot",
@@ -21841,14 +22614,14 @@ function DsBotDetail({ channelId = "ds-bot" }) {
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section$1, {
 						title: t("channelDsBotRoomsTitle"),
-						description: t("channelDsBotRoomsHelp"),
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						description: joinedCount ? `${t("channelDsBotRoomCount", { count: joinedCount })} · ${t("channelDsBotRoomsHelp")}` : t("channelDsBotRoomsHelp"),
+						children: [!joinedCount && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 							className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-							children: statusLabel
+							children: t("channelDsBotNoJoinedRooms")
 						}), draft.rooms.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-							className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) border-t border-(--dsw-alias-border-l3) p-0",
-							children: draft.rooms.map((room_2) => {
-								const selected = room_2.defaultProjectId.trim();
+							className: "@container m-0 min-w-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+							children: draft.rooms.map((room_3) => {
+								const selected = room_3.defaultProjectId.trim();
 								const options = [
 									{
 										id: "",
@@ -21860,91 +22633,61 @@ function DsBotDetail({ channelId = "ds-bot" }) {
 										label: t("channelDsBotProjectUnavailable")
 									}] : []
 								];
-								const statusText = {
+								const projectStatus = {
 									matched: t("channelDsBotProjectMatched"),
 									ambiguous: t("channelDsBotProjectAmbiguous"),
 									disabled: t("channelDsBotProjectDisabled"),
 									unregistered: t("channelDsBotProjectUnregistered"),
 									unmatched: t("channelDsBotProjectUnmatched"),
 									none: t("channelDsBotProjectNoDirectory")
-								}[room_2.projectStatus];
+								}[room_3.projectStatus];
+								const directory = room_3.directories[0];
+								const disabled = busy || !room_3.joined;
+								const statusText = !room_3.joined ? t("channelDsBotGroupUnavailable") : !room_3.enabled ? t("channelDsBotGroupDisabled") : room_3.projectStatus === "none" && !directory ? null : projectStatus;
 								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-									className: "flex flex-col gap-3 py-3.5 first:pt-3.5 last:pb-0",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex flex-wrap items-center justify-between gap-2",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex min-w-0 flex-col gap-0.5",
-											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-												children: room_2.name
-											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-												children: middleEllipsis(room_2.chatId, {
-													head: 16,
-													tail: 8
-												})
-											})]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-wrap items-center gap-2",
-											children: [
-												!room_2.joined && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: "quiet",
-													children: t("channelDsBotGroupUnavailable")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: room_2.enabled ? statusTone[room_2.projectStatus] : "quiet",
-													children: room_2.enabled ? statusText : t("channelDsBotGroupDisabled")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-													checked: room_2.enabled,
-													disabled: busy || !room_2.joined,
-													label: `${room_2.name} · ${t("channelChatGroupEnabled")}`,
-													onChange: (enabled_0) => editRoom(room_2.chatId, { enabled: enabled_0 })
-												})
-											]
-										})]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "grid gap-2.5 @min-[620px]:grid-cols-2",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-col gap-1",
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-													children: t("channelDsBotRoomProject")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
-													label: t("channelDsBotRoomProject"),
-													value: selected,
-													placeholder: t("channelDsBotProjectAuto"),
-													options,
-													disabled: busy || !room_2.joined,
-													onChange: (defaultProjectId) => editRoom(room_2.chatId, { defaultProjectId })
-												}),
-												room_2.projectSource === "override" && selected && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-													children: t("channelDsBotProjectManual")
-												})
-											]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-col gap-1",
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-													children: t("channelDsBotRoomWorkspace")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													title: room_2.directories[0],
-													className: "truncate text-xs leading-5 text-(--dsw-alias-label-primary)",
-													children: room_2.directories[0] ?? t("channelDsBotProjectNoDirectory")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
+									className: "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 @min-[480px]:grid-cols-[minmax(0,1fr)_clamp(9rem,28%,13rem)_auto]",
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "min-w-0",
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+												className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "max-w-full truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+													title: `${room_3.name}\n${room_3.chatId}`,
+													children: room_3.name
+												}), statusText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+													tone: room_3.joined && room_3.enabled ? statusTone[room_3.projectStatus] : "quiet",
 													children: statusText
-												})
-											]
-										})]
-									})]
-								}, room_2.chatId);
+												})]
+											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+												className: "m-0 mt-0.5 truncate text-xs leading-5 text-(--dsw-alias-label-secondary)",
+												title: room_3.directories.join("\n") || void 0,
+												children: directory ?? t("channelDsBotProjectNoDirectory")
+											})]
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											className: "col-span-full row-start-2 flex min-w-0 flex-col @min-[480px]:col-span-1 @min-[480px]:col-start-2 @min-[480px]:row-start-1",
+											title: selected ? `${t("channelDsBotProjectManual")} · ${options.find((option_0) => option_0.id === selected)?.label}` : void 0,
+											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InlineChoiceMenu, {
+												label: `${room_3.name} · ${t("channelDsBotRoomProject")}`,
+												value: selected,
+												placeholder: t("channelDsBotProjectAuto"),
+												options,
+												disabled,
+												onChange: (defaultProjectId) => editRoom(room_3.chatId, { defaultProjectId })
+											})
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+											className: "col-start-2 row-start-1 flex items-center @min-[480px]:col-start-3",
+											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+												checked: room_3.enabled,
+												disabled,
+												label: `${room_3.name} · ${t("channelChatGroupEnabled")}`,
+												onChange: (enabled_0) => editRoom(room_3.chatId, { enabled: enabled_0 })
+											})
+										})
+									]
+								}, room_3.chatId);
 							})
 						})]
 					}),
@@ -22548,7 +23291,10 @@ function GitDetail({ channelId }) {
 						})
 					]
 				})]
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, { description: t("channelGitWorkerIdentity", { name: displayName }) })]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Environment, {
+				channel,
+				description: t("channelGitWorkerIdentity", { name: displayName })
+			})]
 		}),
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open: confirmingEmail,
@@ -22592,7 +23338,7 @@ function ChannelDetail() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp2$27
+			queryFn: _temp2$28
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -22688,7 +23434,7 @@ function ChannelDetail() {
 	} else t5 = $[22];
 	return t5;
 }
-function _temp2$27(t0) {
+function _temp2$28(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -22906,7 +23652,7 @@ function Channel() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.mainAgent,
-			queryFn: _temp2$26
+			queryFn: _temp2$27
 		};
 		$[1] = t1;
 	} else t1 = $[1];
@@ -22921,7 +23667,7 @@ function Channel() {
 	let t2;
 	if ($[2] !== client) {
 		t2 = {
-			mutationFn: _temp3$16,
+			mutationFn: _temp3$17,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.channel });
 				client.invalidateQueries({ queryKey: keys.mainAgent });
@@ -22934,7 +23680,7 @@ function Channel() {
 	const channelList = channels ?? [];
 	const dynamicPlatforms = [];
 	for (const item of channelList) if (item.category === "chat" && item.supportsMultiInstance && isChatPlatformId(item.kind) && !dynamicPlatforms.includes(item.kind)) dynamicPlatforms.push(item.kind);
-	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$11);
+	const availablePlatforms = dynamicPlatforms.length > 0 ? dynamicPlatforms : channelKinds.filter(_temp4$12);
 	const platform = selectedPlatform && availablePlatforms.includes(selectedPlatform) ? selectedPlatform : availablePlatforms[0] ?? "feishu";
 	const effectiveTargetAgent = targetMainAgentId || mainAgents.find(_temp5$9)?.id || mainAgents[0]?.id || "default";
 	const handleCreate = () => {
@@ -22953,9 +23699,9 @@ function Channel() {
 			onError: (err) => setCreateError(err instanceof Error ? err.message : t("channelSaveFailed"))
 		});
 	};
-	const agentNameById = new Map(mainAgents.map(_temp6$5));
+	const agentNameById = new Map(mainAgents.map(_temp6$4));
 	const entriesByCategory = (category) => {
-		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$5);
+		if (channelList.length === 0) return channelKinds.filter((kind_0) => CHANNELS[kind_0].category === category).map(_temp7$4);
 		return channelList.filter((item_0) => {
 			if (item_0.category !== category) return false;
 			if (category === "git" || !hasMultiAgents || agentFilter === "all") return true;
@@ -23013,7 +23759,7 @@ function Channel() {
 		size: "sm",
 		variant: "outline",
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 }),
-		onClick: () => setCreating(_temp8$4),
+		onClick: () => setCreating(_temp8$3),
 		children: t(creating ? "settingCancel" : "channelAddInstance")
 	});
 	let t10;
@@ -23074,7 +23820,7 @@ function Channel() {
 							value: effectiveTargetAgent,
 							onChange: (e) => setTargetMainAgentId(e.target.value),
 							className: "h-8 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)",
-							children: mainAgents.map(_temp9$2)
+							children: mainAgents.map(_temp9$1)
 						})]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -23181,16 +23927,16 @@ function Channel() {
 	} else t19 = $[29];
 	return t19;
 }
-function _temp9$2(agent_1) {
+function _temp9$1(agent_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 		value: agent_1.id,
 		children: agent_1.name
 	}, agent_1.id);
 }
-function _temp8$4(prev) {
+function _temp8$3(prev) {
 	return !prev;
 }
-function _temp7$5(kind_1) {
+function _temp7$4(kind_1) {
 	return {
 		key: kind_1,
 		kind: kind_1,
@@ -23199,19 +23945,19 @@ function _temp7$5(kind_1) {
 		mainAgentName: null
 	};
 }
-function _temp6$5(agent) {
+function _temp6$4(agent) {
 	return [agent.id, agent.name];
 }
 function _temp5$9(a) {
 	return !a.isDefault;
 }
-function _temp4$11(kind) {
+function _temp4$12(kind) {
 	return CHANNELS[kind].category === "chat" && isChatPlatformId(kind);
 }
-function _temp3$16(body) {
+function _temp3$17(body) {
 	return postApiSupermeshChannel(body);
 }
-function _temp2$26() {
+function _temp2$27() {
 	return getApiSupermeshMainAgent();
 }
 function _temp$37() {
@@ -23234,7 +23980,7 @@ var require_clsx = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	}
 	module.exports = e, module.exports.clsx = e;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/excludeEventProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/excludeEventProps.js
 var require_excludeEventProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isEventKey = isEventKey;
@@ -23406,7 +24152,7 @@ var require_excludeEventProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return EventKeys.includes(key);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/svgPropertiesNoEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/svgPropertiesNoEvents.js
 var require_svgPropertiesNoEvents = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isDataAttribute = isDataAttribute;
@@ -23767,7 +24513,7 @@ var require_svgPropertiesNoEvents = /* @__PURE__ */ __commonJSMin(((exports) => 
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/svgPropertiesAndEvents.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/svgPropertiesAndEvents.js
 var require_svgPropertiesAndEvents = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.svgPropertiesAndEvents = svgPropertiesAndEvents;
@@ -23809,7 +24555,7 @@ var require_svgPropertiesAndEvents = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/Surface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/Surface.js
 var require_Surface = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Surface = void 0;
@@ -23890,7 +24636,7 @@ var require_Surface = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement("title", null, title), /*#__PURE__*/ React.createElement("desc", null, desc), children);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/Layer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/Layer.js
 var require_Layer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Layer = void 0;
@@ -24265,7 +25011,7 @@ var require_get$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_get$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_get$2().get;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/round.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/round.js
 var require_round$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.round = round;
@@ -24292,7 +25038,7 @@ var require_round$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, "");
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/DataUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/DataUtils.js
 var require_DataUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.findEntryInArray = findEntryInArray;
@@ -24468,7 +25214,7 @@ var require_DataUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	*/
 	function noop() {}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/cartesianViewBoxToTrapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/cartesianViewBoxToTrapezoid.js
 var require_cartesianViewBoxToTrapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.cartesianViewBoxToTrapezoid = cartesianViewBoxToTrapezoid;
@@ -24484,7 +25230,7 @@ var require_cartesianViewBoxToTrapezoid = /* @__PURE__ */ __commonJSMin(((export
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getCartesianPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getCartesianPosition.js
 var require_getCartesianPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCartesianPosition = void 0;
@@ -24695,7 +25441,7 @@ var require_getCartesianPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return absolutePositions.includes(position);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/legendPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/legendPortalContext.js
 var require_legendPortalContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useLegendPortal = exports.LegendPortalContext = void 0;
@@ -27302,7 +28048,7 @@ var require_src$8 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_d3_shape = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_src$8();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Symbols.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Symbols.js
 var require_Symbols = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Symbols = void 0;
@@ -27467,7 +28213,7 @@ var require_Symbols = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.Symbols = Symbols;
 	Symbols.registerSymbol = registerSymbol;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/types.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/types.js
 var require_types = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isPolarCoordinate = exports.isNonEmptyArray = exports.adaptEventsOfChild = exports.adaptEventHandlers = void 0;
@@ -27728,7 +28474,7 @@ var require_types = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.isNonEmptyArray = isNonEmptyArray;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/resolveDefaultProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/resolveDefaultProps.js
 var require_resolveDefaultProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.resolveDefaultProps = resolveDefaultProps;
@@ -27825,7 +28571,7 @@ var require_resolveDefaultProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 *
 * This is useful for creating a type that represents the resolved props of a component with default props.
 */
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/DefaultLegendContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/DefaultLegendContent.js
 var require_DefaultLegendContent = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultLegendContentDefaultProps = exports.DefaultLegendContent = void 0;
@@ -29165,7 +29911,7 @@ var require_uniqBy$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_uniqBy$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_uniqBy$2().uniqBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/payload/getUniqPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/payload/getUniqPayload.js
 var require_getUniqPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getUniqPayload = getUniqPayload;
@@ -29324,13 +30070,13 @@ var require_with_selector_production = /* @__PURE__ */ __commonJSMin(((exports) 
 var require_with_selector$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_with_selector_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/RechartsReduxContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/RechartsReduxContext.js
 var require_RechartsReduxContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsReduxContext = void 0;
 	exports.RechartsReduxContext = /*#__PURE__*/ (0, require("react").createContext)(null);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/hooks.js
 var require_hooks$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAppDispatch = void 0;
@@ -30008,7 +30754,7 @@ var require_sortBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_sortBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_sortBy$1().sortBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/legendSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/legendSelectors.js
 var require_legendSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLegendSize = exports.selectLegendSettings = exports.selectLegendPayload = void 0;
@@ -30028,7 +30774,7 @@ var require_legendSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return itemSorter ? (0, _sortBy.default)(flat, itemSorter) : flat;
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/legendPayloadContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/legendPayloadContext.js
 var require_legendPayloadContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useLegendPayload = useLegendPayload;
@@ -30042,7 +30788,7 @@ var require_legendPayloadContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _hooks.useAppSelector)(_legendSelectors.selectLegendPayload);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useElementOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useElementOffset.js
 var require_useElementOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useElementOffset = useElementOffset;
@@ -31278,7 +32024,7 @@ var init_redux_thunk = __esmMin((() => {
 	thunk = createThunkMiddleware();
 	withExtraArgument = createThunkMiddleware;
 }));
-// node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@types+react@19.3.0_react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1__react@18.3.1/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
+// node_modules/.pnpm/@reduxjs+toolkit@2.14.0_@ty_75d012ad6312a87b081b449d74c0a5a8/node_modules/@reduxjs/toolkit/dist/redux-toolkit.modern.mjs
 var redux_toolkit_modern_exports = /* @__PURE__ */ __exportAll({
 	ReducerType: () => ReducerType,
 	SHOULD_AUTOBATCH: () => SHOULD_AUTOBATCH,
@@ -32950,7 +33696,7 @@ var init_redux_toolkit_modern = __esmMin((() => {
 	emptyObject = {};
 	noopReducer = (state = emptyObject) => state;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/layoutSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/layoutSlice.js
 var require_layoutSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setScale = exports.setMargin = exports.setLayout = exports.setChartSize = exports.chartLayoutReducer = void 0;
@@ -32995,7 +33741,7 @@ var require_layoutSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setScale = _chartLayoutSlice$act.setScale;
 	exports.chartLayoutReducer = chartLayoutSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getSliced.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getSliced.js
 var require_getSliced = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getSliced = getSliced;
@@ -33005,7 +33751,7 @@ var require_getSliced = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return arr;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/isWellBehavedNumber.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/isWellBehavedNumber.js
 var require_isWellBehavedNumber = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isPositiveNumber = isPositiveNumber;
@@ -33017,7 +33763,7 @@ var require_isWellBehavedNumber = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return typeof n === "number" && n > 0 && Number.isFinite(n);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ChartUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ChartUtils.js
 var require_ChartUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCateCoordinateOfBar = exports.getBaseValueOfBar = exports.getBandSizeOfAxis = exports.calculatePolarTooltipPos = exports.calculateCartesianTooltipPos = exports.appendOffsetOfLegend = exports.MIN_VALUE_REG = exports.MAX_VALUE_REG = void 0;
@@ -33441,7 +34187,7 @@ var require_ChartUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.calculatePolarTooltipPos = calculatePolarTooltipPos;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/containerSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/containerSelectors.js
 var require_containerSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectMargin = exports.selectContainerScale = exports.selectChartWidth = exports.selectChartHeight = void 0;
@@ -33454,7 +34200,7 @@ var require_containerSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var selectMargin = (state) => state.layout.margin;
 	exports.selectMargin = selectMargin;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectAllAxes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectAllAxes.js
 var require_selectAllAxes = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectAllYAxes = exports.selectAllXAxes = void 0;
@@ -33466,7 +34212,7 @@ var require_selectAllAxes = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Object.values(yAxisMap);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Constants.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Constants.js
 var require_Constants = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.DEFAULT_Y_AXIS_WIDTH = exports.DEFAULT_X_AXIS_HEIGHT = exports.DATA_ITEM_INDEX_ATTRIBUTE_NAME = exports.DATA_ITEM_GRAPHICAL_ITEM_ID_ATTRIBUTE_NAME = exports.COLOR_PANEL = void 0;
@@ -33501,7 +34247,7 @@ var require_Constants = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.DEFAULT_Y_AXIS_WIDTH = 60;
 	exports.DEFAULT_X_AXIS_HEIGHT = 30;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectChartOffsetInternal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectChartOffsetInternal.js
 var require_selectChartOffsetInternal = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectAxisViewBox = void 0;
@@ -33634,7 +34380,7 @@ var require_selectChartOffsetInternal = /* @__PURE__ */ __commonJSMin(((exports)
 		height
 	}));
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/PanoramaContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/PanoramaContext.js
 var require_PanoramaContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useIsPanorama = exports.PanoramaContextProvider = void 0;
@@ -33666,7 +34412,7 @@ var require_PanoramaContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.PanoramaContextProvider = PanoramaContextProvider;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/brushSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/brushSelectors.js
 var require_brushSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectBrushSettings = exports.selectBrushDimensions = void 0;
@@ -33865,7 +34611,7 @@ var require_throttle$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_throttle = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_throttle$1().throttle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/LogUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/LogUtils.js
 var require_LogUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.warn = void 0;
@@ -33884,7 +34630,7 @@ var require_LogUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/responsiveContainerUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/responsiveContainerUtils.js
 var require_responsiveContainerUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultResponsiveContainerProps = exports.calculateChartDimensions = void 0;
@@ -33969,7 +34715,7 @@ var require_responsiveContainerUtils = /* @__PURE__ */ __commonJSMin(((exports) 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/ResponsiveContainer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/ResponsiveContainer.js
 var require_ResponsiveContainer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useResponsiveContainerContext = exports.ResponsiveContainer = void 0;
@@ -34239,7 +34985,7 @@ var require_ResponsiveContainer = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/chartLayoutContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/chartLayoutContext.js
 var require_chartLayoutContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useViewBox = exports.usePolarChartLayout = exports.useOffsetInternal = exports.useMargin = exports.useIsInChartContext = exports.useChartWidth = exports.useChartLayout = exports.useChartHeight = exports.useCartesianChartLayout = exports.selectPolarChartLayout = exports.selectChartLayout = exports.ReportChartSize = exports.ReportChartMargin = void 0;
@@ -35509,7 +36255,7 @@ var require_immer_cjs_production = /* @__PURE__ */ __commonJSMin(((exports, modu
 var require_cjs$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_immer_cjs_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/legendSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/legendSlice.js
 var require_legendSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setLegendSize = exports.setLegendSettings = exports.replaceLegendPayload = exports.removeLegendPayload = exports.legendReducer = exports.addLegendPayload = void 0;
@@ -35650,7 +36396,7 @@ var require_use_sync_external_store_with_selector_production = /* @__PURE__ */ _
 var require_with_selector = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_use_sync_external_store_with_selector_production();
 }));
-// node_modules/.pnpm/react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1/node_modules/react-redux/dist/cjs/react-redux.production.min.cjs
+// node_modules/.pnpm/react-redux@9.3.1_@types+re_673c61bf62916b880a0977f42dafd6f7/node_modules/react-redux/dist/cjs/react-redux.production.min.cjs
 var require_react_redux_production_min = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: `Module` });
 	var e = Object.create;
@@ -36144,11 +36890,11 @@ var require_react_redux_production_min = /* @__PURE__ */ __commonJSMin(((exports
 	const ke = N;
 	exports.Provider = Te, exports.ReactReduxContext = K, exports.batch = ke, exports.connect = Ce, exports.createDispatchHook = Q, exports.createSelectorHook = $, exports.createStoreHook = X, exports.legacy_connect = we, exports.shallowEqual = z, exports.useDispatch = Ee, exports.useSelector = Oe, exports.useStore = Z;
 }));
-// node_modules/.pnpm/react-redux@9.3.1_@types+react@19.3.0_react@18.3.1_redux@5.0.1/node_modules/react-redux/dist/cjs/index.js
+// node_modules/.pnpm/react-redux@9.3.1_@types+re_673c61bf62916b880a0977f42dafd6f7/node_modules/react-redux/dist/cjs/index.js
 var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_redux_production_min();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/propsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/propsAreEqual.js
 var require_propsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.propsAreEqual = propsAreEqual;
@@ -36213,7 +36959,7 @@ var require_propsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return true;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectLegendArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectLegendArea.js
 var require_selectLegendArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLegendArea = void 0;
@@ -36232,7 +36978,7 @@ var require_selectLegendArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/cartesianPositionToCSSTranslate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/cartesianPositionToCSSTranslate.js
 var require_cartesianPositionToCSSTranslate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.cartesianPositionToCSSTranslate = cartesianPositionToCSSTranslate;
@@ -36267,7 +37013,7 @@ var require_cartesianPositionToCSSTranslate = /* @__PURE__ */ __commonJSMin(((ex
 		return "translate(".concat(x, ", ").concat(y, ")");
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Legend.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Legend.js
 var require_Legend = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.legendDefaultProps = exports.Legend = void 0;
@@ -36589,7 +37335,7 @@ var require_Legend = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Legend = exports.Legend = /*#__PURE__*/ React.memo(LegendImpl, _propsAreEqual.propsAreEqual);
 	Legend.displayName = "Legend";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/DefaultTooltipContent.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/DefaultTooltipContent.js
 var require_DefaultTooltipContent = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultDefaultTooltipContentProps = exports.DefaultTooltipContent = void 0;
@@ -36803,7 +37549,7 @@ var require_DefaultTooltipContent = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.DefaultTooltipContent = DefaultTooltipContent;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/tooltip/translate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/tooltip/translate.js
 var require_translate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTooltipCSSClassName = getTooltipCSSClassName;
@@ -36885,7 +37631,7 @@ var require_translate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Global.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Global.js
 var require_Global = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Global = void 0;
@@ -36895,7 +37641,7 @@ var require_Global = /* @__PURE__ */ __commonJSMin(((exports) => {
 		isSsr: parseIsSsrByDefault()
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/usePrefersReducedMotion.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/usePrefersReducedMotion.js
 var require_usePrefersReducedMotion = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.usePrefersReducedMotion = usePrefersReducedMotion;
@@ -36968,7 +37714,7 @@ var require_usePrefersReducedMotion = /* @__PURE__ */ __commonJSMin(((exports) =
 		return prefersReducedMotion;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/TooltipBoundingBox.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/TooltipBoundingBox.js
 var require_TooltipBoundingBox = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.TooltipBoundingBox = void 0;
@@ -37146,7 +37892,7 @@ var require_TooltipBoundingBox = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	exports.TooltipBoundingBox = /*#__PURE__*/ React.memo(TooltipBoundingBoxImpl);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/accessibilityContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/accessibilityContext.js
 var require_accessibilityContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAccessibilityLayer = void 0;
@@ -37157,7 +37903,7 @@ var require_accessibilityContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useAccessibilityLayer = useAccessibilityLayer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Curve.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Curve.js
 var require_Curve = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getPath = exports.defaultCurveProps = exports.Curve = void 0;
@@ -37318,7 +38064,7 @@ var require_Curve = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Curve = Curve;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Cross.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Cross.js
 var require_Cross = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cross = void 0;
@@ -37446,7 +38192,7 @@ var require_Cross = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Cross = Cross;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getCursorRectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getCursorRectangle.js
 var require_getCursorRectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCursorRectangle = getCursorRectangle;
@@ -37462,7 +38208,7 @@ var require_getCursorRectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/easing.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/easing.js
 var require_easing = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createSpringEasing = exports.createEasingFunction = exports.configBezier = exports.ACCURACY = void 0;
@@ -37619,7 +38365,7 @@ var require_easing = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.createEasingFunction = createEasingFunction;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimationControllerImpl.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimationControllerImpl.js
 var require_AnimationControllerImpl = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.animationControllerImpl = void 0;
@@ -37654,7 +38400,7 @@ var require_AnimationControllerImpl = /* @__PURE__ */ __commonJSMin(((exports) =
 	};
 	exports.animationControllerImpl = animationControllerImpl;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/useAnimationController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/useAnimationController.js
 var require_useAnimationController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AnimationControllerProvider = void 0;
@@ -37668,7 +38414,7 @@ var require_useAnimationController = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (0, _react.useMemo)(() => animationControllerFromProps !== null && animationControllerFromProps !== void 0 ? animationControllerFromProps : animationControllerFromContext, [animationControllerFromProps, animationControllerFromContext]);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimationHandle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimationHandle.js
 var require_AnimationHandle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.JavascriptAnimation = exports.CSSTransitionAnimation = void 0;
@@ -37920,7 +38666,7 @@ var require_AnimationHandle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	*/
 	exports.CSSTransitionAnimation = CSSTransitionAnimation;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/timeoutController.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/timeoutController.js
 var require_timeoutController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RequestAnimationFrameTimeoutController = void 0;
@@ -37965,7 +38711,7 @@ var require_timeoutController = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.RequestAnimationFrameTimeoutController = RequestAnimationFrameTimeoutController;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/JavascriptAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/JavascriptAnimate.js
 var require_JavascriptAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.JavascriptAnimate = JavascriptAnimate;
@@ -38068,7 +38814,7 @@ var require_JavascriptAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return children(Number(style));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useAnimationId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useAnimationId.js
 var require_useAnimationId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimationId = useAnimationId;
@@ -38099,7 +38845,7 @@ var require_useAnimationId = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return animationId.current;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/util.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/util.js
 var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTransitionVal = exports.getDashCase = void 0;
@@ -38108,7 +38854,7 @@ var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var getTransitionVal = (props, duration, easing) => props.map((prop) => "".concat(getDashCase(prop), " ").concat(duration, "ms ").concat(easing)).join(",");
 	exports.getTransitionVal = getTransitionVal;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Rectangle.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Rectangle.js
 var require_Rectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRectangleProps = exports.Rectangle = void 0;
@@ -38504,7 +39250,7 @@ var require_Rectangle = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Rectangle = Rectangle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/PolarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/PolarUtils.js
 var require_PolarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.radianToDegree = exports.polarToCartesian = exports.inRangeOfSector = exports.getMaxRadius = exports.degreeToRadian = exports.RADIAN = void 0;
@@ -38646,7 +39392,7 @@ var require_PolarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.inRangeOfSector = inRangeOfSector;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getRadialCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getRadialCursorPoints.js
 var require_getRadialCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRadialCursorPoints = getRadialCursorPoints;
@@ -38668,7 +39414,7 @@ var require_getRadialCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Sector.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Sector.js
 var require_Sector = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultSectorProps = exports.Sector = void 0;
@@ -38935,7 +39681,7 @@ var require_Sector = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Sector = Sector;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/cursor/getCursorPoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/cursor/getCursorPoints.js
 var require_getCursorPoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCursorPoints = getCursorPoints;
@@ -39066,7 +39812,7 @@ var require_range$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_range$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_range$2().range;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/dataSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/dataSelectors.js
 var require_dataSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectChartDataWithIndexesIfNotInPanoramaPosition4 = exports.selectChartDataWithIndexesIfNotInPanoramaPosition3 = exports.selectChartDataWithIndexes = exports.selectChartDataSliceWithIndexes = exports.selectChartDataSliceIgnoringIndexes = exports.selectChartDataSliceIfNotInPanorama = exports.selectChartDataAndAlwaysIgnoreIndexes = void 0;
@@ -39130,7 +39876,7 @@ var require_dataSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return chartData != null ? chartData.slice(dataStartIndex, dataEndIndex + 1) : [];
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/isDomainSpecifiedByUser.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/isDomainSpecifiedByUser.js
 var require_isDomainSpecifiedByUser = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.extendDomain = extendDomain;
@@ -40194,7 +40940,7 @@ var require_decimal = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) =
 		}
 	})(this$1);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/util/arithmetic.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/util/arithmetic.js
 var require_arithmetic = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getDigitCount = getDigitCount;
@@ -40244,7 +40990,7 @@ var require_arithmetic = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/getNiceTickValues.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/getNiceTickValues.js
 var require_getNiceTickValues = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getValidInterval = exports.getTickValuesFixedDomain = exports.getTickOfSingleValue = exports.getSnap125Step = exports.getNiceTickValues = exports.getAdaptiveStep = exports.calculateStep = void 0;
@@ -40470,7 +41216,7 @@ var require_getNiceTickValues = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return min > max ? values.reverse() : values;
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/index.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/index.js
 var require_scale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	Object.defineProperty(exports, "getNiceTickValues", {
@@ -40487,7 +41233,7 @@ var require_scale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	var _getNiceTickValues = require_getNiceTickValues();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/rootPropsSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/rootPropsSelectors.js
 var require_rootPropsSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectSyncMethod = exports.selectSyncId = exports.selectStackOffsetType = exports.selectRootMaxBarSize = exports.selectRootBarSize = exports.selectReverseStackOrder = exports.selectEventEmitter = exports.selectChartName = exports.selectChartBaseValue = exports.selectBarGap = exports.selectBarCategoryGap = void 0;
@@ -40514,7 +41260,7 @@ var require_rootPropsSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var selectChartBaseValue = (state) => state.rootProps.baseValue;
 	exports.selectChartBaseValue = selectChartBaseValue;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/DefaultZIndexes.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/DefaultZIndexes.js
 var require_DefaultZIndexes = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.DefaultZIndexes = void 0;
@@ -40582,7 +41328,7 @@ var require_DefaultZIndexes = /* @__PURE__ */ __commonJSMin(((exports) => {
 		label: 2e3
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/defaultPolarAngleAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/defaultPolarAngleAxisProps.js
 var require_defaultPolarAngleAxisProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarAngleAxisProps = void 0;
@@ -40610,7 +41356,7 @@ var require_defaultPolarAngleAxisProps = /* @__PURE__ */ __commonJSMin(((exports
 		zIndex: require_DefaultZIndexes().DefaultZIndexes.axis
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/defaultPolarRadiusAxisProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/defaultPolarRadiusAxisProps.js
 var require_defaultPolarRadiusAxisProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarRadiusAxisProps = void 0;
@@ -40636,7 +41382,7 @@ var require_defaultPolarRadiusAxisProps = /* @__PURE__ */ __commonJSMin(((export
 		zIndex: require_DefaultZIndexes().DefaultZIndexes.axis
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineAxisRangeWithReverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineAxisRangeWithReverse.js
 var require_combineAxisRangeWithReverse = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineAxisRangeWithReverse = void 0;
@@ -40647,7 +41393,7 @@ var require_combineAxisRangeWithReverse = /* @__PURE__ */ __commonJSMin(((export
 	};
 	exports.combineAxisRangeWithReverse = combineAxisRangeWithReverse;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getAxisTypeBasedOnLayout.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getAxisTypeBasedOnLayout.js
 var require_getAxisTypeBasedOnLayout = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAxisTypeBasedOnLayout = getAxisTypeBasedOnLayout;
@@ -40662,7 +41408,7 @@ var require_getAxisTypeBasedOnLayout = /* @__PURE__ */ __commonJSMin(((exports) 
 		return (0, _ChartUtils.isCategoricalAxis)(layout, axisType) ? "category" : "number";
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarAxisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarAxisSelectors.js
 var require_polarAxisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisRangeWithReversed = exports.selectRadiusAxisRange = exports.selectRadiusAxis = exports.selectPolarViewBox = exports.selectPolarOptions = exports.selectOuterRadius = exports.selectMaxRadius = exports.selectAngleAxisRangeWithReversed = exports.selectAngleAxisRange = exports.selectAngleAxis = exports.implicitRadiusAxis = exports.implicitAngleAxis = void 0;
@@ -40825,21 +41571,21 @@ var require_polarAxisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pickAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pickAxisType.js
 var require_pickAxisType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.pickAxisType = void 0;
 	var pickAxisType = (_state, axisType) => axisType;
 	exports.pickAxisType = pickAxisType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pickAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pickAxisId.js
 var require_pickAxisId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.pickAxisId = void 0;
 	var pickAxisId = (_state, _axisType, axisId) => axisId;
 	exports.pickAxisId = pickAxisId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/stacks/getStackSeriesIdentifier.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/stacks/getStackSeriesIdentifier.js
 var require_getStackSeriesIdentifier = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getStackSeriesIdentifier = getStackSeriesIdentifier;
@@ -40852,7 +41598,7 @@ var require_getStackSeriesIdentifier = /* @__PURE__ */ __commonJSMin(((exports) 
 		return graphicalItem === null || graphicalItem === void 0 ? void 0 : graphicalItem.id;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineDisplayedStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineDisplayedStackedData.js
 var require_combineDisplayedStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineDisplayedStackedData = combineDisplayedStackedData;
@@ -40890,7 +41636,7 @@ var require_combineDisplayedStackedData = /* @__PURE__ */ __commonJSMin(((export
 		return Array.from(knownItemsByDataKey.values());
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/types/StackedGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/types/StackedGraphicalItem.js
 var require_StackedGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.isStacked = isStacked;
@@ -40907,7 +41653,7 @@ var require_StackedGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return "stackId" in graphicalItem && graphicalItem.stackId != null && graphicalItem.dataKey != null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/numberDomainEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/numberDomainEqualityCheck.js
 var require_numberDomainEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.numberDomainEqualityCheck = void 0;
@@ -40918,7 +41664,7 @@ var require_numberDomainEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports)
 	};
 	exports.numberDomainEqualityCheck = numberDomainEqualityCheck;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/arrayEqualityCheck.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/arrayEqualityCheck.js
 var require_arrayEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.arrayContentsAreEqualCheck = arrayContentsAreEqualCheck;
@@ -40946,7 +41692,7 @@ var require_arrayEqualityCheck = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return false;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipAxisType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipAxisType.js
 var require_selectTooltipAxisType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipAxisType = void 0;
@@ -40966,14 +41712,14 @@ var require_selectTooltipAxisType = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.selectTooltipAxisType = selectTooltipAxisType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipAxisId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipAxisId.js
 var require_selectTooltipAxisId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipAxisId = void 0;
 	var selectTooltipAxisId = (state) => state.tooltip.settings.axisId;
 	exports.selectTooltipAxisId = selectTooltipAxisId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/RechartsScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/RechartsScale.js
 var require_RechartsScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.rechartsScaleFactory = rechartsScaleFactory;
@@ -41033,7 +41779,7 @@ var require_RechartsScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineCheckedDomain.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineCheckedDomain.js
 var require_combineCheckedDomain = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineCheckedDomain = void 0;
@@ -47915,7 +48661,7 @@ var require_src = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_d3_scale = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_src();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineConfiguredScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineConfiguredScale.js
 var require_combineConfiguredScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineConfiguredScale = combineConfiguredScale;
@@ -47965,7 +48711,7 @@ var require_combineConfiguredScale = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return combineConfiguredScaleInternal(realScaleType, axisDomain, axisRange);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineRealScaleType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineRealScaleType.js
 var require_combineRealScaleType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineRealScaleType = void 0;
@@ -48006,7 +48752,7 @@ var require_combineRealScaleType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineRealScaleType = combineRealScaleType;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/createCategoricalInverse.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/createCategoricalInverse.js
 var require_createCategoricalInverse = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.bisect = bisect;
@@ -48057,7 +48803,7 @@ var require_createCategoricalInverse = /* @__PURE__ */ __commonJSMin(((exports) 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineInverseScaleFunction.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineInverseScaleFunction.js
 var require_combineInverseScaleFunction = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineInverseScaleFunction = combineInverseScaleFunction;
@@ -48068,7 +48814,7 @@ var require_combineInverseScaleFunction = /* @__PURE__ */ __commonJSMin(((export
 		return (0, _createCategoricalInverse.createCategoricalInverse)(configuredScale, void 0);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/axisSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/axisSelectors.js
 var require_axisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getDomainDefinition = exports.filterReferenceElements = exports.filterGraphicalNotStackedItems = exports.defaultNumericDomain = exports.combineStackGroups = exports.combineNumericalDomain = exports.combineNumericTicksDomain = exports.combineNiceTicks = exports.combineLinesDomain = exports.combineGraphicalItemsSettings = exports.combineGraphicalItemsData = exports.combineGraphicalItemTicks = exports.combineDuplicateDomain = exports.combineDotsDomain = exports.combineDomainOfStackGroups = exports.combineDomainOfAllAppliedNumericalValuesIncludingErrorValues = exports.combineDisplayedData = exports.combineCategoricalDomain = exports.combineAxisTicks = exports.combineAxisDomainWithNiceTicks = exports.combineAxisDomain = exports.combineAreasDomain = exports.combineAppliedValues = exports.combineAllAppliedValues = void 0;
@@ -49330,7 +50076,7 @@ var require_axisSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipEventType.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipEventType.js
 var require_selectTooltipEventType = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipEventType = combineTooltipEventType;
@@ -49356,7 +50102,7 @@ var require_selectTooltipEventType = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (0, _hooks.useAppSelector)((state) => selectTooltipEventType(state, shared));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineActiveLabel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineActiveLabel.js
 var require_combineActiveLabel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineActiveLabel = void 0;
@@ -49369,14 +50115,14 @@ var require_combineActiveLabel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineActiveLabel = combineActiveLabel;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipSettings.js
 var require_selectTooltipSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipSettings = void 0;
 	var selectTooltipSettings = (state) => state.tooltip.settings;
 	exports.selectTooltipSettings = selectTooltipSettings;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/tooltipSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/tooltipSlice.js
 var require_tooltipSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.tooltipReducer = exports.setTooltipSettingsState = exports.setSyncInteraction = exports.setMouseOverAxisIndex = exports.setMouseClickAxisIndex = exports.setKeyboardInteraction = exports.setActiveMouseOverItemIndex = exports.setActiveClickItemIndex = exports.replaceTooltipEntrySettings = exports.removeTooltipEntrySettings = exports.noInteraction = exports.mouseLeaveItem = exports.mouseLeaveChart = exports.initialState = exports.addTooltipEntrySettings = void 0;
@@ -49576,7 +50322,7 @@ var require_tooltipSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setKeyboardInteraction = _tooltipSlice$actions.setKeyboardInteraction;
 	exports.tooltipReducer = tooltipSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipInteractionState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipInteractionState.js
 var require_combineTooltipInteractionState = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipInteractionState = void 0;
@@ -49656,7 +50402,7 @@ var require_combineTooltipInteractionState = /* @__PURE__ */ __commonJSMin(((exp
 	};
 	exports.combineTooltipInteractionState = combineTooltipInteractionState;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineActiveTooltipIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineActiveTooltipIndex.js
 var require_combineActiveTooltipIndex = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineActiveTooltipIndex = void 0;
@@ -49702,7 +50448,7 @@ var require_combineActiveTooltipIndex = /* @__PURE__ */ __commonJSMin(((exports)
 	};
 	exports.combineActiveTooltipIndex = combineActiveTooltipIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineCoordinateForDefaultIndex.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineCoordinateForDefaultIndex.js
 var require_combineCoordinateForDefaultIndex = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineCoordinateForDefaultIndex = void 0;
@@ -49726,7 +50472,7 @@ var require_combineCoordinateForDefaultIndex = /* @__PURE__ */ __commonJSMin(((e
 	};
 	exports.combineCoordinateForDefaultIndex = combineCoordinateForDefaultIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayloadConfigurations.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayloadConfigurations.js
 var require_combineTooltipPayloadConfigurations = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipPayloadConfigurations = void 0;
@@ -49749,21 +50495,21 @@ var require_combineTooltipPayloadConfigurations = /* @__PURE__ */ __commonJSMin(
 	};
 	exports.combineTooltipPayloadConfigurations = combineTooltipPayloadConfigurations;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipPayloadSearcher.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipPayloadSearcher.js
 var require_selectTooltipPayloadSearcher = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipPayloadSearcher = void 0;
 	var selectTooltipPayloadSearcher = (state) => state.options.tooltipPayloadSearcher;
 	exports.selectTooltipPayloadSearcher = selectTooltipPayloadSearcher;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectTooltipState.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectTooltipState.js
 var require_selectTooltipState = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipState = void 0;
 	var selectTooltipState = (state) => state.tooltip;
 	exports.selectTooltipState = selectTooltipState;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineTooltipPayload.js
 var require_combineTooltipPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineTooltipPayload = void 0;
@@ -49891,7 +50637,7 @@ var require_combineTooltipPayload = /* @__PURE__ */ __commonJSMin(((exports) => 
 	};
 	exports.combineTooltipPayload = combineTooltipPayload;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/tooltipSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/tooltipSelectors.js
 var require_tooltipSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipGraphicalItemsData = exports.selectTooltipDisplayedData = exports.selectTooltipCategoricalDomain = exports.selectTooltipAxisTicks = exports.selectTooltipAxisScale = exports.selectTooltipAxisRealScaleType = exports.selectTooltipAxisRangeWithReverse = exports.selectTooltipAxisDomainIncludingNiceTicks = exports.selectTooltipAxisDomain = exports.selectIsTooltipActive = exports.selectAllUnfilteredGraphicalItems = exports.selectAllGraphicalItemsSettings = exports.selectActiveTooltipPayload = exports.selectActiveTooltipIndex = exports.selectActiveTooltipGraphicalItemId = exports.selectActiveTooltipDataPoints = exports.selectActiveTooltipDataKey = exports.selectActiveTooltipCoordinate = exports.selectActiveLabel = void 0;
@@ -50177,7 +50923,7 @@ var require_tooltipSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Array.from(new Set(dataPoints));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/useTooltipAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/useTooltipAxis.js
 var require_useTooltipAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useTooltipAxisBandSize = exports.useTooltipAxis = void 0;
@@ -50239,7 +50985,7 @@ var require_useTooltipAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useTooltipAxisBandSize = useTooltipAxisBandSize;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getActiveCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getActiveCoordinate.js
 var require_getActiveCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getActivePolarCoordinate = exports.getActiveCartesianCoordinate = exports.calculateActiveTickIndex = void 0;
@@ -50414,7 +51160,7 @@ var require_getActiveCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.calculateActiveTickIndex = calculateActiveTickIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectors.js
 var require_selectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useChartName = exports.selectTooltipPayloadConfigurations = exports.selectTooltipPayload = exports.selectTooltipInteractionState = exports.selectTooltipDataKey = exports.selectOrderedTooltipTicks = exports.selectIsTooltipActive = exports.selectCoordinateForDefaultIndex = exports.selectActiveLabel = exports.selectActiveIndex = exports.selectActiveCoordinate = exports.combineActiveProps = void 0;
@@ -50538,7 +51284,7 @@ var require_selectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineActiveProps = combineActiveProps;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/zIndexSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/zIndexSelectors.js
 var require_zIndexSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectZIndexPortalElement = exports.selectAllRegisteredZIndexes = void 0;
@@ -50557,7 +51303,7 @@ var require_zIndexSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Array.from(new Set(allNumbers)).sort((a, b) => a - b);
 	}, { memoizeOptions: { resultEqualityCheck: _arrayEqualityCheck.arrayContentsAreEqualCheck } });
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/zIndexSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/zIndexSlice.js
 var require_zIndexSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.zIndexReducer = exports.unregisterZIndexPortalElement = exports.unregisterZIndexPortal = exports.registerZIndexPortalElement = exports.registerZIndexPortal = void 0;
@@ -50675,7 +51421,7 @@ var require_zIndexSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.unregisterZIndexPortalElement = _zIndexSlice$actions.unregisterZIndexPortalElement;
 	exports.zIndexReducer = zIndexSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/ZIndexLayer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/ZIndexLayer.js
 var require_ZIndexLayer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ZIndexLayer = ZIndexLayer;
@@ -50765,7 +51511,7 @@ var require_ZIndexLayer = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ (0, _reactDom.createPortal)(children, targetElement);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Cursor.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Cursor.js
 var require_Cursor = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cursor = Cursor;
@@ -50928,7 +51674,7 @@ var require_Cursor = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/tooltipPortalContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/tooltipPortalContext.js
 var require_tooltipPortalContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useTooltipPortal = exports.TooltipPortalContext = void 0;
@@ -51172,7 +51918,7 @@ var require_eventemitter3 = /* @__PURE__ */ __commonJSMin(((exports, module) => 
 	EventEmitter.EventEmitter = EventEmitter;
 	if ("undefined" !== typeof module) module.exports = EventEmitter;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/Events.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/Events.js
 var require_Events = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.eventCenter = exports.TOOLTIP_SYNC_EVENT = exports.BRUSH_SYNC_EVENT = void 0;
@@ -51184,7 +51930,7 @@ var require_Events = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.TOOLTIP_SYNC_EVENT = "recharts.syncEvent.tooltip";
 	exports.BRUSH_SYNC_EVENT = "recharts.syncEvent.brush";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/optionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/optionsSlice.js
 var require_optionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.optionsReducer = exports.createEventEmitter = exports.arrayTooltipSearcher = void 0;
@@ -51223,7 +51969,7 @@ var require_optionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.optionsReducer = optionsSlice.reducer;
 	exports.createEventEmitter = optionsSlice.actions.createEventEmitter;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/synchronisation/syncSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/synchronisation/syncSelectors.js
 var require_syncSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectSynchronisedTooltipState = selectSynchronisedTooltipState;
@@ -51231,7 +51977,7 @@ var require_syncSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return state.tooltip.syncInteraction;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/chartDataSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/chartDataSlice.js
 var require_chartDataSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setDataStartEndIndexes = exports.setComputedData = exports.setChartData = exports.initialChartDataState = exports.chartDataReducer = void 0;
@@ -51289,7 +52035,7 @@ var require_chartDataSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setComputedData = _chartDataSlice$actio.setComputedData;
 	exports.chartDataReducer = chartDataSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/synchronisation/useChartSynchronisation.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/synchronisation/useChartSynchronisation.js
 var require_useChartSynchronisation = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useBrushChartSynchronisation = useBrushChartSynchronisation;
@@ -51609,7 +52355,7 @@ var require_useChartSynchronisation = /* @__PURE__ */ __commonJSMin(((exports) =
 		]);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Tooltip.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Tooltip.js
 var require_Tooltip = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Tooltip = Tooltip;
@@ -51857,7 +52603,7 @@ var require_Tooltip = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Cell.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Cell.js
 var require_Cell = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Cell = void 0;
@@ -51878,7 +52624,7 @@ var require_Cell = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.Cell = Cell;
 	Cell.displayName = "Cell";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/LRUCache.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/LRUCache.js
 var require_LRUCache = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LRUCache = void 0;
@@ -51937,7 +52683,7 @@ var require_LRUCache = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.LRUCache = LRUCache;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/DOMUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/DOMUtils.js
 var require_DOMUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTextMeasurementConfig = exports.getStringSize = exports.getStringCacheStats = exports.configureTextMeasurement = exports.clearStringCache = void 0;
@@ -52088,7 +52834,7 @@ var require_DOMUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	exports.getStringCacheStats = getStringCacheStats;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ReduceCSSCalc.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ReduceCSSCalc.js
 var require_ReduceCSSCalc = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.reduceCSSCalc = reduceCSSCalc;
@@ -52287,7 +53033,7 @@ var require_ReduceCSSCalc = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Text.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Text.js
 var require_Text = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getWordsByLines = exports.Text = void 0;
@@ -52598,7 +53344,7 @@ var require_Text = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	Text.displayName = "Text";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Label.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Label.js
 var require_Label = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianLabelContextProvider = void 0;
@@ -52978,7 +53724,7 @@ var require_Label = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return parseLabel(label, usePolarLabelContext()) || null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/LabelList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/LabelList.js
 var require_LabelList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianLabelListContextProvider = void 0;
@@ -53127,7 +53873,7 @@ var require_LabelList = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Customized.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Customized.js
 var require_Customized = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Customized = Customized;
@@ -53194,7 +53940,7 @@ var require_Customized = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Customized.displayName = "Customized";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Polygon.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Polygon.js
 var require_Polygon = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Polygon = void 0;
@@ -53328,7 +54074,7 @@ var require_Polygon = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Polygon = Polygon;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Dot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Dot.js
 var require_Dot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Dot = void 0;
@@ -53386,7 +54132,7 @@ var require_Dot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Dot = Dot;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarSelectors.js
 var require_polarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectUnfilteredPolarItems = exports.selectPolarNiceTicks = exports.selectPolarItemsSettings = exports.selectPolarDisplayedData = exports.selectPolarAxisDomainIncludingNiceTicks = exports.selectPolarAxisDomain = exports.selectPolarAxisCheckedDomain = exports.selectPolarAppliedValues = exports.selectAllPolarAppliedNumericalValues = void 0;
@@ -53478,7 +54224,7 @@ var require_polarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	], _axisSelectors.combineAxisDomainWithNiceTicks);
 	exports.selectPolarAxisCheckedDomain = (0, _reselect.createSelector)([_axisSelectors.selectRealScaleType, selectPolarAxisDomainIncludingNiceTicks], _combineCheckedDomain.combineCheckedDomain);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarScaleSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarScaleSelectors.js
 var require_polarScaleSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPolarGraphicalItemAxisTicks = exports.selectPolarCategoricalDomain = exports.selectPolarAxisTicks = exports.selectPolarAxisScale = exports.selectPolarAxis = exports.selectPolarAngleAxisTicks = void 0;
@@ -53548,7 +54294,7 @@ var require_polarScaleSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		_pickAxisType.pickAxisType
 	], _axisSelectors.combineGraphicalItemTicks);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/polarGridSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/polarGridSelectors.js
 var require_polarGridSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPolarGridRadii = exports.selectPolarGridAngles = void 0;
@@ -53565,7 +54311,7 @@ var require_polarGridSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return ticks.map((tick) => tick.coordinate);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarGrid.js
 var require_PolarGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarGridProps = exports.PolarGrid = void 0;
@@ -53909,7 +54655,7 @@ var require_minBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_minBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_minBy$1().minBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/polarAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/polarAxisSlice.js
 var require_polarAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.removeRadiusAxis = exports.removeAngleAxis = exports.polarAxisReducer = exports.addRadiusAxis = exports.addAngleAxis = void 0;
@@ -53943,7 +54689,7 @@ var require_polarAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeAngleAxis = _polarAxisSlice$actio.removeAngleAxis;
 	exports.polarAxisReducer = polarAxisSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getClassNameFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getClassNameFromUnknown.js
 var require_getClassNameFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getClassNameFromUnknown = getClassNameFromUnknown;
@@ -53952,7 +54698,7 @@ var require_getClassNameFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) =
 		return "";
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarRadiusAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarRadiusAxis.js
 var require_PolarRadiusAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.PolarRadiusAxis = PolarRadiusAxis;
@@ -54219,7 +54965,7 @@ var require_PolarRadiusAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	PolarRadiusAxis.displayName = "PolarRadiusAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/PolarAngleAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/PolarAngleAxis.js
 var require_PolarAngleAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.PolarAngleAxis = PolarAngleAxis;
@@ -54494,7 +55240,7 @@ var require_PolarAngleAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	PolarAngleAxis.displayName = "PolarAngleAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/pieSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/pieSelectors.js
 var require_pieSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPieSectors = exports.selectPieLegend = exports.selectDisplayedData = void 0;
@@ -54711,7 +55457,7 @@ var require_react_is_production = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_react_is = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_react_is_production();
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ReactUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ReactUtils.js
 var require_ReactUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SCALE_TYPES = void 0;
@@ -54801,7 +55547,7 @@ var require_ReactUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.isClipDot = isClipDot;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ActiveShapeUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ActiveShapeUtils.js
 var require_ActiveShapeUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Shape = Shape;
@@ -54921,7 +55667,7 @@ var require_ActiveShapeUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(_Layer.Layer, { className: inActiveClassName }, shape);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/tooltipContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/tooltipContext.js
 var require_tooltipContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useMouseLeaveItemDispatch = exports.useMouseEnterItemDispatch = exports.useMouseClickItemDispatch = void 0;
@@ -54966,7 +55712,7 @@ var require_tooltipContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useMouseClickItemDispatch = useMouseClickItemDispatch;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetTooltipEntrySettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetTooltipEntrySettings.js
 var require_SetTooltipEntrySettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetTooltipEntrySettings = SetTooltipEntrySettings;
@@ -55003,7 +55749,7 @@ var require_SetTooltipEntrySettings = /* @__PURE__ */ __commonJSMin(((exports) =
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetLegendPayload.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetLegendPayload.js
 var require_SetLegendPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetLegendPayload = SetLegendPayload;
@@ -55070,7 +55816,7 @@ var require_SetLegendPayload = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/matchBy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/matchBy.js
 var require_matchBy = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.matchAnimationItems = matchAnimationItems;
@@ -55295,7 +56041,7 @@ var require_matchBy = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return matchByKey(prevItems, nextItems, matchBy);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/useAnimationStartSnapshot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/useAnimationStartSnapshot.js
 var require_useAnimationStartSnapshot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimationStartSnapshot = useAnimationStartSnapshot;
@@ -55359,7 +56105,7 @@ var require_useAnimationStartSnapshot = /* @__PURE__ */ __commonJSMin(((exports)
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/AnimatedItems.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/AnimatedItems.js
 var require_AnimatedItems = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AnimatedItems = AnimatedItems;
@@ -55507,7 +56253,7 @@ var require_AnimatedItems = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useId.js
 var require_useId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useIdFallback = exports.useId = void 0;
@@ -55585,7 +56331,7 @@ var require_useId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.useIdFallback = useIdFallback;
 	exports.useId = (_ref = React["useId".toString()]) !== null && _ref !== void 0 ? _ref : useIdFallback;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useUniqueId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useUniqueId.js
 var require_useUniqueId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useUniqueId = useUniqueId;
@@ -55610,7 +56356,7 @@ var require_useUniqueId = /* @__PURE__ */ __commonJSMin(((exports) => {
 * The useUniqueId hook returns a unique ID that is either reused from external props or generated internally.
 * Either way the ID is now guaranteed to be present so no more nulls or undefined.
 */
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/RegisterGraphicalItemId.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/RegisterGraphicalItemId.js
 var require_RegisterGraphicalItemId = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RegisterGraphicalItemId = void 0;
@@ -55646,7 +56392,7 @@ var require_RegisterGraphicalItemId = /* @__PURE__ */ __commonJSMin(((exports) =
 		return (0, _react.useContext)(GraphicalItemIdContext);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/graphicalItemsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/graphicalItemsSlice.js
 var require_graphicalItemsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.replacePolarGraphicalItem = exports.replaceCartesianGraphicalItem = exports.removePolarGraphicalItem = exports.removeCartesianGraphicalItem = exports.graphicalItemsReducer = exports.addPolarGraphicalItem = exports.addCartesianGraphicalItem = void 0;
@@ -55712,7 +56458,7 @@ var require_graphicalItemsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.replacePolarGraphicalItem = _graphicalItemsSlice$.replacePolarGraphicalItem;
 	exports.graphicalItemsReducer = graphicalItemsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/SetGraphicalItem.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/SetGraphicalItem.js
 var require_SetGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.SetPolarGraphicalItem = exports.SetCartesianGraphicalItem = void 0;
@@ -55764,7 +56510,7 @@ var require_SetGraphicalItem = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.SetPolarGraphicalItem = /*#__PURE__*/ (0, _react.memo)(SetPolarGraphicalItemImpl);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/Pie.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/Pie.js
 var require_Pie = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Pie = void 0;
@@ -56434,7 +57180,7 @@ var require_last$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_last$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_last$2().last;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/Dots.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/Dots.js
 var require_Dots = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Dots = Dots;
@@ -56577,7 +57323,7 @@ var require_Dots = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(_ZIndexLayer.ZIndexLayer, { zIndex }, /*#__PURE__*/ React.createElement(_Layer.Layer, _extends({ className }, layerProps), dots));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/cartesianAxisSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/cartesianAxisSlice.js
 var require_cartesianAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updateYAxisWidth = exports.updateXAxisHeight = exports.replaceZAxis = exports.replaceYAxis = exports.replaceXAxis = exports.removeZAxis = exports.removeYAxis = exports.removeXAxis = exports.defaultAxisId = exports.cartesianAxisReducer = exports.addZAxis = exports.addYAxis = exports.addXAxis = void 0;
@@ -56749,7 +57495,7 @@ var require_cartesianAxisSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.updateXAxisHeight = _cartesianAxisSlice$a.updateXAxisHeight;
 	exports.cartesianAxisReducer = cartesianAxisSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectChartOffset.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectChartOffset.js
 var require_selectChartOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectChartOffset = void 0;
@@ -56764,7 +57510,7 @@ var require_selectChartOffset = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectPlotArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectPlotArea.js
 var require_selectPlotArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectPlotArea = void 0;
@@ -56785,7 +57531,7 @@ var require_selectPlotArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/hooks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/hooks.js
 var require_hooks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useYAxisTicks = exports.useYAxisScale = exports.useYAxisInverseTickSnapScale = exports.useYAxisInverseScale = exports.useYAxisInverseDataSnapScale = exports.useYAxisDomain = exports.useYAxis = exports.useXAxisTicks = exports.useXAxisScale = exports.useXAxisInverseTickSnapScale = exports.useXAxisInverseScale = exports.useXAxisInverseDataSnapScale = exports.useXAxisDomain = exports.useXAxis = exports.usePlotArea = exports.useOffset = exports.useIsTooltipActive = exports.useCartesianScale = exports.useActiveTooltipLabel = exports.useActiveTooltipDataPoints = exports.useActiveTooltipCoordinate = void 0;
@@ -57072,7 +57818,7 @@ var require_hooks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useActiveTooltipCoordinate = useActiveTooltipCoordinate;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/component/ActivePoints.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/component/ActivePoints.js
 var require_ActivePoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ActivePoints = ActivePoints;
@@ -57189,7 +57935,7 @@ var require_ActivePoints = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/radarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/radarSelectors.js
 var require_radarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisForBandSize = exports.selectRadarPoints = exports.selectAngleAxisWithScaleAndViewport = exports.selectAngleAxisForBandSize = void 0;
@@ -57314,7 +58060,7 @@ var require_radarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/Radar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/Radar.js
 var require_Radar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Radar = Radar;
@@ -57704,7 +58450,7 @@ var require_Radar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Radar.displayName = "Radar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/RadialBarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/RadialBarUtils.js
 var require_RadialBarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RadialBarSector = RadialBarSector;
@@ -57763,7 +58509,7 @@ var require_RadialBarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineBarSizeList.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineBarSizeList.js
 var require_combineBarSizeList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineBarSizeList = void 0;
@@ -57847,7 +58593,7 @@ var require_combineBarSizeList = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineBarSizeList = combineBarSizeList;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineAllBarPositions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineAllBarPositions.js
 var require_combineAllBarPositions = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineAllBarPositions = void 0;
@@ -57960,7 +58706,7 @@ var require_combineAllBarPositions = /* @__PURE__ */ __commonJSMin(((exports) =>
 	};
 	exports.combineAllBarPositions = combineAllBarPositions;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineStackedData.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineStackedData.js
 var require_combineStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineStackedData = void 0;
@@ -57978,7 +58724,7 @@ var require_combineStackedData = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineStackedData = combineStackedData;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/combiners/combineBarPosition.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/combiners/combineBarPosition.js
 var require_combineBarPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.combineBarPosition = void 0;
@@ -57990,7 +58736,7 @@ var require_combineBarPosition = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.combineBarPosition = combineBarPosition;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/radialBarSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/radialBarSelectors.js
 var require_radialBarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectRadiusAxisWithScale = exports.selectRadiusAxisTicks = exports.selectRadialBarSectors = exports.selectRadialBarLegendPayload = exports.selectPolarBarSizeList = exports.selectPolarBarPosition = exports.selectPolarBarBandSize = exports.selectBaseValue = exports.selectBandSizeOfPolarAxis = exports.selectAngleAxisWithScale = exports.selectAllPolarBarPositions = exports.pickMaxBarSize = void 0;
@@ -58226,7 +58972,7 @@ var require_radialBarSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/getZIndexFromUnknown.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/getZIndexFromUnknown.js
 var require_getZIndexFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getZIndexFromUnknown = getZIndexFromUnknown;
@@ -58236,7 +58982,7 @@ var require_getZIndexFromUnknown = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return defaultZIndex;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/polar/RadialBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/polar/RadialBar.js
 var require_RadialBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RadialBar = RadialBar;
@@ -58685,7 +59431,7 @@ var require_RadialBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	RadialBar.displayName = "RadialBar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/CssPrefixUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/CssPrefixUtils.js
 var require_CssPrefixUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.generatePrefixStyle = void 0;
@@ -58747,7 +59493,7 @@ var require_CssPrefixUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.generatePrefixStyle = generatePrefixStyle;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/chartDataContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/chartDataContext.js
 var require_chartDataContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useDataIndex = exports.useChartData = exports.SetComputedData = exports.ChartDataContextProvider = void 0;
@@ -58824,13 +59570,13 @@ var require_chartDataContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useDataIndex = useDataIndex;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/brushUpdateContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/brushUpdateContext.js
 var require_brushUpdateContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BrushUpdateDispatchContext = void 0;
 	exports.BrushUpdateDispatchContext = /*#__PURE__*/ (0, require("react").createContext)(() => {});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/brushSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/brushSlice.js
 var require_brushSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setBrushSettings = exports.brushSlice = exports.brushReducer = void 0;
@@ -58862,7 +59608,7 @@ var require_brushSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setBrushSettings = brushSlice.actions.setBrushSettings;
 	exports.brushReducer = brushSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Brush.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Brush.js
 var require_Brush = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Brush = Brush;
@@ -59549,7 +60295,7 @@ var require_Brush = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Brush.displayName = "Brush";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/CartesianUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/CartesianUtils.js
 var require_CartesianUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAngledRectangleWidth = void 0;
@@ -59596,7 +60342,7 @@ var require_CartesianUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return Math.abs(angledWidth);
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/referenceElementsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/referenceElementsSlice.js
 var require_referenceElementsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.removeLine = exports.removeDot = exports.removeArea = exports.referenceElementsSlice = exports.referenceElementsReducer = exports.addLine = exports.addDot = exports.addArea = void 0;
@@ -59642,7 +60388,7 @@ var require_referenceElementsSlice = /* @__PURE__ */ __commonJSMin(((exports) =>
 	exports.removeLine = _referenceElementsSli.removeLine;
 	exports.referenceElementsReducer = referenceElementsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/ClipPathProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/ClipPathProvider.js
 var require_ClipPathProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useClipPathId = exports.ClipPathProvider = void 0;
@@ -59739,7 +60485,7 @@ var require_ClipPathProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.useClipPathId = useClipPathId;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/scale/CartesianScaleHelper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/scale/CartesianScaleHelper.js
 var require_CartesianScaleHelper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianScaleHelperImpl = void 0;
@@ -59784,7 +60530,7 @@ var require_CartesianScaleHelper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.CartesianScaleHelperImpl = CartesianScaleHelperImpl;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceLine.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceLine.js
 var require_ReferenceLine = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceLine = ReferenceLine;
@@ -60039,7 +60785,7 @@ var require_ReferenceLine = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ReferenceLine.displayName = "ReferenceLine";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceDot.js
 var require_ReferenceDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceDot = ReferenceDot;
@@ -60229,7 +60975,7 @@ var require_ReferenceDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ReferenceDot.displayName = "ReferenceDot";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ReferenceArea.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ReferenceArea.js
 var require_ReferenceArea = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReferenceArea = ReferenceArea;
@@ -60641,7 +61387,7 @@ var require_isEqual$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_isEqual = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_isEqual$1().isEqual;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getEveryNth.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getEveryNth.js
 var require_getEveryNth = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getEveryNth = getEveryNth;
@@ -60667,7 +61413,7 @@ var require_getEveryNth = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return result;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/TickUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/TickUtils.js
 var require_TickUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getAngledTickWidth = getAngledTickWidth;
@@ -60704,7 +61450,7 @@ var require_TickUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _getEveryNth.getEveryNth)(ticks, interval + 1);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getEquidistantTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getEquidistantTicks.js
 var require_getEquidistantTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getEquidistantPreserveEndTicks = getEquidistantPreserveEndTicks;
@@ -60786,7 +61532,7 @@ var require_getEquidistantTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return [];
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/getTicks.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/getTicks.js
 var require_getTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getTicks = getTicks;
@@ -60945,7 +61691,7 @@ var require_getTicks = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return candidates.filter((entry) => entry.isShow);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/YAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/YAxisUtils.js
 var require_YAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCalculatedYAxisWidth = void 0;
@@ -60978,7 +61724,7 @@ var require_YAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.getCalculatedYAxisWidth = getCalculatedYAxisWidth;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/XAxisUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/XAxisUtils.js
 var require_XAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getCalculatedXAxisHeight = void 0;
@@ -61011,7 +61757,7 @@ var require_XAxisUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.getCalculatedXAxisHeight = getCalculatedXAxisHeight;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/renderedTicksSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/renderedTicksSlice.js
 var require_renderedTicksSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setRenderedTicks = exports.renderedTicksSlice = exports.renderedTicksReducer = exports.removeRenderedTicks = void 0;
@@ -61039,7 +61785,7 @@ var require_renderedTicksSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeRenderedTicks = _renderedTicksSlice$a.removeRenderedTicks;
 	exports.renderedTicksReducer = renderedTicksSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/CartesianAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/CartesianAxis.js
 var require_CartesianAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultCartesianAxisProps = exports.CartesianAxis = void 0;
@@ -61553,7 +62299,7 @@ var require_CartesianAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 	CartesianAxis.displayName = "CartesianAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/legacyTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/legacyTheme.js
 var require_legacyTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.legacyTheme = void 0;
@@ -61562,7 +62308,7 @@ var require_legacyTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 		fill: "none"
 	} };
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/RechartsThemeContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/RechartsThemeContext.js
 var require_RechartsThemeContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useRechartsTheme = exports.RechartsThemeProvider = void 0;
@@ -61578,7 +62324,7 @@ var require_RechartsThemeContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var useRechartsTheme = () => (0, _react.useContext)(RechartsThemeContext);
 	exports.useRechartsTheme = useRechartsTheme;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/CartesianGrid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/CartesianGrid.js
 var require_CartesianGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CartesianGrid = CartesianGrid;
@@ -61943,7 +62689,7 @@ var require_CartesianGrid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	CartesianGrid.displayName = "CartesianGrid";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/LineDrawShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/LineDrawShape.js
 var require_LineDrawShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LineDrawShape = LineDrawShape;
@@ -62141,7 +62887,7 @@ var require_LineDrawShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/useAnimatedLineLength.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/useAnimatedLineLength.js
 var require_useAnimatedLineLength = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useAnimatedLineLength = useAnimatedLineLength;
@@ -62188,7 +62934,7 @@ var require_useAnimatedLineLength = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}, []);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/errorBarSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/errorBarSlice.js
 var require_errorBarSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.replaceErrorBar = exports.removeErrorBar = exports.errorBarReducer = exports.addErrorBar = void 0;
@@ -62217,7 +62963,7 @@ var require_errorBarSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.removeErrorBar = _errorBarSlice$action.removeErrorBar;
 	exports.errorBarReducer = errorBarSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/context/ErrorBarContext.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/context/ErrorBarContext.js
 var require_ErrorBarContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportErrorBarSettings = ReportErrorBarSettings;
@@ -62316,7 +63062,7 @@ var require_ErrorBarContext = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/GraphicalItemClipPath.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/GraphicalItemClipPath.js
 var require_GraphicalItemClipPath = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.GraphicalItemClipPath = GraphicalItemClipPath;
@@ -62374,7 +63120,7 @@ var require_GraphicalItemClipPath = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/lineSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/lineSelectors.js
 var require_lineSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectLinePoints = void 0;
@@ -62432,7 +63178,7 @@ var require_lineSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getRadiusAndStrokeWidthFromDot.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getRadiusAndStrokeWidthFromDot.js
 var require_getRadiusAndStrokeWidthFromDot = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRadiusAndStrokeWidthFromDot = getRadiusAndStrokeWidthFromDot;
@@ -62458,7 +63204,7 @@ var require_getRadiusAndStrokeWidthFromDot = /* @__PURE__ */ __commonJSMin(((exp
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Line.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Line.js
 var require_Line = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Line = void 0;
@@ -62997,7 +63743,7 @@ var require_Line = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Line = exports.Line = /*#__PURE__*/ React.memo(LineFn, _propsAreEqual.propsAreEqual);
 	Line.displayName = "Line";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/graphicalItemSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/graphicalItemSelectors.js
 var require_graphicalItemSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectXAxisIdFromGraphicalItemId = selectXAxisIdFromGraphicalItemId;
@@ -63012,7 +63758,7 @@ var require_graphicalItemSelectors = /* @__PURE__ */ __commonJSMin(((exports) =>
 		return (_state$graphicalItems3 = (_state$graphicalItems4 = state.graphicalItems.cartesianItems.find((item) => item.id === id)) === null || _state$graphicalItems4 === void 0 ? void 0 : _state$graphicalItems4.yAxisId) !== null && _state$graphicalItems3 !== void 0 ? _state$graphicalItems3 : _cartesianAxisSlice.defaultAxisId;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/areaSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/areaSelectors.js
 var require_areaSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectGraphicalItemStackedData = exports.selectArea = void 0;
@@ -63104,7 +63850,7 @@ var require_areaSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/AreaRevealShape.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/AreaRevealShape.js
 var require_AreaRevealShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AreaRevealShape = AreaRevealShape;
@@ -63293,7 +64039,7 @@ var require_AreaRevealShape = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(React.Fragment, null, fillCurve, strokeCurve, baselineCurve);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Area.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Area.js
 var require_Area = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Area = void 0;
@@ -63879,7 +64625,7 @@ var require_tiny_invariant_cjs = /* @__PURE__ */ __commonJSMin(((exports, module
 	}
 	module.exports = invariant;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/BarUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/BarUtils.js
 var require_BarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BarRectangle = BarRectangle;
@@ -63950,7 +64696,7 @@ var require_BarUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/barSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/barSelectors.js
 var require_barSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectStackedDataOfItem = exports.selectMaxBarSize = exports.selectBarSizeList = exports.selectBarRectangles = exports.selectBarPosition = exports.selectBarCartesianAxisSize = exports.selectBarBandSize = exports.selectAxisBandSize = exports.selectAllVisibleBars = exports.selectAllBarPositions = void 0;
@@ -64114,7 +64860,7 @@ var require_barSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/barStackSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/barStackSelectors.js
 var require_barStackSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectStackRects = exports.selectAllBarsInStack = exports.expandRectangle = void 0;
@@ -64173,7 +64919,7 @@ var require_barStackSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		pickIsPanorama
 	], combineStackRects);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/BarStack.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/BarStack.js
 var require_BarStack = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useStackId = exports.useBarStackClipPathUrl = exports.defaultBarStackProps = exports.BarStackClipLayer = exports.BarStack = void 0;
@@ -64308,7 +65054,7 @@ var require_BarStack = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.BarStack = /*#__PURE__*/ React.memo(BarStackImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Bar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Bar.js
 var require_Bar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Bar = void 0;
@@ -64965,7 +65711,7 @@ var require_Bar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Bar = exports.Bar = /*#__PURE__*/ React.memo(BarFn, _propsAreEqual.propsAreEqual);
 	Bar.displayName = "Bar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/ScatterUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/ScatterUtils.js
 var require_ScatterUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ScatterSymbol = ScatterSymbol;
@@ -65035,7 +65781,7 @@ var require_ScatterUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/scatterSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/scatterSelectors.js
 var require_scatterSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectScatterPoints = void 0;
@@ -65082,7 +65828,7 @@ var require_scatterSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Scatter.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Scatter.js
 var require_Scatter = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Scatter = void 0;
@@ -65655,7 +66401,7 @@ var require_Scatter = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Scatter = exports.Scatter = /*#__PURE__*/ React.memo(ScatterFn, _propsAreEqual.propsAreEqual);
 	Scatter.displayName = "Scatter";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/axisPropsAreEqual.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/axisPropsAreEqual.js
 var require_axisPropsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.axisPropsAreEqual = axisPropsAreEqual;
@@ -65702,7 +66448,7 @@ var require_axisPropsAreEqual = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return (0, _propsAreEqual.propsAreEqual)(prevRest, nextRest);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/XAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/XAxis.js
 var require_XAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.xAxisDefaultProps = exports.XAxis = void 0;
@@ -65960,7 +66706,7 @@ var require_XAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var XAxis = exports.XAxis = /*#__PURE__*/ React.memo(XAxisSettingsDispatcher, _axisPropsAreEqual.axisPropsAreEqual);
 	XAxis.displayName = "XAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/YAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/YAxis.js
 var require_YAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.yAxisDefaultProps = exports.YAxis = void 0;
@@ -66216,7 +66962,7 @@ var require_YAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var YAxis = exports.YAxis = /*#__PURE__*/ React.memo(YAxisSettingsDispatcher, _axisPropsAreEqual.axisPropsAreEqual);
 	YAxis.displayName = "YAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ZAxis.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ZAxis.js
 var require_ZAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ZAxis = ZAxis;
@@ -66296,7 +67042,7 @@ var require_ZAxis = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ZAxis.displayName = "ZAxis";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/animation/CSSTransitionAnimate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/animation/CSSTransitionAnimate.js
 var require_CSSTransitionAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CSSTransitionAnimate = CSSTransitionAnimate;
@@ -66416,7 +67162,7 @@ var require_CSSTransitionAnimate = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return children({ [attributeName]: from });
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/ErrorBar.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/ErrorBar.js
 var require_ErrorBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ErrorBar = ErrorBar;
@@ -66740,7 +67486,7 @@ var require_ErrorBar = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	ErrorBar.displayName = "ErrorBar";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/selectActivePropsFromChartPointer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/selectActivePropsFromChartPointer.js
 var require_selectActivePropsFromChartPointer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectActivePropsFromChartPointer = void 0;
@@ -66763,7 +67509,7 @@ var require_selectActivePropsFromChartPointer = /* @__PURE__ */ __commonJSMin(((
 		_selectChartOffsetInternal.selectChartOffsetInternal
 	], _selectors.combineActiveProps);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/getRelativeCoordinate.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/getRelativeCoordinate.js
 var require_getRelativeCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.getRelativeCoordinate = getRelativeCoordinate;
@@ -66846,7 +67592,7 @@ var require_getRelativeCoordinate = /* @__PURE__ */ __commonJSMin(((exports) => 
 		return getCoordinates(event.clientX, event.clientY);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/mouseEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/mouseEventsMiddleware.js
 var require_mouseEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.mouseMoveMiddleware = exports.mouseMoveAction = exports.mouseClickMiddleware = exports.mouseClickAction = void 0;
@@ -66919,7 +67665,7 @@ var require_mouseEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/reduxDevtoolsJsonStringifyReplacer.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/reduxDevtoolsJsonStringifyReplacer.js
 var require_reduxDevtoolsJsonStringifyReplacer = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.reduxDevtoolsJsonStringifyReplacer = reduxDevtoolsJsonStringifyReplacer;
@@ -66930,7 +67676,7 @@ var require_reduxDevtoolsJsonStringifyReplacer = /* @__PURE__ */ __commonJSMin((
 		return value;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/rootPropsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/rootPropsSlice.js
 var require_rootPropsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updateOptions = exports.rootPropsReducer = exports.initialState = void 0;
@@ -66973,7 +67719,7 @@ var require_rootPropsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.rootPropsReducer = rootPropsSlice.reducer;
 	exports.updateOptions = rootPropsSlice.actions.updateOptions;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/polarOptionsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/polarOptionsSlice.js
 var require_polarOptionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.updatePolarOptions = exports.polarOptionsReducer = void 0;
@@ -66994,7 +67740,7 @@ var require_polarOptionsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.updatePolarOptions = polarOptionsSlice.actions.updatePolarOptions;
 	exports.polarOptionsReducer = polarOptionsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/keyboardEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/keyboardEventsMiddleware.js
 var require_keyboardEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.keyboardEventsMiddleware = exports.keyDownAction = exports.focusAction = exports.blurAction = void 0;
@@ -67143,7 +67889,7 @@ var require_keyboardEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createEventProxy.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createEventProxy.js
 var require_createEventProxy = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createEventProxy = createEventProxy;
@@ -67158,7 +67904,7 @@ var require_createEventProxy = /* @__PURE__ */ __commonJSMin(((exports) => {
 		} });
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/externalEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/externalEventsMiddleware.js
 var require_externalEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.externalEventsMiddleware = exports.externalEventAction = void 0;
@@ -67232,7 +67978,7 @@ var require_externalEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/touchSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/touchSelectors.js
 var require_touchSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectTooltipCoordinate = void 0;
@@ -67254,7 +68000,7 @@ var require_touchSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return getPosition(tooltipIndex);
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/touchEventsMiddleware.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/touchEventsMiddleware.js
 var require_touchEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.touchEventMiddleware = exports.touchEventAction = void 0;
@@ -67355,7 +68101,7 @@ var require_touchEventsMiddleware = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/eventSettingsSlice.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/eventSettingsSlice.js
 var require_eventSettingsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.setEventSettings = exports.initialEventSettingsState = exports.eventSettingsReducer = void 0;
@@ -67382,7 +68128,7 @@ var require_eventSettingsSlice = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.setEventSettings = eventSettingsSlice.actions.setEventSettings;
 	exports.eventSettingsReducer = eventSettingsSlice.reducer;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/store.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/store.js
 var require_store = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createRechartsStore = void 0;
@@ -67461,7 +68207,7 @@ var require_store = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	};
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/RechartsStoreProvider.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/RechartsStoreProvider.js
 var require_RechartsStoreProvider = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsStoreProvider = RechartsStoreProvider;
@@ -67501,7 +68247,7 @@ var require_RechartsStoreProvider = /* @__PURE__ */ __commonJSMin(((exports) => 
 		}, children);
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportMainChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportMainChartProps.js
 var require_ReportMainChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportMainChartProps = void 0;
@@ -67533,7 +68279,7 @@ var require_ReportMainChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	exports.ReportMainChartProps = /*#__PURE__*/ (0, _react.memo)(ReportMainChartPropsImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportChartProps.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportChartProps.js
 var require_ReportChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportChartProps = ReportChartProps;
@@ -67548,7 +68294,7 @@ var require_ReportChartProps = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportEventSettings.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportEventSettings.js
 var require_ReportEventSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportEventSettings = void 0;
@@ -67565,7 +68311,7 @@ var require_ReportEventSettings = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.ReportEventSettings = /*#__PURE__*/ (0, _react.memo)(ReportEventSettingsImpl, _propsAreEqual.propsAreEqual);
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/zIndex/ZIndexPortal.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/zIndex/ZIndexPortal.js
 var require_ZIndexPortal = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AllZIndexPortals = AllZIndexPortals;
@@ -67635,7 +68381,7 @@ var require_ZIndexPortal = /* @__PURE__ */ __commonJSMin(((exports) => {
 		})));
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/container/RootSurface.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/container/RootSurface.js
 var require_RootSurface = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RootSurface = void 0;
@@ -67741,7 +68487,7 @@ var require_RootSurface = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return /*#__PURE__*/ React.createElement(MainChartSurface, _extends({ ref }, rest), /*#__PURE__*/ React.createElement(_ZIndexPortal.AllZIndexPortals, { isPanorama: false }, children));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/useReportScale.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/useReportScale.js
 var require_useReportScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.useReportScale = useReportScale;
@@ -67808,7 +68554,7 @@ var require_useReportScale = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return setRef;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RechartsWrapper.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RechartsWrapper.js
 var require_RechartsWrapper = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.RechartsWrapper = void 0;
@@ -68186,7 +68932,7 @@ var require_RechartsWrapper = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, /*#__PURE__*/ React.createElement(EventSynchronizer, null), children)));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/CategoricalChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/CategoricalChart.js
 var require_CategoricalChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.CategoricalChart = void 0;
@@ -68279,7 +69025,7 @@ var require_CategoricalChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}, /*#__PURE__*/ React.createElement(_ClipPathProvider.ClipPathProvider, null, children)));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/CartesianChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/CartesianChart.js
 var require_CartesianChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultCartesianChartProps = exports.CartesianChart = void 0;
@@ -68413,7 +69159,7 @@ var require_CartesianChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement(_CategoricalChart.CategoricalChart, _extends({}, rootChartProps, { ref })));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/LineChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/LineChart.js
 var require_LineChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.LineChart = void 0;
@@ -68450,7 +69196,7 @@ var require_LineChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/BarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/BarChart.js
 var require_BarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.BarChart = void 0;
@@ -68487,7 +69233,7 @@ var require_BarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/ReportPolarOptions.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/ReportPolarOptions.js
 var require_ReportPolarOptions = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ReportPolarOptions = ReportPolarOptions;
@@ -68502,7 +69248,7 @@ var require_ReportPolarOptions = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return null;
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/PolarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/PolarChart.js
 var require_PolarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPolarChartProps = exports.PolarChart = void 0;
@@ -68671,7 +69417,7 @@ var require_PolarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		}), /*#__PURE__*/ React.createElement(_CategoricalChart.CategoricalChart, _extends({}, otherCategoricalProps, { ref })));
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/PieChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/PieChart.js
 var require_PieChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultPieChartProps = exports.PieChart = void 0;
@@ -69203,7 +69949,7 @@ var require_omit$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_omit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_omit$1().omit;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/Treemap.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/Treemap.js
 var require_Treemap = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Treemap = Treemap;
@@ -70032,7 +70778,7 @@ var require_sumBy$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_sumBy = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_sumBy$1().sumBy;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/Sankey.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/Sankey.js
 var require_Sankey = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Sankey = Sankey;
@@ -70959,7 +71705,7 @@ var require_Sankey = /* @__PURE__ */ __commonJSMin(((exports) => {
 	}
 	Sankey.displayName = "Sankey";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RadarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RadarChart.js
 var require_RadarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRadarChartProps = exports.RadarChart = void 0;
@@ -71046,7 +71792,7 @@ var require_RadarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/ScatterChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/ScatterChart.js
 var require_ScatterChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ScatterChart = void 0;
@@ -71083,7 +71829,7 @@ var require_ScatterChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/AreaChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/AreaChart.js
 var require_AreaChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.AreaChart = void 0;
@@ -71120,7 +71866,7 @@ var require_AreaChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/RadialBarChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/RadialBarChart.js
 var require_RadialBarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultRadialBarChartProps = exports.RadialBarChart = void 0;
@@ -71207,7 +71953,7 @@ var require_RadialBarChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/ComposedChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/ComposedChart.js
 var require_ComposedChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.ComposedChart = void 0;
@@ -71244,7 +71990,7 @@ var require_ComposedChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/SunburstChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/SunburstChart.js
 var require_SunburstChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.payloadSearcher = exports.defaultSunburstChartProps = exports.SunburstChart = void 0;
@@ -71607,7 +72353,7 @@ var require_SunburstChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.SunburstChart = SunburstChart;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/shape/Trapezoid.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/shape/Trapezoid.js
 var require_Trapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.defaultTrapezoidProps = exports.Trapezoid = void 0;
@@ -71850,7 +72596,7 @@ var require_Trapezoid = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 	exports.Trapezoid = Trapezoid;
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/FunnelUtils.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/FunnelUtils.js
 var require_FunnelUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.FunnelTrapezoid = FunnelTrapezoid;
@@ -71904,7 +72650,7 @@ var require_FunnelUtils = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/state/selectors/funnelSelectors.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/state/selectors/funnelSelectors.js
 var require_funnelSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.selectFunnelTrapezoids = void 0;
@@ -71982,7 +72728,7 @@ var require_funnelSelectors = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/cartesian/Funnel.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/cartesian/Funnel.js
 var require_Funnel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.Funnel = void 0;
@@ -72491,7 +73237,7 @@ var require_Funnel = /* @__PURE__ */ __commonJSMin(((exports) => {
 	var Funnel = exports.Funnel = FunnelFn;
 	Funnel.displayName = "Funnel";
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/chart/FunnelChart.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/chart/FunnelChart.js
 var require_FunnelChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.FunnelChart = void 0;
@@ -72528,7 +73274,7 @@ var require_FunnelChart = /* @__PURE__ */ __commonJSMin(((exports) => {
 		});
 	});
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createCartesianCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createCartesianCharts.js
 var require_createCartesianCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createHorizontalChart = createHorizontalChart;
@@ -72693,7 +73439,7 @@ var require_createCartesianCharts = /* @__PURE__ */ __commonJSMin(((exports) => 
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/util/createPolarCharts.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/util/createPolarCharts.js
 var require_createPolarCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.createCentricChart = createCentricChart;
@@ -72845,7 +73591,7 @@ var require_createPolarCharts = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/darkTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/darkTheme.js
 var require_darkTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.darkTheme = void 0;
@@ -72854,7 +73600,7 @@ var require_darkTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 		fill: "none"
 	} };
 }));
-// node_modules/.pnpm/recharts@3.10.1_@types+react@19.3.0_react-dom@18.3.1_react@18.3.1__react-is@19.3.1_react@18.3.1_redux@5.0.1/node_modules/recharts/lib/theme/lightTheme.js
+// node_modules/.pnpm/recharts@3.10.1_@types+reac_03d7fd3e041007ecf189d459b6096abc/node_modules/recharts/lib/theme/lightTheme.js
 var require_lightTheme = /* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
 	exports.lightTheme = void 0;
@@ -74281,7 +75027,7 @@ function BlockedCard() {
 	if ($[3] !== acknowledge || $[4] !== openTriggerDelivery) {
 		t2 = (group) => {
 			if (!group.threadId || !group.triggerId) return;
-			const ids_0 = group.targets.map(_temp2$25);
+			const ids_0 = group.targets.map(_temp2$26);
 			const navigate = () => openTriggerDelivery(group.threadId, group.triggerId);
 			if (!ids_0.length) {
 				navigate();
@@ -74369,8 +75115,8 @@ function BlockedCard() {
 		t12 = (group_0) => {
 			const target = group_0.thread ? formatDeliveryTarget(group_0.thread) : void 0;
 			const first = group_0.targets[0];
-			const retrying = group_0.targets.some(_temp3$15);
-			const nextRetryAt = group_0.targets.map(_temp4$10).filter(_temp5$8).sort()[0] ?? null;
+			const retrying = group_0.targets.some(_temp3$16);
+			const nextRetryAt = group_0.targets.map(_temp4$11).filter(_temp5$8).sort()[0] ?? null;
 			const nextStep = retrying ? t("overviewDeliveryRetrying", { time: retryTime$1(nextRetryAt) }) : t("overviewDeliveryExhausted");
 			const open = Boolean(group_0.threadId && group_0.triggerId);
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -74490,13 +75236,13 @@ function BlockedCard() {
 function _temp5$8(value) {
 	return Boolean(value);
 }
-function _temp4$10(item_1) {
+function _temp4$11(item_1) {
 	return item_1.nextRetryAt;
 }
-function _temp3$15(item_0) {
+function _temp3$16(item_0) {
 	return isDeliveryRetrying(item_0);
 }
-function _temp2$25(item) {
+function _temp2$26(item) {
 	return item.id;
 }
 function _temp$34() {
@@ -74601,7 +75347,7 @@ function ChannelCard(t0) {
 	let t6;
 	let t7;
 	if ($[1] !== channels || $[2] !== error || $[3] !== isLoading || $[4] !== onMore || $[5] !== t) {
-		const items = (channels ?? []).map(_temp2$24).sort(_temp3$14);
+		const items = (channels ?? []).map(_temp2$25).sort(_temp3$15);
 		const displayed = items.slice(0, 3);
 		T0 = SummaryCard;
 		if ($[13] !== t) {
@@ -74609,7 +75355,7 @@ function ChannelCard(t0) {
 			$[13] = t;
 			$[14] = t2;
 		} else t2 = $[14];
-		t3 = `${items.filter(_temp4$9).length}/${items.length}`;
+		t3 = `${items.filter(_temp4$10).length}/${items.length}`;
 		if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
 			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelsIcon, {
 				width: 18,
@@ -74704,13 +75450,13 @@ function ChannelCard(t0) {
 function _temp5$7(channel_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChannelTile, { channel: channel_1 }, channel_1.id);
 }
-function _temp4$9(channel_0) {
+function _temp4$10(channel_0) {
 	return channel_0.connected;
 }
-function _temp3$14(left, right) {
+function _temp3$15(left, right) {
 	return Number(right.connected) - Number(left.connected);
 }
-function _temp2$24(channel) {
+function _temp2$25(channel) {
 	return {
 		id: channel.id,
 		kind: channel.kind,
@@ -75912,12 +76658,12 @@ function Graph() {
 	const { t } = useTranslation();
 	const fullscreen = useStore(_temp$32);
 	const { setGraphFullscreen } = useActions();
-	const [expanded, setExpanded] = (0, react.useState)(_temp2$23);
+	const [expanded, setExpanded] = (0, react.useState)(_temp2$24);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.node,
-			queryFn: _temp3$13,
+			queryFn: _temp3$14,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -75927,7 +76673,7 @@ function Graph() {
 	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.edge,
-			queryFn: _temp4$8,
+			queryFn: _temp4$9,
 			refetchInterval: 15e3
 		};
 		$[1] = t1;
@@ -76115,13 +76861,13 @@ function Graph() {
 function _temp5$6() {
 	return getApiSupermeshGroup();
 }
-function _temp4$8() {
+function _temp4$9() {
 	return getApiSupermeshEdge();
 }
-function _temp3$13() {
+function _temp3$14() {
 	return getApiSupermeshNode();
 }
-function _temp2$23() {
+function _temp2$24() {
 	return /* @__PURE__ */ new Set();
 }
 function _temp$32(state) {
@@ -76200,6 +76946,13 @@ const TICKET_DELIVERY_MODE_META = {
 		tone: "neutral"
 	}
 };
+const REPO_STATUS_LABELS = {
+	pending: "resultPageRepoStatusPending",
+	ready: "resultPageRepoStatusReady",
+	merged: "resultPageRepoStatusMerged",
+	closed: "resultPageRepoStatusClosed",
+	rejected: "resultPageRepoStatusRejected"
+};
 function ticketPrimaryPrUrl(repositories) {
 	for (const repo of repositories) if (repo.prUrl && /^https?:\/\//i.test(repo.prUrl)) return repo.prUrl;
 	return null;
@@ -76213,6 +76966,35 @@ function executionFailure(execution) {
 		report: execution.report?.trim() ?? "",
 		at: execution.reportAt ?? execution.endedAt ?? null
 	};
+}
+function orderTimelineTasks(tasks) {
+	const byParent = /* @__PURE__ */ new Map();
+	const ids = new Set(tasks.map((item) => item.id));
+	for (const task of tasks) {
+		const parentKey = task.parent && ids.has(task.parent) ? task.parent : null;
+		const list = byParent.get(parentKey);
+		if (list) list.push(task);
+		else byParent.set(parentKey, [task]);
+	}
+	const result = [];
+	const visited = /* @__PURE__ */ new Set();
+	const walk = (parentId, depth) => {
+		for (const item of byParent.get(parentId) ?? []) {
+			if (visited.has(item.id)) continue;
+			visited.add(item.id);
+			result.push({
+				task: item,
+				depth
+			});
+			walk(item.id, Math.min(depth + 1, 4));
+		}
+	};
+	walk(null, 0);
+	for (const task of tasks) if (!visited.has(task.id)) result.push({
+		task,
+		depth: 0
+	});
+	return result;
 }
 function inactiveRunningBadge(task) {
 	if (task.status !== "running" || task.activeSessionId) return null;
@@ -76362,7 +77144,7 @@ function metricDeltaClass(tone) {
 	if (tone === "warn") return "text-(--dsw-alias-state-warn-primary)";
 	return "text-(--dsw-alias-label-tertiary)";
 }
-const REPO_STATUS_META$2 = {
+const REPO_STATUS_META = {
 	pending: {
 		label: "resultPageRepoStatusPending",
 		tone: "quiet"
@@ -76546,7 +77328,7 @@ function ReadyResultsCard({ results, loading, error }) {
 													children: t(deliveryMeta.label)
 												}),
 												item_1.repositories.map((repo_1) => {
-													const statusMeta = REPO_STATUS_META$2[repo_1.status];
+													const statusMeta = REPO_STATUS_META[repo_1.status];
 													const isNoChanges = repo_1.status === "closed" && repo_1.mergeMethod === "no_changes";
 													return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 														className: "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs",
@@ -76853,7 +77635,7 @@ function TaskChart(t0) {
 					isAnimationActive: true,
 					animationDuration: 420,
 					animationEasing: "ease-out",
-					children: segments.map(_temp2$22)
+					children: segments.map(_temp2$23)
 				})
 			})
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
@@ -76887,7 +77669,7 @@ function TaskChart(t0) {
 	} else t3 = $[9];
 	return t3;
 }
-function _temp2$22(segment_0) {
+function _temp2$23(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
 function _temp$30(segment_1) {
@@ -77041,7 +77823,7 @@ function Overview() {
 	if ($[17] === Symbol.for("react.memo_cache_sentinel")) {
 		t11 = {
 			queryKey: keys.pending,
-			queryFn: _temp2$21,
+			queryFn: _temp2$22,
 			refetchInterval: 15e3
 		};
 		$[17] = t11;
@@ -77223,38 +78005,228 @@ function Overview() {
 	} else t29 = $[65];
 	return t29;
 }
-function _temp2$21() {
+function _temp2$22() {
 	return getApiSupermeshPending();
 }
 function _temp$29(state) {
 	return state.overview.view;
 }
+// src/client/pages/ticket/detail/components/pr-status.tsx
+const CHECKS$1 = {
+	passing: "resultPageVerifyStatusPassed",
+	failing: "resultPageVerifyStatusFailed",
+	running: "ticketStatusRunning",
+	pending: "resultPageStepStatusPending"
+};
+function PrStatus(t0) {
+	const $ = (0, import_dist.c)(12);
+	const { prSummary } = t0;
+	const { t } = useTranslation();
+	if (!prSummary.prUrl || !/^https?:\/\//i.test(prSummary.prUrl) || !URL.canParse(prSummary.prUrl)) return null;
+	const blocked = prSummary.prState === "open" && prSummary.ciState === "failing";
+	let t1;
+	if ($[0] !== blocked || $[1] !== prSummary.ciState || $[2] !== prSummary.prState || $[3] !== prSummary.prUrl || $[4] !== t) {
+		const { Icon, color, label } = {
+			open: {
+				Icon: PullRequestIcon,
+				color: "var(--dsw-alias-state-success-primary)",
+				label: "ticketPrOpen"
+			},
+			blocked: {
+				Icon: PullRequestIcon,
+				color: "var(--dsw-alias-state-warn-primary)",
+				label: "ticketPrBlocked"
+			},
+			merged: {
+				Icon: PullRequestMergedIcon,
+				color: "var(--dsw-alias-state-done-primary)",
+				label: "ticketPrMerged"
+			},
+			closed: {
+				Icon: PullRequestClosedIcon,
+				color: "var(--dsw-alias-state-error-primary)",
+				label: "ticketPrClosed"
+			},
+			unknown: {
+				Icon: PullRequestIcon,
+				color: "var(--dsw-alias-label-tertiary)",
+				label: null
+			}
+		}[blocked ? "blocked" : prSummary.prState ?? "unknown"];
+		let t2;
+		if ($[6] !== prSummary.prUrl) {
+			t2 = parseThreadTarget({ url: prSummary.prUrl });
+			$[6] = prSummary.prUrl;
+			$[7] = t2;
+		} else t2 = $[7];
+		const target = t2;
+		const ref = target.type === "forge" && target.kind === "pull" ? `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number}` : "PR";
+		const description = [
+			ref,
+			label ? t(label) : "",
+			prSummary.ciState ? `CI ${t(CHECKS$1[prSummary.ciState])}` : ""
+		].filter(Boolean).join(" · ");
+		const t3 = prSummary.prUrl;
+		let t4;
+		if ($[8] !== t) {
+			t4 = t("overviewOpenPr");
+			$[8] = t;
+			$[9] = t4;
+		} else t4 = $[9];
+		let t5;
+		if ($[10] !== ref) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "tabular-nums",
+				children: ref
+			});
+			$[10] = ref;
+			$[11] = t5;
+		} else t5 = $[11];
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+			href: t3,
+			target: "_blank",
+			rel: "noreferrer",
+			"aria-label": t4,
+			"aria-description": description,
+			title: description,
+			className: "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4 font-medium text-(--dsw-alias-label-primary) no-underline outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) active:bg-(--dsw-alias-interactive-bg-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+					width: 12,
+					height: 12,
+					style: { color }
+				}),
+				t5,
+				label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: blocked ? "text-(--dsw-alias-state-warn-primary)" : "font-normal text-(--dsw-alias-label-secondary)",
+					children: t(label)
+				})
+			]
+		});
+		$[0] = blocked;
+		$[1] = prSummary.ciState;
+		$[2] = prSummary.prState;
+		$[3] = prSummary.prUrl;
+		$[4] = t;
+		$[5] = t1;
+	} else t1 = $[5];
+	return t1;
+}
+// src/client/components/ticket-header.tsx
+function TicketHeader({ ticketId, ticket, pr, sessionId, badges, children, actions = [] }) {
+	const { t } = useTranslation();
+	const ctx = useDshContext();
+	const status = TICKET_STATUS_META[ticket.status];
+	const [open, setOpen] = (0, react.useState)(false);
+	const items = sessionId ? [{
+		id: "session",
+		label: t("overviewOpenSession"),
+		run: () => ctx.uiWorkspace.openSession(sessionId)
+	}, ...actions] : actions;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		className: "flex min-w-0 flex-col gap-2",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center gap-3",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-xs text-(--dsw-alias-label-tertiary)",
+						children: ticketId
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: status.tone,
+						children: t(status.label)
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "text-xs text-(--dsw-alias-label-secondary)",
+						children: t(TICKET_DELIVERY_MODE_META[ticket.deliveryMode].label)
+					}),
+					badges,
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(PrStatus, { prSummary: pr })
+				]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+				className: "m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]",
+				children: ticket.title
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "mt-1 flex min-w-0 flex-wrap items-center gap-2 empty:hidden",
+				children: [children, items.length === 1 && !items[0].danger ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					variant: "outline",
+					size: "sm",
+					disabled: items[0].disabled,
+					onClick: items[0].run,
+					children: items[0].label
+				}) : items.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+					open,
+					onClose: () => setOpen(false),
+					items,
+					onSelect: (id) => {
+						setOpen(false);
+						items.find((item) => item.id === id)?.run();
+					},
+					dense: true,
+					portal: true,
+					anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						type: "button",
+						size: "sm",
+						variant: "ghost",
+						"aria-haspopup": "menu",
+						"aria-expanded": open,
+						onClick: () => setOpen(!open),
+						children: [t("overviewMore"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, { size: 14 })]
+					})
+				})]
+			})
+		]
+	});
+}
+// src/client/pages/ticket/detail/components/section.tsx
+function Section(t0) {
+	const $ = (0, import_dist.c)(7);
+	const { title, meta, children } = t0;
+	let t1;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "h-3 w-0.5 shrink-0 rounded-full bg-(--dsw-alias-state-business-primary) mt-px",
+			"aria-hidden": "true"
+		});
+		$[0] = t1;
+	} else t1 = $[0];
+	let t2;
+	if ($[1] !== meta || $[2] !== title) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
+			className: "m-0 flex flex-wrap items-center gap-2 text-sm leading-5 font-medium",
+			children: [
+				t1,
+				title,
+				meta
+			]
+		});
+		$[1] = meta;
+		$[2] = title;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] !== children || $[5] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "flex min-w-0 flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-4",
+			children: [t2, children]
+		});
+		$[4] = children;
+		$[5] = t2;
+		$[6] = t3;
+	} else t3 = $[6];
+	return t3;
+}
 // src/client/pages/result/components/deliverable-showcase.tsx
-const ARTIFACT_KIND_META = {
-	pdf: {
-		label: "resultPageArtifactKindPdf",
-		tone: "danger"
-	},
-	report: {
-		label: "resultPageArtifactKindReport",
-		tone: "info"
-	},
-	html: {
-		label: "resultPageArtifactKindHtml",
-		tone: "warning"
-	},
-	video: {
-		label: "resultPageArtifactKindVideo",
-		tone: "success"
-	},
-	file: {
-		label: "resultPageArtifactKindFile",
-		tone: "neutral"
-	},
-	url: {
-		label: "resultPageArtifactKindUrl",
-		tone: "outline"
-	}
+const ARTIFACT_LABELS = {
+	pdf: "resultPageArtifactKindPdf",
+	report: "resultPageArtifactKindReport",
+	html: "resultPageArtifactKindHtml",
+	video: "resultPageArtifactKindVideo",
+	file: null,
+	url: null
 };
 const VIDEO_FILE_RE = /\.(?:mp4|webm|mov|m4v)(?:[?#].*)?$/i;
 function isVideoArtifact(artifact) {
@@ -77262,478 +78234,236 @@ function isVideoArtifact(artifact) {
 	if (artifact.mimeType?.toLowerCase().startsWith("video/")) return true;
 	return VIDEO_FILE_RE.test(artifact.fileName || artifact.url || "");
 }
-const RADAR_STATUS_META = {
-	changed: {
-		label: "resultPageRadarStatusChanged",
-		tone: "info",
-		tileClass: "border-(--dsw-alias-state-business-primary)/35 bg-(--dsw-alias-state-business-primary)/6",
-		dotClass: "bg-(--dsw-alias-state-business-primary)"
-	},
-	risk: {
-		label: "resultPageRadarStatusRisk",
-		tone: "warning",
-		tileClass: "border-(--dsw-alias-state-warn-primary)/45 bg-(--dsw-alias-state-warn-primary)/8",
-		dotClass: "bg-(--dsw-alias-state-warn-primary)"
-	},
-	unchanged: {
-		label: "resultPageRadarStatusUnchanged",
-		tone: "quiet",
-		tileClass: "border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
-		dotClass: "bg-(--dsw-alias-state-success-primary)/70"
-	}
-};
-const MODULE_ACTION_META = {
-	added: {
-		label: "resultPageModuleActionAdded",
-		tone: "success"
-	},
-	modified: {
-		label: "resultPageModuleActionModified",
-		tone: "info"
-	},
-	refactored: {
-		label: "resultPageModuleActionRefactored",
-		tone: "neutral"
-	},
-	fixed: {
-		label: "resultPageModuleActionFixed",
-		tone: "warning"
-	},
-	removed: {
-		label: "resultPageModuleActionRemoved",
-		tone: "danger"
-	}
-};
-const STEP_STATUS_META = {
-	pending: {
-		label: "resultPageStepStatusPending",
-		tone: "quiet",
-		badgeClass: "border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/50 text-(--dsw-alias-label-secondary)"
-	},
-	active: {
-		label: "resultPageStepStatusActive",
-		tone: "info",
-		badgeClass: "border-(--dsw-alias-state-business-primary)/50 bg-(--dsw-alias-state-business-primary)/12 text-(--dsw-alias-state-business-primary)"
-	},
-	done: {
-		label: "resultPageStepStatusDone",
-		tone: "success",
-		badgeClass: "border-(--dsw-alias-state-success-primary)/40 bg-(--dsw-alias-state-success-primary)/10 text-(--dsw-alias-state-success-primary)"
-	},
-	risk: {
-		label: "resultPageStepStatusRisk",
-		tone: "warning",
-		badgeClass: "border-(--dsw-alias-state-warn-primary)/50 bg-(--dsw-alias-state-warn-primary)/12 text-(--dsw-alias-state-warn-primary)"
-	}
-};
-function ChangeOverviewSection(t0) {
-	const $ = (0, import_dist.c)(20);
-	const { overview } = t0;
-	const { t } = useTranslation();
-	const hasDimensions = overview.dimensions.length > 0;
-	const hasModules = overview.modules.length > 0;
-	const hasVerifications = overview.verifications.length > 0;
-	if (!hasDimensions && !hasModules && !hasVerifications) return null;
-	let t1;
-	if ($[0] !== t) {
-		t1 = t("resultPageChangeOverviewTitle");
-		$[0] = t;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== hasDimensions || $[3] !== overview.autoGenerated || $[4] !== overview.dimensions || $[5] !== t) {
-		t2 = hasDimensions && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-2",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-					children: t("resultPageChangeRadarTitle")
-				}), overview.autoGenerated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "quiet",
-					className: "px-1.5! py-0! text-[10px]! leading-4!",
-					children: t("resultPageChangeAutoGenerated")
-				})]
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "grid grid-cols-1 gap-2 @min-[480px]:grid-cols-2 @min-[820px]:grid-cols-3",
-				children: overview.dimensions.map((dim, index) => {
-					const meta = RADAR_STATUS_META[dim.status];
-					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: `flex flex-col gap-1 rounded-xl border px-3 py-2.5 ${meta.tileClass}`,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex min-w-0 items-center gap-1.5",
-								children: [dim.status === "risk" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, {
-									size: 13,
-									className: "shrink-0 text-(--dsw-alias-state-warn-primary)"
-								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: `size-1.5 shrink-0 rounded-full ${meta.dotClass}`,
-									"aria-hidden": "true"
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "min-w-0 truncate text-xs font-medium text-(--dsw-alias-label-primary)",
-									title: dim.label,
-									children: dim.label
-								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: meta.tone,
-								className: "shrink-0 px-1.5! py-0! text-[10px]! leading-4!",
-								children: t(meta.label)
-							})]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 truncate text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-							title: dim.detail,
-							children: dim.detail
-						})]
-					}, `${index}:${dim.key}:${dim.label}`);
-				})
-			})]
-		});
-		$[2] = hasDimensions;
-		$[3] = overview.autoGenerated;
-		$[4] = overview.dimensions;
-		$[5] = t;
-		$[6] = t2;
-	} else t2 = $[6];
-	let t3;
-	if ($[7] !== hasModules || $[8] !== overview.modules || $[9] !== t) {
-		t3 = hasModules && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-				children: t("resultPageChangedModulesTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-				className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0",
-				children: overview.modules.map((mod, index_0) => {
-					const meta_0 = MODULE_ACTION_META[mod.action];
-					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-						className: "flex flex-wrap items-baseline gap-2 px-3 py-2 text-xs leading-5",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: meta_0.tone,
-								className: "shrink-0 px-1.5! py-0! text-[10px]! leading-4!",
-								children: t(meta_0.label)
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "max-w-full min-w-0 font-semibold text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-								children: mod.area
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "min-w-0 flex-1 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-								children: mod.summary
-							})
-						]
-					}, `${index_0}:${mod.area}`);
-				})
-			})]
-		});
-		$[7] = hasModules;
-		$[8] = overview.modules;
-		$[9] = t;
-		$[10] = t3;
-	} else t3 = $[10];
-	let t4;
-	if ($[11] !== hasVerifications || $[12] !== overview.verifications || $[13] !== t) {
-		t4 = hasVerifications && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-				children: t("resultPageVerificationsTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "flex flex-wrap items-center gap-1.5",
-				children: overview.verifications.map(_temp$28)
-			})]
-		});
-		$[11] = hasVerifications;
-		$[12] = overview.verifications;
-		$[13] = t;
-		$[14] = t4;
-	} else t4 = $[14];
-	let t5;
-	if ($[15] !== t1 || $[16] !== t2 || $[17] !== t3 || $[18] !== t4) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-3.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/20 p-4",
-			"aria-label": t1,
-			children: [
-				t2,
-				t3,
-				t4
-			]
-		});
-		$[15] = t1;
-		$[16] = t2;
-		$[17] = t3;
-		$[18] = t4;
-		$[19] = t5;
-	} else t5 = $[19];
-	return t5;
-}
-function _temp$28(item, index_1) {
-	const pillClass = item.status === "passed" ? "border-(--dsw-alias-state-success-primary)/30 bg-(--dsw-alias-state-success-primary)/6 text-(--dsw-alias-label-primary)" : item.status === "failed" ? "border-(--dsw-alias-state-error-primary)/35 bg-(--dsw-alias-state-error-primary)/6 text-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-(--dsw-alias-label-secondary)";
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-		className: `inline-flex max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border px-2.5 py-1 text-xs ${pillClass}`,
-		title: item.detail ? `${item.name} · ${item.detail}` : item.name,
-		children: [
-			item.status === "passed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCheckCircleOutlineRegular, {
-				size: 12,
-				className: "shrink-0 text-(--dsw-alias-state-success-primary)"
-			}) : item.status === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCloseOutlineRegular, {
-				size: 12,
-				className: "shrink-0 text-(--dsw-alias-state-error-primary)"
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "size-1.5 shrink-0 rounded-full bg-(--dsw-alias-label-tertiary)",
-				"aria-hidden": "true"
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0 max-w-64 truncate font-medium",
-				title: item.name,
-				children: item.name
-			}),
-			item.detail && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0 max-w-56 truncate text-[11px] text-(--dsw-alias-label-tertiary)",
-				title: item.detail,
-				children: `· ${item.detail}`
-			})
-		]
-	}, `${index_1}:${item.name}`);
-}
-function PlanStepsSection(t0) {
-	const $ = (0, import_dist.c)(17);
-	const { steps } = t0;
-	const { t } = useTranslation();
-	if (steps.length === 0) return null;
-	let t1;
-	if ($[0] !== t) {
-		t1 = t("resultPagePlanStepsTitle");
-		$[0] = t;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== t) {
-		t2 = t("resultPagePlanStepsTitle");
-		$[2] = t;
-		$[3] = t2;
-	} else t2 = $[3];
-	let t3;
-	if ($[4] !== t2) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-			children: t2
-		});
-		$[4] = t2;
-		$[5] = t3;
-	} else t3 = $[5];
-	let t4;
-	if ($[6] !== steps || $[7] !== t) {
-		let t5;
-		if ($[9] !== t) {
-			t5 = (step, index) => {
-				const status = step.status ?? "pending";
-				const meta = STEP_STATUS_META[status];
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex items-start gap-2.5 px-3.5 py-2.5",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: `mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-semibold tabular-nums ${meta.badgeClass}`,
-						children: status === "done" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCheckCircleOutlineRegular, { size: 12 }) : status === "risk" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, { size: 12 }) : index + 1
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex min-w-0 flex-1 flex-col gap-0.5",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center gap-2",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-								children: step.title
-							}), step.status && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: meta.tone,
-								className: "px-1.5! py-0! text-[10px]! leading-4!",
-								children: t(meta.label)
-							})]
-						}), step.detail && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-							children: step.detail
-						})]
-					})]
-				}, `${index}:${step.title}`);
-			};
-			$[9] = t;
-			$[10] = t5;
-		} else t5 = $[10];
-		t4 = steps.map(t5);
-		$[6] = steps;
-		$[7] = t;
-		$[8] = t4;
-	} else t4 = $[8];
-	let t5;
-	if ($[11] !== t4) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
-			className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0",
-			children: t4
-		});
-		$[11] = t4;
-		$[12] = t5;
-	} else t5 = $[12];
-	let t6;
-	if ($[13] !== t1 || $[14] !== t3 || $[15] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			"aria-label": t1,
-			children: [t3, t5]
-		});
-		$[13] = t1;
-		$[14] = t3;
-		$[15] = t5;
-		$[16] = t6;
-	} else t6 = $[16];
-	return t6;
-}
 function safeDeliverableUrl(url) {
 	if (!url) return null;
 	const trimmed = url.trim();
 	if (trimmed.startsWith("/api/supermesh/") || /^https?:\/\//i.test(trimmed)) return trimmed;
 	return null;
 }
-function metricToneToTagTone(tone) {
-	if (tone === "good") return "success";
-	if (tone === "warn") return "warning";
-	return "neutral";
-}
-function metricGridClass(count) {
-	if (count <= 1) return "grid-cols-1";
-	if (count === 2) return "grid-cols-1 @min-[420px]:grid-cols-2";
-	if (count === 3) return "grid-cols-1 @min-[420px]:grid-cols-3";
-	return "grid-cols-1 @min-[420px]:grid-cols-2 @min-[820px]:grid-cols-4";
-}
-function CompareStage({ beforeLabel, afterLabel, beforeUrl, afterUrl, mode, split, onSplitChange, large = false, onOpenLightbox }) {
+function CompareStage(t0) {
+	const $ = (0, import_dist.c)(51);
+	const { beforeLabel, afterLabel, beforeUrl, afterUrl, split, onSplitChange, downloads, mode, onZoom } = t0;
 	const { t } = useTranslation();
-	const sliderAria = t("resultPageCompareSliderAria", {
-		before: beforeLabel,
-		after: afterLabel
-	});
-	const imgMaxHeight = large ? "max-h-[68vh]" : "max-h-104";
-	if (mode === "side") return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "grid grid-cols-1 gap-px bg-(--dsw-alias-border-l3) @min-[540px]:grid-cols-2",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col bg-(--dsw-alias-bg-layer-1)",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "border-b border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3 py-1.5 text-[11px] font-medium text-(--dsw-alias-label-secondary)",
-				children: beforeLabel
-			}), onOpenLightbox ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-				type: "button",
-				onClick: onOpenLightbox,
-				className: "flex flex-1 cursor-zoom-in items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: beforeUrl,
-					alt: beforeLabel,
-					loading: "lazy",
-					className: `block w-full object-contain ${imgMaxHeight}`
-				})
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "flex flex-1 items-center justify-center bg-(--dsw-alias-bg-layer-2)/15 p-2",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: beforeUrl,
-					alt: beforeLabel,
-					className: `block w-full object-contain ${imgMaxHeight}`
-				})
-			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col bg-(--dsw-alias-bg-layer-1)",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "border-b border-(--dsw-alias-border-l3) bg-(--dsw-alias-state-business-primary)/8 px-3 py-1.5 text-[11px] font-medium text-(--dsw-alias-state-business-primary)",
-				children: afterLabel
-			}), onOpenLightbox ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-				type: "button",
-				onClick: onOpenLightbox,
-				className: "flex flex-1 cursor-zoom-in items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: afterUrl,
-					alt: afterLabel,
-					loading: "lazy",
-					className: `block w-full object-contain ${imgMaxHeight}`
-				})
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "flex flex-1 items-center justify-center bg-(--dsw-alias-bg-layer-2)/15 p-2",
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: afterUrl,
-					alt: afterLabel,
-					className: `block w-full object-contain ${imgMaxHeight}`
-				})
-			})]
-		})]
-	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "relative overflow-hidden bg-(--dsw-alias-bg-layer-2)/20 select-none",
+	const t1 = downloads?.beforeFileName;
+	let t2;
+	let t3;
+	let t4;
+	let t5;
+	if ($[0] !== afterLabel || $[1] !== afterUrl || $[2] !== beforeLabel || $[3] !== beforeUrl || $[4] !== downloads || $[5] !== mode || $[6] !== onZoom || $[7] !== t || $[8] !== t1) {
+		t5 = Symbol.for("react.early_return_sentinel");
+		bb0: {
+			const sides = [{
+				url: beforeUrl,
+				label: beforeLabel,
+				fileName: t1
+			}, {
+				url: afterUrl,
+				label: afterLabel,
+				fileName: downloads?.afterFileName
+			}];
+			const caption = (t6) => {
+				const { url, label, fileName } = t6;
+				return downloads ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+					href: url,
+					download: fileName || true,
+					"aria-label": `${t("resultPageDownloadOriginal")} · ${label}`,
+					title: t("resultPageDownloadOriginal"),
+					className: "inline-flex items-center gap-1.5 text-inherit no-underline underline-offset-4 hover:underline",
+					children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, {
+						size: 13,
+						className: "shrink-0"
+					})]
+				}) : label;
+			};
+			if (mode === "side") {
+				t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: "grid grid-cols-2 gap-x-3 gap-y-1.5",
+					children: sides.map((side, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
+						className: "row-span-2 m-0 grid min-w-0 grid-rows-subgrid",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
+							className: "text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+							children: caption(side)
+						}), onZoom ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							onClick: onZoom,
+							"aria-label": `${t("resultPageZoomImage")} · ${side.label}`,
+							className: "flex min-w-0 cursor-pointer items-center rounded-lg border-0 bg-(--dsw-alias-card-fill) p-0",
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+								src: side.url,
+								alt: side.label,
+								className: "max-h-96 w-full rounded-lg object-contain"
+							})
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+							src: side.url,
+							alt: side.label,
+							className: "max-h-[60vh] w-full flex-1 rounded-lg object-contain"
+						})]
+					}, index))
+				});
+				break bb0;
+			}
+			t4 = "flex min-w-0 flex-col gap-2";
+			t2 = "grid min-w-0 grid-cols-2 gap-4 text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]";
+			t3 = sides.map((side_0, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "last:text-right",
+				children: caption(side_0)
+			}, index_0));
+		}
+		$[0] = afterLabel;
+		$[1] = afterUrl;
+		$[2] = beforeLabel;
+		$[3] = beforeUrl;
+		$[4] = downloads;
+		$[5] = mode;
+		$[6] = onZoom;
+		$[7] = t;
+		$[8] = t1;
+		$[9] = t2;
+		$[10] = t3;
+		$[11] = t4;
+		$[12] = t5;
+	} else {
+		t2 = $[9];
+		t3 = $[10];
+		t4 = $[11];
+		t5 = $[12];
+	}
+	if (t5 !== Symbol.for("react.early_return_sentinel")) return t5;
+	let t6;
+	if ($[13] !== t2 || $[14] !== t3) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: t2,
+			children: t3
+		});
+		$[13] = t2;
+		$[14] = t3;
+		$[15] = t6;
+	} else t6 = $[15];
+	const t7 = downloads ? "block max-h-[60vh] max-w-full" : "block max-h-96 max-w-full";
+	let t8;
+	if ($[16] !== afterLabel || $[17] !== afterUrl || $[18] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+			src: afterUrl,
+			alt: afterLabel,
+			draggable: false,
+			className: t7
+		});
+		$[16] = afterLabel;
+		$[17] = afterUrl;
+		$[18] = t7;
+		$[19] = t8;
+	} else t8 = $[19];
+	const t9 = `inset(0 ${100 - split}% 0 0)`;
+	let t10;
+	if ($[20] !== t9) {
+		t10 = { clipPath: t9 };
+		$[20] = t9;
+		$[21] = t10;
+	} else t10 = $[21];
+	let t11;
+	if ($[22] !== beforeLabel || $[23] !== beforeUrl || $[24] !== t10) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+			src: beforeUrl,
+			alt: beforeLabel,
+			draggable: false,
+			style: t10,
+			className: "pointer-events-none absolute inset-0 h-full w-full bg-(--dsw-alias-bg-layer-1) object-contain"
+		});
+		$[22] = beforeLabel;
+		$[23] = beforeUrl;
+		$[24] = t10;
+		$[25] = t11;
+	} else t11 = $[25];
+	const t12 = `${split}%`;
+	let t13;
+	if ($[26] !== t12) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			"aria-hidden": "true",
+			className: "pointer-events-none absolute inset-y-0 w-px bg-(--dsw-alias-label-primary) shadow-[0_0_2px_white]",
+			style: { left: t12 }
+		});
+		$[26] = t12;
+		$[27] = t13;
+	} else t13 = $[27];
+	const t14 = `clamp(14px, ${split}%, 100% - 14px)`;
+	let t15;
+	if ($[28] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			"aria-hidden": "true",
+			className: "pointer-events-none absolute top-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-sm text-(--dsw-alias-label-primary) shadow-sm",
+			style: { left: t14 },
+			children: "↔"
+		});
+		$[28] = t14;
+		$[29] = t15;
+	} else t15 = $[29];
+	let t16;
+	if ($[30] !== afterLabel || $[31] !== beforeLabel || $[32] !== t) {
+		t16 = t("resultPageCompareSliderAria", {
+			before: beforeLabel,
+			after: afterLabel
+		});
+		$[30] = afterLabel;
+		$[31] = beforeLabel;
+		$[32] = t;
+		$[33] = t16;
+	} else t16 = $[33];
+	const t17 = `${beforeLabel} ${split}%, ${afterLabel} ${100 - split}%`;
+	let t18;
+	if ($[34] !== onSplitChange) {
+		t18 = (event) => onSplitChange(Number(event.currentTarget.value));
+		$[34] = onSplitChange;
+		$[35] = t18;
+	} else t18 = $[35];
+	let t19;
+	if ($[36] !== split || $[37] !== t16 || $[38] !== t17 || $[39] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+			type: "range",
+			min: 0,
+			max: 100,
+			value: split,
+			"aria-label": t16,
+			"aria-valuetext": t17,
+			onChange: t18,
+			className: "absolute inset-0 m-0 h-full w-full cursor-ew-resize touch-pan-y opacity-0"
+		});
+		$[36] = split;
+		$[37] = t16;
+		$[38] = t17;
+		$[39] = t18;
+		$[40] = t19;
+	} else t19 = $[40];
+	let t20;
+	if ($[41] !== t11 || $[42] !== t13 || $[43] !== t15 || $[44] !== t19 || $[45] !== t8) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "relative mx-auto w-fit max-w-full overflow-hidden rounded-lg bg-(--dsw-alias-card-fill) select-none focus-within:ring-2 focus-within:ring-(--dsw-alias-state-business-primary)",
 			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-					src: afterUrl,
-					alt: afterLabel,
-					draggable: false,
-					className: `block w-full object-contain ${imgMaxHeight}`
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "pointer-events-none absolute inset-0",
-					style: { clipPath: `inset(0 ${100 - split}% 0 0)` },
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-						src: beforeUrl,
-						alt: beforeLabel,
-						draggable: false,
-						className: "h-full w-full object-contain"
-					})
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					"aria-hidden": "true",
-					className: "pointer-events-none absolute inset-y-0 w-px bg-(--dsw-alias-state-business-primary)",
-					style: { left: `${split}%` },
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "absolute top-1/2 left-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-bg-layer-1) text-[11px] font-semibold text-(--dsw-alias-state-business-primary)",
-						children: "↔"
-					})
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/92 px-2 py-0.5 text-[11px] font-medium text-(--dsw-alias-label-primary)",
-					children: beforeLabel
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "pointer-events-none absolute top-2.5 right-2.5 rounded-md border border-(--dsw-alias-state-business-primary)/40 bg-(--dsw-alias-bg-layer-1)/92 px-2 py-0.5 text-[11px] font-medium text-(--dsw-alias-state-business-primary)",
-					children: afterLabel
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "range",
-					min: 0,
-					max: 100,
-					value: split,
-					"aria-label": sliderAria,
-					onChange: (event) => onSplitChange(Number(event.currentTarget.value)),
-					className: "absolute inset-0 m-0 h-full w-full cursor-ew-resize opacity-0"
-				})
+				t8,
+				t11,
+				t13,
+				t15,
+				t19
 			]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center gap-2.5 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-2 text-[11px] text-(--dsw-alias-label-secondary)",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "shrink-0 font-medium",
-					children: beforeLabel
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "range",
-					min: 0,
-					max: 100,
-					value: split,
-					"aria-label": sliderAria,
-					onChange: (event_0) => onSplitChange(Number(event_0.currentTarget.value)),
-					className: "h-1.5 min-w-0 flex-1 cursor-pointer accent-(--dsw-alias-state-business-primary)"
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "shrink-0 font-medium text-(--dsw-alias-state-business-primary)",
-					children: afterLabel
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "w-8 shrink-0 text-right font-mono tabular-nums text-(--dsw-alias-label-tertiary)",
-					children: `${split}%`
-				})
-			]
-		})]
-	});
+		});
+		$[41] = t11;
+		$[42] = t13;
+		$[43] = t15;
+		$[44] = t19;
+		$[45] = t8;
+		$[46] = t20;
+	} else t20 = $[46];
+	let t21;
+	if ($[47] !== t20 || $[48] !== t4 || $[49] !== t6) {
+		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: t4,
+			children: [t6, t20]
+		});
+		$[47] = t20;
+		$[48] = t4;
+		$[49] = t6;
+		$[50] = t21;
+	} else t21 = $[50];
+	return t21;
 }
 function ImageVisualCard(t0) {
 	const $ = (0, import_dist.c)(47);
@@ -77750,7 +78480,7 @@ function ImageVisualCard(t0) {
 	let t2;
 	if ($[2] !== visual.title) {
 		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "min-w-0 truncate text-xs font-medium text-(--dsw-alias-label-primary)",
+			className: "min-w-0 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 			title: visual.title,
 			children: visual.title
 		});
@@ -77827,7 +78557,7 @@ function ImageVisualCard(t0) {
 	let t11;
 	if ($[23] !== t10 || $[24] !== t6) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex shrink-0 items-center gap-1",
+			className: "flex min-w-0 flex-wrap items-center gap-1",
 			children: [t6, t10]
 		});
 		$[23] = t10;
@@ -77837,7 +78567,7 @@ function ImageVisualCard(t0) {
 	let t12;
 	if ($[26] !== t11 || $[27] !== t2) {
 		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center justify-between gap-2 border-b border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-2",
+			className: "flex items-center justify-between gap-2 py-2",
 			children: [t2, t11]
 		});
 		$[26] = t11;
@@ -77877,7 +78607,7 @@ function ImageVisualCard(t0) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 			type: "button",
 			onClick: t13,
-			className: "flex flex-1 cursor-zoom-in items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none",
+			className: "flex flex-1 cursor-pointer items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none",
 			children: t14
 		});
 		$[38] = t13;
@@ -77887,7 +78617,7 @@ function ImageVisualCard(t0) {
 	let t16;
 	if ($[41] !== visual.caption) {
 		t16 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
-			className: "border-t border-(--dsw-alias-border-l3) px-3.5 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: visual.caption
 		});
 		$[41] = visual.caption;
@@ -77896,7 +78626,7 @@ function ImageVisualCard(t0) {
 	let t17;
 	if ($[43] !== t12 || $[44] !== t15 || $[45] !== t16) {
 		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
-			className: "m-0 flex flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+			className: "m-0 flex flex-col min-w-0 overflow-hidden",
 			children: [
 				t12,
 				t15,
@@ -77911,12 +78641,11 @@ function ImageVisualCard(t0) {
 	return t17;
 }
 function CompareVisualCard(t0) {
-	const $ = (0, import_dist.c)(59);
+	const $ = (0, import_dist.c)(56);
 	const { visual, onZoom } = t0;
 	const { t } = useTranslation();
-	const controlId = (0, react.useId)();
-	const [mode, setMode] = (0, react.useState)("slider");
 	const [split, setSplit] = (0, react.useState)(50);
+	const [mode, setMode] = (0, react.useState)("side");
 	let t1;
 	if ($[0] !== visual.beforeUrl) {
 		t1 = safeDeliverableUrl(visual.beforeUrl);
@@ -77933,7 +78662,7 @@ function CompareVisualCard(t0) {
 	const afterUrl = t2;
 	if (!beforeUrl || !afterUrl) return null;
 	let t3;
-	if ($[4] !== afterUrl || $[5] !== beforeUrl || $[6] !== onZoom || $[7] !== visual.afterFileName || $[8] !== visual.afterLabel || $[9] !== visual.beforeFileName || $[10] !== visual.beforeLabel || $[11] !== visual.caption || $[12] !== visual.title) {
+	if ($[4] !== afterUrl || $[5] !== beforeUrl || $[6] !== mode || $[7] !== onZoom || $[8] !== split || $[9] !== visual.afterFileName || $[10] !== visual.afterLabel || $[11] !== visual.beforeFileName || $[12] !== visual.beforeLabel || $[13] !== visual.caption || $[14] !== visual.title) {
 		t3 = () => {
 			onZoom({
 				kind: "compare",
@@ -77944,146 +78673,140 @@ function CompareVisualCard(t0) {
 				beforeUrl,
 				afterUrl,
 				beforeFileName: visual.beforeFileName,
-				afterFileName: visual.afterFileName
+				afterFileName: visual.afterFileName,
+				mode,
+				split,
+				onSplitChange: setSplit
 			});
 		};
 		$[4] = afterUrl;
 		$[5] = beforeUrl;
-		$[6] = onZoom;
-		$[7] = visual.afterFileName;
-		$[8] = visual.afterLabel;
-		$[9] = visual.beforeFileName;
-		$[10] = visual.beforeLabel;
-		$[11] = visual.caption;
-		$[12] = visual.title;
-		$[13] = t3;
-	} else t3 = $[13];
+		$[6] = mode;
+		$[7] = onZoom;
+		$[8] = split;
+		$[9] = visual.afterFileName;
+		$[10] = visual.afterLabel;
+		$[11] = visual.beforeFileName;
+		$[12] = visual.beforeLabel;
+		$[13] = visual.caption;
+		$[14] = visual.title;
+		$[15] = t3;
+	} else t3 = $[15];
 	const openCompareLightbox = t3;
 	let t4;
-	if ($[14] !== visual.title) {
+	if ($[16] !== visual.title) {
 		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "min-w-0 truncate text-xs font-medium text-(--dsw-alias-label-primary)",
-			title: visual.title,
+			className: "font-medium",
 			children: visual.title
 		});
-		$[14] = visual.title;
-		$[15] = t4;
-	} else t4 = $[15];
-	const t5 = `${controlId}-compare-mode`;
-	const t6 = visual.title;
+		$[16] = visual.title;
+		$[17] = t4;
+	} else t4 = $[17];
+	let t5;
+	if ($[18] !== visual.caption) {
+		t5 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: visual.caption
+		});
+		$[18] = visual.caption;
+		$[19] = t5;
+	} else t5 = $[19];
+	let t6;
+	if ($[20] !== t4 || $[21] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 flex-[1_1_15rem] text-[13px] leading-5 [overflow-wrap:anywhere]",
+			children: [t4, t5]
+		});
+		$[20] = t4;
+		$[21] = t5;
+		$[22] = t6;
+	} else t6 = $[22];
 	let t7;
-	if ($[16] === Symbol.for("react.memo_cache_sentinel")) {
-		t7 = (value) => setMode(value);
-		$[16] = t7;
-	} else t7 = $[16];
-	let t8;
-	if ($[17] !== t) {
-		t8 = t("resultPageCompareModeSlider");
-		$[17] = t;
-		$[18] = t8;
-	} else t8 = $[18];
+	if ($[23] !== mode) {
+		t7 = () => setMode(mode === "side" ? "slider" : "side");
+		$[23] = mode;
+		$[24] = t7;
+	} else t7 = $[24];
+	const t8 = mode === "side" ? "resultPageCompareModeSlider" : "resultPageCompareModeSide";
 	let t9;
-	if ($[19] !== t8) {
-		t9 = {
-			value: "slider",
-			label: t8
-		};
-		$[19] = t8;
-		$[20] = t9;
-	} else t9 = $[20];
+	if ($[25] !== t || $[26] !== t8) {
+		t9 = t(t8);
+		$[25] = t;
+		$[26] = t8;
+		$[27] = t9;
+	} else t9 = $[27];
 	let t10;
-	if ($[21] !== t) {
-		t10 = t("resultPageCompareModeSide");
-		$[21] = t;
-		$[22] = t10;
-	} else t10 = $[22];
-	let t11;
-	if ($[23] !== t10) {
-		t11 = {
-			value: "side",
-			label: t10
-		};
-		$[23] = t10;
-		$[24] = t11;
-	} else t11 = $[24];
-	let t12;
-	if ($[25] !== t11 || $[26] !== t9) {
-		t12 = [t9, t11];
-		$[25] = t11;
-		$[26] = t9;
-		$[27] = t12;
-	} else t12 = $[27];
-	let t13;
-	if ($[28] !== mode || $[29] !== t12 || $[30] !== t5 || $[31] !== visual.title) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedControl, {
-			id: t5,
-			label: t6,
-			value: mode,
-			onChange: t7,
-			options: t12
-		});
-		$[28] = mode;
-		$[29] = t12;
-		$[30] = t5;
-		$[31] = visual.title;
-		$[32] = t13;
-	} else t13 = $[32];
-	let t14;
-	if ($[33] === Symbol.for("react.memo_cache_sentinel")) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFullscreenOutlineRegular, { size: 13 });
-		$[33] = t14;
-	} else t14 = $[33];
-	let t15;
-	if ($[34] !== t) {
-		t15 = t("resultPageZoomImage");
-		$[34] = t;
-		$[35] = t15;
-	} else t15 = $[35];
-	let t16;
-	if ($[36] !== openCompareLightbox || $[37] !== t15) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[28] !== t7 || $[29] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
+			variant: "outline",
 			size: "sm",
-			variant: "ghost",
-			icon: t14,
+			onClick: t7,
+			children: t9
+		});
+		$[28] = t7;
+		$[29] = t9;
+		$[30] = t10;
+	} else t10 = $[30];
+	let t11;
+	if ($[31] !== t) {
+		t11 = t("resultPageZoomImage");
+		$[31] = t;
+		$[32] = t11;
+	} else t11 = $[32];
+	const t12 = `${t11} · ${visual.title}`;
+	let t13;
+	if ($[33] !== t) {
+		t13 = t("resultPageZoomImage");
+		$[33] = t;
+		$[34] = t13;
+	} else t13 = $[34];
+	let t14;
+	if ($[35] !== openCompareLightbox || $[36] !== t12 || $[37] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			variant: "outline",
+			size: "sm",
+			"aria-label": t12,
 			onClick: openCompareLightbox,
-			children: t15
+			children: t13
 		});
-		$[36] = openCompareLightbox;
-		$[37] = t15;
-		$[38] = t16;
-	} else t16 = $[38];
+		$[35] = openCompareLightbox;
+		$[36] = t12;
+		$[37] = t13;
+		$[38] = t14;
+	} else t14 = $[38];
+	let t15;
+	if ($[39] !== t10 || $[40] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex shrink-0 items-center gap-2",
+			children: [t10, t14]
+		});
+		$[39] = t10;
+		$[40] = t14;
+		$[41] = t15;
+	} else t15 = $[41];
+	let t16;
+	if ($[42] !== t15 || $[43] !== t6) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figcaption", {
+			className: "flex min-w-0 flex-wrap items-start justify-between gap-2",
+			children: [t6, t15]
+		});
+		$[42] = t15;
+		$[43] = t6;
+		$[44] = t16;
+	} else t16 = $[44];
 	let t17;
-	if ($[39] !== t13 || $[40] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex shrink-0 flex-wrap items-center gap-2",
-			children: [t13, t16]
-		});
-		$[39] = t13;
-		$[40] = t16;
-		$[41] = t17;
-	} else t17 = $[41];
-	let t18;
-	if ($[42] !== t17 || $[43] !== t4) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-2 border-b border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-2",
-			children: [t4, t17]
-		});
-		$[42] = t17;
-		$[43] = t4;
-		$[44] = t18;
-	} else t18 = $[44];
-	let t19;
 	if ($[45] !== afterUrl || $[46] !== beforeUrl || $[47] !== mode || $[48] !== openCompareLightbox || $[49] !== split || $[50] !== visual.afterLabel || $[51] !== visual.beforeLabel) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
 			beforeLabel: visual.beforeLabel,
 			afterLabel: visual.afterLabel,
 			beforeUrl,
 			afterUrl,
 			mode,
+			onZoom: openCompareLightbox,
 			split,
-			onSplitChange: setSplit,
-			onOpenLightbox: openCompareLightbox
+			onSplitChange: setSplit
 		});
 		$[45] = afterUrl;
 		$[46] = beforeUrl;
@@ -78092,33 +78815,19 @@ function CompareVisualCard(t0) {
 		$[49] = split;
 		$[50] = visual.afterLabel;
 		$[51] = visual.beforeLabel;
-		$[52] = t19;
-	} else t19 = $[52];
-	let t20;
-	if ($[53] !== visual.caption) {
-		t20 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
-			className: "border-t border-(--dsw-alias-border-l3) px-3.5 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: visual.caption
+		$[52] = t17;
+	} else t17 = $[52];
+	let t18;
+	if ($[53] !== t16 || $[54] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
+			className: "col-span-full m-0 flex min-w-0 flex-col gap-2",
+			children: [t16, t17]
 		});
-		$[53] = visual.caption;
-		$[54] = t20;
-	} else t20 = $[54];
-	let t21;
-	if ($[55] !== t18 || $[56] !== t19 || $[57] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
-			className: "m-0 flex flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) @min-[720px]:col-span-2",
-			children: [
-				t18,
-				t19,
-				t20
-			]
-		});
+		$[53] = t16;
+		$[54] = t17;
 		$[55] = t18;
-		$[56] = t19;
-		$[57] = t20;
-		$[58] = t21;
-	} else t21 = $[58];
-	return t21;
+	} else t18 = $[55];
+	return t18;
 }
 function MermaidVisualCard(t0) {
 	const $ = (0, import_dist.c)(46);
@@ -78150,9 +78859,8 @@ function MermaidVisualCard(t0) {
 	const handleCopy = t2;
 	let t3;
 	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "info",
-			className: "px-1.5! py-0! text-[10px]! leading-4!",
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "shrink-0 text-xs text-(--dsw-alias-label-secondary)",
 			children: "Mermaid"
 		});
 		$[4] = t3;
@@ -78162,7 +78870,7 @@ function MermaidVisualCard(t0) {
 		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex min-w-0 items-center gap-2",
 			children: [t3, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0 truncate text-xs font-medium text-(--dsw-alias-label-primary)",
+				className: "min-w-0 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 				title: visual.title,
 				children: visual.title
 			})]
@@ -78177,7 +78885,7 @@ function MermaidVisualCard(t0) {
 			size: "sm",
 			variant: "ghost",
 			icon: showSource ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconEyeOutlineRegular, { size: 13 }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCodeOutlineRegular, { size: 13 }),
-			onClick: () => setShowSource(_temp2$20),
+			onClick: () => setShowSource(_temp$28),
 			children: t(showSource ? "resultPageMermaidShowDiagram" : "resultPageMermaidShowSource")
 		});
 		$[7] = renderedUrl;
@@ -78236,7 +78944,7 @@ function MermaidVisualCard(t0) {
 	let t8;
 	if ($[25] !== t5 || $[26] !== t6 || $[27] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex shrink-0 items-center gap-1",
+			className: "flex min-w-0 flex-wrap items-center gap-1",
 			children: [
 				t5,
 				t6,
@@ -78251,7 +78959,7 @@ function MermaidVisualCard(t0) {
 	let t9;
 	if ($[29] !== t4 || $[30] !== t8) {
 		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-2 border-b border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-2",
+			className: "flex flex-wrap items-center justify-between gap-2 py-2",
 			children: [t4, t8]
 		});
 		$[29] = t4;
@@ -78269,7 +78977,7 @@ function MermaidVisualCard(t0) {
 				url: renderedUrl,
 				fileName: visual.renderedFileName
 			}),
-			className: "flex cursor-zoom-in items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-3 outline-none",
+			className: "flex cursor-pointer items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-3 outline-none",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 				src: renderedUrl,
 				alt: visual.title,
@@ -78292,7 +79000,7 @@ function MermaidVisualCard(t0) {
 	let t11;
 	if ($[40] !== visual.caption) {
 		t11 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
-			className: "border-t border-(--dsw-alias-border-l3) px-3.5 py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			className: "py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: visual.caption
 		});
 		$[40] = visual.caption;
@@ -78301,7 +79009,7 @@ function MermaidVisualCard(t0) {
 	let t12;
 	if ($[42] !== t10 || $[43] !== t11 || $[44] !== t9) {
 		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
-			className: "m-0 flex flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) @min-[720px]:col-span-2",
+			className: "m-0 flex flex-col min-w-0 overflow-hidden @min-[720px]:col-span-2",
 			children: [
 				t9,
 				t10,
@@ -78315,15 +79023,14 @@ function MermaidVisualCard(t0) {
 	} else t12 = $[45];
 	return t12;
 }
-function _temp2$20(current) {
+function _temp$28(current) {
 	return !current;
 }
 function ArtifactCard(t0) {
-	const $ = (0, import_dist.c)(53);
+	const $ = (0, import_dist.c)(51);
 	const { artifact, markdownLabels } = t0;
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = (0, react.useState)(false);
-	const meta = ARTIFACT_KIND_META[artifact.kind];
 	let t1;
 	if ($[0] !== artifact.url) {
 		t1 = safeDeliverableUrl(artifact.url);
@@ -78338,6 +79045,7 @@ function ArtifactCard(t0) {
 		$[3] = t2;
 	} else t2 = $[3];
 	const isVideo = t2;
+	const kindLabel = ARTIFACT_LABELS[isVideo ? "video" : artifact.kind];
 	let t3;
 	if ($[4] !== artifact.previewText) {
 		t3 = artifact.previewText?.trim() ?? "";
@@ -78347,135 +79055,120 @@ function ArtifactCard(t0) {
 	const previewText = t3;
 	const canOpenTab = Boolean(href && (artifact.kind === "url" || artifact.kind === "pdf" || artifact.kind === "html" || isVideo));
 	const canDownload = Boolean(href && artifact.kind !== "url");
-	const t4 = meta.tone;
-	let t5;
-	if ($[6] !== meta.label || $[7] !== t) {
-		t5 = t(meta.label);
-		$[6] = meta.label;
+	let t4;
+	if ($[6] !== kindLabel || $[7] !== t) {
+		t4 = kindLabel && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "mr-2 text-xs text-(--dsw-alias-label-secondary)",
+			children: t(kindLabel)
+		});
+		$[6] = kindLabel;
 		$[7] = t;
-		$[8] = t5;
-	} else t5 = $[8];
+		$[8] = t4;
+	} else t4 = $[8];
+	let t5;
+	if ($[9] !== artifact.fileName || $[10] !== artifact.title || $[11] !== canOpenTab || $[12] !== href || $[13] !== t) {
+		t5 = canOpenTab && href ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+			href,
+			target: "_blank",
+			rel: "noopener noreferrer",
+			title: t("resultPageArtifactOpenNewTab"),
+			className: "font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
+			children: [artifact.title || artifact.fileName || href, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
+				size: 12,
+				className: "ml-1 inline-block align-middle text-(--dsw-alias-label-secondary)"
+			})]
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "font-medium",
+			children: artifact.title || artifact.fileName
+		});
+		$[9] = artifact.fileName;
+		$[10] = artifact.title;
+		$[11] = canOpenTab;
+		$[12] = href;
+		$[13] = t;
+		$[14] = t5;
+	} else t5 = $[14];
 	let t6;
-	if ($[9] !== meta.tone || $[10] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: t4,
-			className: "shrink-0 px-1.5! py-0! text-[10px]! leading-4!",
-			children: t5
-		});
-		$[9] = meta.tone;
-		$[10] = t5;
-		$[11] = t6;
-	} else t6 = $[11];
-	let t7;
-	if ($[12] !== artifact.title) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "min-w-0 truncate text-[13px] font-medium text-(--dsw-alias-label-primary)",
-			title: artifact.title,
-			children: artifact.title
-		});
-		$[12] = artifact.title;
-		$[13] = t7;
-	} else t7 = $[13];
-	let t8;
-	if ($[14] !== artifact.fileName || $[15] !== artifact.title) {
-		t8 = artifact.fileName && artifact.fileName !== artifact.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[720px]:inline",
+	if ($[15] !== artifact.fileName || $[16] !== artifact.title) {
+		t6 = artifact.fileName && artifact.fileName !== artifact.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "ml-2 font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
 			title: artifact.fileName,
 			children: artifact.fileName
 		});
-		$[14] = artifact.fileName;
-		$[15] = artifact.title;
-		$[16] = t8;
-	} else t8 = $[16];
-	let t9;
-	if ($[17] !== t6 || $[18] !== t7 || $[19] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-1 items-center gap-2",
+		$[15] = artifact.fileName;
+		$[16] = artifact.title;
+		$[17] = t6;
+	} else t6 = $[17];
+	let t7;
+	if ($[18] !== t4 || $[19] !== t5 || $[20] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 text-[13px] leading-5 [overflow-wrap:anywhere]",
 			children: [
-				t6,
-				t7,
-				t8
+				t4,
+				t5,
+				t6
 			]
 		});
-		$[17] = t6;
-		$[18] = t7;
-		$[19] = t8;
-		$[20] = t9;
-	} else t9 = $[20];
-	let t10;
-	if ($[21] !== expanded || $[22] !== previewText || $[23] !== t) {
-		t10 = previewText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[18] = t4;
+		$[19] = t5;
+		$[20] = t6;
+		$[21] = t7;
+	} else t7 = $[21];
+	let t8;
+	if ($[22] !== expanded || $[23] !== previewText || $[24] !== t) {
+		t8 = previewText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "outline",
 			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconEyeOutlineRegular, { size: 13 }),
-			onClick: () => setExpanded(_temp3$12),
+			onClick: () => setExpanded(_temp2$21),
 			children: t(expanded ? "resultPageArtifactHideInline" : "resultPageArtifactReadInline")
 		});
-		$[21] = expanded;
-		$[22] = previewText;
-		$[23] = t;
-		$[24] = t10;
-	} else t10 = $[24];
-	let t11;
-	if ($[25] !== canOpenTab || $[26] !== href || $[27] !== t) {
-		t11 = canOpenTab && href && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-			href,
-			target: "_blank",
-			rel: "noopener noreferrer",
-			className: "inline-flex h-7 items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs font-medium text-(--dsw-alias-label-primary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageArtifactOpenNewTab") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 12 })]
-		});
-		$[25] = canOpenTab;
-		$[26] = href;
-		$[27] = t;
-		$[28] = t11;
-	} else t11 = $[28];
-	let t12;
-	if ($[29] !== artifact.fileName || $[30] !== canDownload || $[31] !== href || $[32] !== t) {
-		t12 = canDownload && href && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+		$[22] = expanded;
+		$[23] = previewText;
+		$[24] = t;
+		$[25] = t8;
+	} else t8 = $[25];
+	let t9;
+	if ($[26] !== artifact.fileName || $[27] !== canDownload || $[28] !== href || $[29] !== t) {
+		t9 = canDownload && href && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
 			href,
 			download: artifact.fileName || true,
 			className: "inline-flex h-7 items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs font-medium text-(--dsw-alias-label-primary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageArtifactDownload") })]
 		});
-		$[29] = artifact.fileName;
-		$[30] = canDownload;
-		$[31] = href;
-		$[32] = t;
-		$[33] = t12;
-	} else t12 = $[33];
-	let t13;
-	if ($[34] !== t10 || $[35] !== t11 || $[36] !== t12) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex shrink-0 flex-wrap items-center gap-1.5",
-			children: [
-				t10,
-				t11,
-				t12
-			]
+		$[26] = artifact.fileName;
+		$[27] = canDownload;
+		$[28] = href;
+		$[29] = t;
+		$[30] = t9;
+	} else t9 = $[30];
+	let t10;
+	if ($[31] !== t8 || $[32] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 empty:hidden",
+			children: [t8, t9]
+		});
+		$[31] = t8;
+		$[32] = t9;
+		$[33] = t10;
+	} else t10 = $[33];
+	let t11;
+	if ($[34] !== t10 || $[35] !== t7) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-wrap items-center justify-between gap-2",
+			children: [t7, t10]
 		});
 		$[34] = t10;
-		$[35] = t11;
-		$[36] = t12;
-		$[37] = t13;
-	} else t13 = $[37];
-	let t14;
-	if ($[38] !== t13 || $[39] !== t9) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5",
-			children: [t9, t13]
-		});
-		$[38] = t13;
-		$[39] = t9;
-		$[40] = t14;
-	} else t14 = $[40];
-	let t15;
-	if ($[41] !== artifact.title || $[42] !== href || $[43] !== isVideo) {
-		t15 = isVideo && href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/20 p-3",
+		$[35] = t7;
+		$[36] = t11;
+	} else t11 = $[36];
+	let t12;
+	if ($[37] !== artifact.title || $[38] !== href || $[39] !== isVideo) {
+		t12 = isVideo && href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "min-w-0",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-black/85",
+				className: "overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)",
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("video", {
 					controls: true,
 					playsInline: true,
@@ -78486,53 +79179,95 @@ function ArtifactCard(t0) {
 				})
 			})
 		});
-		$[41] = artifact.title;
-		$[42] = href;
-		$[43] = isVideo;
-		$[44] = t15;
-	} else t15 = $[44];
-	let t16;
-	if ($[45] !== expanded || $[46] !== markdownLabels || $[47] !== previewText) {
-		t16 = expanded && previewText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "max-h-120 overflow-auto border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/25 p-4 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+		$[37] = artifact.title;
+		$[38] = href;
+		$[39] = isVideo;
+		$[40] = t12;
+	} else t12 = $[40];
+	let t13;
+	if ($[41] !== artifact.fileName || $[42] !== artifact.mimeType || $[43] !== expanded || $[44] !== markdownLabels || $[45] !== previewText) {
+		t13 = expanded && previewText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+			children: artifact.mimeType?.startsWith("text/csv") || artifact.fileName?.toLowerCase().endsWith(".csv") ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+				className: "m-0 font-mono text-xs leading-5 whitespace-pre-wrap",
+				children: previewText
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
 				text: previewText,
 				labels: markdownLabels
 			})
 		});
-		$[45] = expanded;
-		$[46] = markdownLabels;
-		$[47] = previewText;
-		$[48] = t16;
-	} else t16 = $[48];
-	let t17;
-	if ($[49] !== t14 || $[50] !== t15 || $[51] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-			className: "overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+		$[41] = artifact.fileName;
+		$[42] = artifact.mimeType;
+		$[43] = expanded;
+		$[44] = markdownLabels;
+		$[45] = previewText;
+		$[46] = t13;
+	} else t13 = $[46];
+	let t14;
+	if ($[47] !== t11 || $[48] !== t12 || $[49] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+			className: "flex min-w-0 flex-col gap-3 py-3 first:pt-0 last:pb-0",
 			children: [
-				t14,
-				t15,
-				t16
+				t11,
+				t12,
+				t13
 			]
 		});
-		$[49] = t14;
-		$[50] = t15;
-		$[51] = t16;
-		$[52] = t17;
-	} else t17 = $[52];
-	return t17;
+		$[47] = t11;
+		$[48] = t12;
+		$[49] = t13;
+		$[50] = t14;
+	} else t14 = $[50];
+	return t14;
 }
-function _temp3$12(current) {
+function _temp2$21(current) {
 	return !current;
 }
-function DeliverableShowcase(t0) {
-	const $ = (0, import_dist.c)(101);
-	const { deliverables, summaryMarkdown, markdownLabels, exporting, onExport } = t0;
+function getAttachments(data) {
+	const deliverables = data?.deliverables;
+	const visuals = (deliverables?.visuals ?? []).filter((visual) => {
+		if (visual.kind === "image") return Boolean(safeDeliverableUrl(visual.url));
+		if (visual.kind === "compare") return Boolean(safeDeliverableUrl(visual.beforeUrl) && safeDeliverableUrl(visual.afterUrl));
+		return Boolean(visual.diagram.trim());
+	});
+	const artifacts = [...deliverables?.artifacts ?? []];
+	const pdf = deliverables?.exportedPdf;
+	if (pdf && !artifacts.some((item) => item.url === pdf.url)) artifacts.push({
+		...pdf,
+		id: pdf.url,
+		title: pdf.fileName,
+		kind: "pdf"
+	});
+	for (const item of data?.media ?? []) {
+		if (item.role !== "output" || !item.url.startsWith("/api/supermesh/")) continue;
+		if (item.kind === "image") {
+			if (!visuals.some((visual) => visual.kind === "image" && (visual.url === item.url || visual.fileName === item.name))) visuals.push({
+				id: item.id,
+				kind: "image",
+				title: item.name,
+				fileName: item.name,
+				mimeType: item.mimeType ?? "",
+				caption: item.caption ?? void 0,
+				url: item.url
+			});
+		} else if (!artifacts.some((artifact) => artifact.url === item.url || artifact.fileName === item.name)) artifacts.push({
+			id: item.id,
+			kind: "file",
+			title: item.caption || item.name,
+			fileName: item.name,
+			mimeType: item.mimeType ?? void 0,
+			url: item.url
+		});
+	}
+	return {
+		visuals,
+		artifacts
+	};
+}
+function ExportActions(t0) {
+	const $ = (0, import_dist.c)(17);
+	const { deliverables, exporting, onExport } = t0;
 	const { t } = useTranslation();
-	const lightboxControlId = (0, react.useId)();
-	const [lightbox, setLightbox] = (0, react.useState)(null);
-	const [lightboxCompareMode, setLightboxCompareMode] = (0, react.useState)("slider");
-	const [lightboxSplit, setLightboxSplit] = (0, react.useState)(50);
 	const t1 = deliverables?.exportedImage?.url;
 	let t2;
 	if ($[0] !== t1) {
@@ -78542,322 +79277,165 @@ function DeliverableShowcase(t0) {
 	} else t2 = $[1];
 	const exportedImageUrl = t2;
 	let t3;
-	if ($[2] !== deliverables?.headline) {
-		t3 = deliverables?.headline.trim() ?? "";
-		$[2] = deliverables?.headline;
-		$[3] = t3;
-	} else t3 = $[3];
-	const headline = t3;
-	let artifacts;
-	let t10;
-	let t11;
+	if ($[2] !== deliverables?.exportedImage?.fileName || $[3] !== exportedImageUrl || $[4] !== t) {
+		t3 = exportedImageUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+			href: exportedImageUrl,
+			download: deliverables?.exportedImage?.fileName || true,
+			className: "inline-flex h-7 items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/45 px-2.5 text-xs font-medium text-(--dsw-alias-label-primary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageDownloadImage") })]
+		});
+		$[2] = deliverables?.exportedImage?.fileName;
+		$[3] = exportedImageUrl;
+		$[4] = t;
+		$[5] = t3;
+	} else t3 = $[5];
 	let t4;
-	let t5;
+	if ($[6] === Symbol.for("react.memo_cache_sentinel")) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 });
+		$[6] = t4;
+	} else t4 = $[6];
+	const t5 = exporting ? "resultPageExporting" : exportedImageUrl ? "resultPageReExportButton" : "resultPageExportButton";
 	let t6;
+	if ($[7] !== t || $[8] !== t5) {
+		t6 = t(t5);
+		$[7] = t;
+		$[8] = t5;
+		$[9] = t6;
+	} else t6 = $[9];
 	let t7;
+	if ($[10] !== exporting || $[11] !== onExport || $[12] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "ghost",
+			disabled: exporting,
+			icon: t4,
+			onClick: onExport,
+			children: t6
+		});
+		$[10] = exporting;
+		$[11] = onExport;
+		$[12] = t6;
+		$[13] = t7;
+	} else t7 = $[13];
 	let t8;
-	let t9;
-	if ($[4] !== deliverables || $[5] !== exportedImageUrl || $[6] !== exporting || $[7] !== headline || $[8] !== markdownLabels || $[9] !== onExport || $[10] !== summaryMarkdown || $[11] !== t) {
-		const highlights = (deliverables?.highlights ?? []).map(_temp4$7).filter(Boolean);
-		let t12;
-		if ($[21] !== deliverables?.steps) {
-			t12 = deliverables?.steps ?? [];
-			$[21] = deliverables?.steps;
-			$[22] = t12;
-		} else t12 = $[22];
-		let t13;
-		if ($[23] !== t12) {
-			t13 = t12.filter(_temp5$5);
-			$[23] = t12;
-			$[24] = t13;
-		} else t13 = $[24];
-		const steps = t13;
-		const metrics = (deliverables?.metrics ?? []).filter(_temp6$4);
-		const visuals = (deliverables?.visuals ?? []).filter(_temp7$4);
-		artifacts = deliverables?.artifacts ?? [];
-		let t14;
-		if ($[25] !== deliverables || $[26] !== headline || $[27] !== summaryMarkdown) {
-			t14 = deliverables && summaryMarkdown && summaryMarkdown.trim() !== headline;
-			$[25] = deliverables;
-			$[26] = headline;
-			$[27] = summaryMarkdown;
-			$[28] = t14;
-		} else t14 = $[28];
-		const showCollapsibleSummary = Boolean(t14);
-		const hasSummaryBlock = Boolean(headline || highlights.length > 0 || showCollapsibleSummary);
-		const hasOverview = Boolean(deliverables?.changeOverview && (deliverables.changeOverview.dimensions.length > 0 || deliverables.changeOverview.modules.length > 0 || deliverables.changeOverview.verifications.length > 0));
-		const hasAnyDeliverableContent = hasSummaryBlock || hasOverview || steps.length > 0 || metrics.length > 0 || visuals.length > 0 || artifacts.length > 0;
-		let t15;
-		if ($[29] === Symbol.for("react.memo_cache_sentinel")) {
-			t15 = (item) => {
-				setLightboxCompareMode("slider");
-				setLightboxSplit(50);
-				setLightbox(item);
-			};
-			$[29] = t15;
-		} else t15 = $[29];
-		const openLightbox = t15;
-		t4 = "flex flex-col gap-5 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5";
-		if ($[30] !== t) {
-			t5 = t("resultPageDeliverablesTitle");
-			$[30] = t;
-			$[31] = t5;
-		} else t5 = $[31];
-		let t16;
-		if ($[32] !== t) {
-			t16 = t("resultPageDeliverablesTitle");
-			$[32] = t;
-			$[33] = t16;
-		} else t16 = $[33];
-		let t17;
-		if ($[34] !== t16) {
-			t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-				className: "m-0 text-sm font-semibold text-(--dsw-alias-label-primary)",
-				children: t16
-			});
-			$[34] = t16;
-			$[35] = t17;
-		} else t17 = $[35];
-		const t18 = visuals.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "info",
-			children: t("resultPageVisualsCount", { count: visuals.length })
+	if ($[14] !== t3 || $[15] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-wrap items-center gap-2",
+			children: [t3, t7]
 		});
-		const t19 = artifacts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "neutral",
-			children: t("resultPageArtifactsCount", { count: artifacts.length })
+		$[14] = t3;
+		$[15] = t7;
+		$[16] = t8;
+	} else t8 = $[16];
+	return t8;
+}
+function ArtifactList(t0) {
+	const $ = (0, import_dist.c)(12);
+	const { artifacts, markdownLabels } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("resultPageArtifactsTitle");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== artifacts || $[3] !== markdownLabels) {
+		let t3;
+		if ($[5] !== markdownLabels) {
+			t3 = (artifact) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArtifactCard, {
+				artifact,
+				markdownLabels
+			}, artifact.id);
+			$[5] = markdownLabels;
+			$[6] = t3;
+		} else t3 = $[6];
+		t2 = artifacts.map(t3);
+		$[2] = artifacts;
+		$[3] = markdownLabels;
+		$[4] = t2;
+	} else t2 = $[4];
+	let t3;
+	if ($[7] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 min-w-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: t2
 		});
-		let t20;
-		if ($[36] !== t17 || $[37] !== t18 || $[38] !== t19) {
-			t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center gap-2",
-				children: [
-					t17,
-					t18,
-					t19
-				]
-			});
-			$[36] = t17;
-			$[37] = t18;
-			$[38] = t19;
-			$[39] = t20;
-		} else t20 = $[39];
-		let t21;
-		if ($[40] !== deliverables?.exportedImage?.fileName || $[41] !== exportedImageUrl || $[42] !== t) {
-			t21 = exportedImageUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-				href: exportedImageUrl,
-				download: deliverables?.exportedImage?.fileName || true,
-				className: "inline-flex h-7 items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/45 px-2.5 text-xs font-medium text-(--dsw-alias-label-primary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageDownloadImage") })]
-			});
-			$[40] = deliverables?.exportedImage?.fileName;
-			$[41] = exportedImageUrl;
-			$[42] = t;
-			$[43] = t21;
-		} else t21 = $[43];
-		const t22 = exportedImageUrl ? "ghost" : "outline";
-		let t23;
-		if ($[44] === Symbol.for("react.memo_cache_sentinel")) {
-			t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 });
-			$[44] = t23;
-		} else t23 = $[44];
-		const t24 = exporting ? "resultPageExporting" : exportedImageUrl ? "resultPageReExportButton" : "resultPageExportButton";
-		let t25;
-		if ($[45] !== t || $[46] !== t24) {
-			t25 = t(t24);
-			$[45] = t;
-			$[46] = t24;
-			$[47] = t25;
-		} else t25 = $[47];
-		let t26;
-		if ($[48] !== exporting || $[49] !== onExport || $[50] !== t22 || $[51] !== t25) {
-			t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				type: "button",
-				size: "sm",
-				variant: t22,
-				disabled: exporting,
-				icon: t23,
-				onClick: onExport,
-				children: t25
-			});
-			$[48] = exporting;
-			$[49] = onExport;
-			$[50] = t22;
-			$[51] = t25;
-			$[52] = t26;
-		} else t26 = $[52];
-		let t27;
-		if ($[53] !== t21 || $[54] !== t26) {
-			t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center gap-2",
-				children: [t21, t26]
-			});
-			$[53] = t21;
-			$[54] = t26;
-			$[55] = t27;
-		} else t27 = $[55];
-		if ($[56] !== t20 || $[57] !== t27) {
-			t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-2.5 border-b border-(--dsw-alias-border-l3) pb-3.5",
-				children: [t20, t27]
-			});
-			$[56] = t20;
-			$[57] = t27;
-			$[58] = t6;
-		} else t6 = $[58];
-		t7 = deliverables ? hasSummaryBlock ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-3",
-			children: [
-				headline && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 text-[15px] leading-6 font-semibold text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-					children: headline
-				}),
-				highlights.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 flex list-none flex-col gap-2 p-0",
-					"aria-label": t("resultPageHighlightsTitle"),
-					children: highlights.map(_temp8$3)
-				}),
-				showCollapsibleSummary && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-					className: "group rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/30 px-3.5 py-2.5",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
-						className: "flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageFullSummaryToggle") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-							size: 14,
-							className: "shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: "mt-2.5 border-t border-(--dsw-alias-border-l3) pt-2.5 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
-							text: summaryMarkdown,
-							labels: markdownLabels
-						})
-					})]
-				})
-			]
-		}) : !hasAnyDeliverableContent ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
-			children: t("resultPageSummaryEmpty")
-		}) : null : summaryMarkdown ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "min-w-0 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
-				text: summaryMarkdown,
-				labels: markdownLabels
-			})
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
-			children: t("resultPageSummaryEmpty")
+		$[7] = t2;
+		$[8] = t3;
+	} else t3 = $[8];
+	let t4;
+	if ($[9] !== t1 || $[10] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			children: t3
 		});
-		if ($[59] !== deliverables || $[60] !== hasOverview) {
-			t8 = deliverables?.changeOverview && hasOverview && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChangeOverviewSection, { overview: deliverables.changeOverview });
-			$[59] = deliverables;
-			$[60] = hasOverview;
-			$[61] = t8;
-		} else t8 = $[61];
-		if ($[62] !== steps) {
-			t9 = steps.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PlanStepsSection, { steps });
-			$[62] = steps;
-			$[63] = t9;
-		} else t9 = $[63];
-		t10 = metrics.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			"aria-label": t("resultPageMetricsTitle"),
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-				children: t("resultPageMetricsTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: `grid gap-2.5 ${metricGridClass(metrics.length)}`,
-				children: metrics.map(_temp9$1)
-			})]
-		});
-		t11 = visuals.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[9] = t1;
+		$[10] = t3;
+		$[11] = t4;
+	} else t4 = $[11];
+	return t4;
+}
+function DeliverableShowcase(t0) {
+	const $ = (0, import_dist.c)(27);
+	const { visuals } = t0;
+	const { t } = useTranslation();
+	const [lightbox, setLightbox] = (0, react.useState)(null);
+	const [lightboxCompareMode, setLightboxCompareMode] = (0, react.useState)("slider");
+	let t1;
+	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
+		t1 = (item) => {
+			setLightboxCompareMode(item.kind === "compare" ? item.mode : "slider");
+			setLightbox(item);
+		};
+		$[0] = t1;
+	} else t1 = $[0];
+	const openLightbox = t1;
+	let t2;
+	if ($[1] !== t || $[2] !== visuals) {
+		t2 = visuals.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex flex-col gap-2.5",
 			"aria-label": t("resultPageVisualsTitle"),
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-				children: t("resultPageVisualsTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: `grid grid-cols-1 gap-3 ${visuals.length > 1 ? "@min-[720px]:grid-cols-2" : ""}`,
-				children: visuals.map((visual_0) => {
-					if (visual_0.kind === "image") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ImageVisualCard, {
-						visual: visual_0,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: `grid grid-cols-1 items-start gap-5 ${visuals.length > 1 ? "@min-[720px]:grid-cols-2" : ""}`,
+				children: visuals.map((visual) => {
+					if (visual.kind === "image") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ImageVisualCard, {
+						visual,
 						onZoom: openLightbox
-					}, visual_0.id);
-					if (visual_0.kind === "compare") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareVisualCard, {
-						visual: visual_0,
+					}, visual.id);
+					if (visual.kind === "compare") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareVisualCard, {
+						visual,
 						onZoom: openLightbox
-					}, visual_0.id);
+					}, visual.id);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MermaidVisualCard, {
-						visual: visual_0,
+						visual,
 						onZoom: openLightbox
-					}, visual_0.id);
+					}, visual.id);
 				})
-			})]
+			})
 		});
-		$[4] = deliverables;
-		$[5] = exportedImageUrl;
-		$[6] = exporting;
-		$[7] = headline;
-		$[8] = markdownLabels;
-		$[9] = onExport;
-		$[10] = summaryMarkdown;
-		$[11] = t;
-		$[12] = artifacts;
-		$[13] = t10;
-		$[14] = t11;
-		$[15] = t4;
-		$[16] = t5;
-		$[17] = t6;
-		$[18] = t7;
-		$[19] = t8;
-		$[20] = t9;
-	} else {
-		artifacts = $[12];
-		t10 = $[13];
-		t11 = $[14];
-		t4 = $[15];
-		t5 = $[16];
-		t6 = $[17];
-		t7 = $[18];
-		t8 = $[19];
-		t9 = $[20];
-	}
-	let t12;
-	if ($[64] !== artifacts || $[65] !== markdownLabels || $[66] !== t) {
-		t12 = artifacts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			"aria-label": t("resultPageArtifactsTitle"),
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-				children: t("resultPageArtifactsTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-				className: "m-0 flex list-none flex-col gap-2 p-0",
-				children: artifacts.map((artifact) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArtifactCard, {
-					artifact,
-					markdownLabels
-				}, artifact.id))
-			})]
-		});
-		$[64] = artifacts;
-		$[65] = markdownLabels;
-		$[66] = t;
-		$[67] = t12;
-	} else t12 = $[67];
-	const t13 = Boolean(lightbox);
-	let t14;
-	if ($[68] === Symbol.for("react.memo_cache_sentinel")) {
-		t14 = () => setLightbox(null);
-		$[68] = t14;
-	} else t14 = $[68];
-	const t15 = lightbox?.title ?? "";
-	const t16 = lightbox?.caption;
-	let t17;
-	if ($[69] !== t) {
-		t17 = t("resultPageCloseLightbox");
-		$[69] = t;
-		$[70] = t17;
-	} else t17 = $[70];
-	let t18;
-	if ($[71] !== lightbox || $[72] !== lightboxCompareMode || $[73] !== lightboxControlId || $[74] !== t) {
-		t18 = lightbox && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[1] = t;
+		$[2] = visuals;
+		$[3] = t2;
+	} else t2 = $[3];
+	const t3 = Boolean(lightbox);
+	let t4;
+	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
+		t4 = () => setLightbox(null);
+		$[4] = t4;
+	} else t4 = $[4];
+	const t5 = lightbox?.title ?? "";
+	const t6 = lightbox?.caption;
+	let t7;
+	if ($[5] !== t) {
+		t7 = t("resultPageCloseLightbox");
+		$[5] = t;
+		$[6] = t7;
+	} else t7 = $[6];
+	let t8;
+	if ($[7] !== lightbox || $[8] !== lightboxCompareMode || $[9] !== t) {
+		t8 = lightbox && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex w-full flex-wrap items-center justify-between gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex flex-wrap items-center gap-2",
@@ -78866,33 +79444,12 @@ function DeliverableShowcase(t0) {
 					download: lightbox.fileName || true,
 					className: "inline-flex h-8 items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 text-xs font-medium text-(--dsw-alias-label-primary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover)",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageDownloadOriginal") })]
-				}), lightbox.kind === "compare" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedControl, {
-						id: `${lightboxControlId}-mode`,
-						label: lightbox.title,
-						value: lightboxCompareMode,
-						onChange: (value) => setLightboxCompareMode(value),
-						options: [{
-							value: "slider",
-							label: t("resultPageCompareModeSlider")
-						}, {
-							value: "side",
-							label: t("resultPageCompareModeSide")
-						}]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-						href: lightbox.beforeUrl,
-						download: lightbox.beforeFileName || true,
-						className: "inline-flex h-7 items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) px-2.5 text-xs text-(--dsw-alias-label-secondary) no-underline hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: lightbox.beforeLabel })]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-						href: lightbox.afterUrl,
-						download: lightbox.afterFileName || true,
-						className: "inline-flex h-7 items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) px-2.5 text-xs text-(--dsw-alias-label-secondary) no-underline hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 12 }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: lightbox.afterLabel })]
-					})
-				] })]
+				}), lightbox.kind === "compare" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "cursor-pointer border-0 bg-transparent px-1 py-1 text-xs text-(--dsw-alias-label-primary) underline-offset-4 hover:underline",
+					onClick: () => setLightboxCompareMode(lightboxCompareMode === "slider" ? "side" : "slider"),
+					children: t(lightboxCompareMode === "slider" ? "resultPageCompareModeSide" : "resultPageCompareModeSlider")
+				})]
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				type: "button",
 				size: "sm",
@@ -78901,15 +79458,14 @@ function DeliverableShowcase(t0) {
 				children: t("resultPageCloseLightbox")
 			})]
 		});
-		$[71] = lightbox;
-		$[72] = lightboxCompareMode;
-		$[73] = lightboxControlId;
-		$[74] = t;
-		$[75] = t18;
-	} else t18 = $[75];
-	let t19;
-	if ($[76] !== lightbox) {
-		t19 = lightbox?.kind === "image" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[7] = lightbox;
+		$[8] = lightboxCompareMode;
+		$[9] = t;
+		$[10] = t8;
+	} else t8 = $[10];
+	let t9;
+	if ($[11] !== lightbox) {
+		t9 = lightbox?.kind === "image" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex items-center justify-center",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 				src: lightbox.url,
@@ -78917,320 +79473,582 @@ function DeliverableShowcase(t0) {
 				className: "block max-h-[72vh] max-w-full rounded-xl object-contain"
 			})
 		});
-		$[76] = lightbox;
-		$[77] = t19;
-	} else t19 = $[77];
-	let t20;
-	if ($[78] !== lightbox || $[79] !== lightboxCompareMode || $[80] !== lightboxSplit) {
-		t20 = lightbox?.kind === "compare" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "overflow-hidden rounded-xl border border-(--dsw-alias-border-l3)",
+		$[11] = lightbox;
+		$[12] = t9;
+	} else t9 = $[12];
+	let t10;
+	if ($[13] !== lightbox || $[14] !== lightboxCompareMode) {
+		t10 = lightbox?.kind === "compare" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "@container min-w-0",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
 				beforeLabel: lightbox.beforeLabel,
 				afterLabel: lightbox.afterLabel,
 				beforeUrl: lightbox.beforeUrl,
 				afterUrl: lightbox.afterUrl,
 				mode: lightboxCompareMode,
-				split: lightboxSplit,
-				onSplitChange: setLightboxSplit,
-				large: true
+				split: lightbox.split,
+				onSplitChange: (split) => {
+					lightbox.onSplitChange(split);
+					setLightbox({
+						...lightbox,
+						split
+					});
+				},
+				downloads: lightbox
 			})
 		});
-		$[78] = lightbox;
-		$[79] = lightboxCompareMode;
-		$[80] = lightboxSplit;
-		$[81] = t20;
-	} else t20 = $[81];
-	let t21;
-	if ($[82] !== t13 || $[83] !== t15 || $[84] !== t16 || $[85] !== t17 || $[86] !== t18 || $[87] !== t19 || $[88] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
-			open: t13,
-			onClose: t14,
-			title: t15,
-			description: t16,
-			closeLabel: t17,
+		$[13] = lightbox;
+		$[14] = lightboxCompareMode;
+		$[15] = t10;
+	} else t10 = $[15];
+	let t11;
+	if ($[16] !== t10 || $[17] !== t3 || $[18] !== t5 || $[19] !== t6 || $[20] !== t7 || $[21] !== t8 || $[22] !== t9) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+			open: t3,
+			onClose: t4,
+			title: t5,
+			description: t6,
+			closeLabel: t7,
 			className: "w-[min(92vw,1080px)]! max-w-5xl!",
-			footer: t18,
-			children: [t19, t20]
+			footer: t8,
+			children: [t9, t10]
 		});
-		$[82] = t13;
-		$[83] = t15;
-		$[84] = t16;
-		$[85] = t17;
-		$[86] = t18;
-		$[87] = t19;
-		$[88] = t20;
-		$[89] = t21;
-	} else t21 = $[89];
-	let t22;
-	if ($[90] !== t10 || $[91] !== t11 || $[92] !== t12 || $[93] !== t21 || $[94] !== t4 || $[95] !== t5 || $[96] !== t6 || $[97] !== t7 || $[98] !== t8 || $[99] !== t9) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t4,
-			"aria-label": t5,
+		$[16] = t10;
+		$[17] = t3;
+		$[18] = t5;
+		$[19] = t6;
+		$[20] = t7;
+		$[21] = t8;
+		$[22] = t9;
+		$[23] = t11;
+	} else t11 = $[23];
+	let t12;
+	if ($[24] !== t11 || $[25] !== t2) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "@container flex min-w-0 flex-col gap-5 [overflow-wrap:anywhere]",
+			children: [t2, t11]
+		});
+		$[24] = t11;
+		$[25] = t2;
+		$[26] = t12;
+	} else t12 = $[26];
+	return t12;
+}
+// src/client/pages/result/components/change-overview.tsx
+const DIMENSIONS = {
+	changed: "resultPageRadarStatusChanged",
+	risk: "resultPageRadarStatusRisk",
+	unchanged: "resultPageRadarStatusUnchanged"
+};
+const ACTIONS = {
+	added: "resultPageModuleActionAdded",
+	modified: "resultPageModuleActionModified",
+	refactored: "resultPageModuleActionRefactored",
+	fixed: "resultPageModuleActionFixed",
+	removed: "resultPageModuleActionRemoved"
+};
+const STEPS = {
+	pending: "resultPageStepStatusPending",
+	active: "resultPageStepStatusActive",
+	done: "resultPageStepStatusDone",
+	risk: "resultPageStepStatusRisk"
+};
+const CHECKS = {
+	passed: "resultPageVerifyStatusPassed",
+	failed: "resultPageVerifyStatusFailed",
+	skipped: "resultPageVerifyStatusSkipped"
+};
+function ReportRows({ title, rows, autoGenerated, stacked = true }) {
+	const { t } = useTranslation();
+	if (!rows.length) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+		title,
+		meta: autoGenerated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
+			children: t("resultPageChangeAutoGenerated")
+		}),
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0 text-[13px] leading-5 [overflow-wrap:anywhere]",
+			children: rows.map((row, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+				className: "py-2 first:pt-0 last:pb-0",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: row.attention ? "inline-flex items-center gap-1 align-top font-medium text-(--dsw-alias-state-warn-primary)" : "font-medium",
+					children: [row.attention && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconInfoOutlineRegular, {
+						size: 14,
+						className: "shrink-0",
+						"aria-hidden": "true"
+					}), row.name]
+				}), (row.status || row.detail) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: `text-(--dsw-alias-label-secondary) ${stacked ? "mt-0.5 block truncate" : "ml-2"}`,
+					title: stacked ? row.detail : void 0,
+					children: [row.status && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+						className: row.failed ? "text-(--dsw-alias-state-error-primary)" : void 0,
+						children: [
+							row.failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, {
+								size: 14,
+								className: "mr-1 inline-block align-middle"
+							}),
+							row.status,
+							row.detail && "："
+						]
+					}), row.detail]
+				})]
+			}, `${index}:${row.name}`))
+		})
+	});
+}
+function ChangeOverview({ overview, steps, reports, children }) {
+	const { t } = useTranslation();
+	const { dimensions = [], modules = [], verifications = [] } = overview ?? {};
+	const hasSidebar = modules.length > 0 || Boolean(reports) || dimensions.length > 0 || steps.length > 0;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: hasSidebar ? "grid min-w-0 items-start gap-4 text-[13px] leading-6 [overflow-wrap:anywhere] @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : "min-w-0 text-[13px] leading-6 [overflow-wrap:anywhere]",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "@container flex min-w-0 flex-col gap-4 empty:hidden",
+			children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
+				title: t("resultPageVerificationsTitle"),
+				rows: verifications.map((item) => ({
+					...item,
+					status: t(CHECKS[item.status]),
+					failed: item.status === "failed"
+				}))
+			})]
+		}), hasSidebar && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+			className: "@container flex min-w-0 flex-col gap-4 [div:empty+&]:col-span-full",
 			children: [
-				t6,
-				t7,
-				t8,
-				t9,
-				t10,
-				t11,
-				t12,
-				t21
+				reports,
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
+					title: t("resultPageChangedModulesTitle"),
+					rows: modules.map((item_0) => ({
+						name: item_0.area,
+						status: t(ACTIONS[item_0.action]),
+						detail: item_0.summary
+					}))
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
+					title: t("resultPageChangeOverviewTitle"),
+					autoGenerated: overview?.autoGenerated,
+					rows: dimensions.map((item_1) => ({
+						name: item_1.label,
+						status: t(DIMENSIONS[item_1.status]),
+						detail: item_1.detail,
+						attention: item_1.status === "risk"
+					}))
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
+					stacked: false,
+					title: t("resultPagePlanStepsTitle"),
+					rows: steps.map((item_2, i) => ({
+						name: `${i + 1}. ${item_2.title}`,
+						status: item_2.status && t(STEPS[item_2.status]),
+						detail: item_2.detail,
+						attention: item_2.status === "risk"
+					}))
+				})
+			]
+		})]
+	});
+}
+// src/client/pages/result/components/delivery-overview.tsx
+function DeliveryOverview(t0) {
+	const $ = (0, import_dist.c)(43);
+	const { data, labels, reports, children } = t0;
+	const { t } = useTranslation();
+	const { deliverables } = data;
+	let T0;
+	let hasChanges;
+	let hasSummary;
+	let metrics;
+	let t1;
+	let t2;
+	let t3;
+	let t4;
+	let t5;
+	if ($[0] !== children || $[1] !== data.deliveryMode || $[2] !== data.latestWorkerReport || $[3] !== data.resultSummary || $[4] !== data.title || $[5] !== deliverables?.changeOverview || $[6] !== deliverables?.headline || $[7] !== deliverables?.highlights || $[8] !== deliverables?.metrics || $[9] !== deliverables?.steps || $[10] !== labels || $[11] !== reports || $[12] !== t) {
+		const summary = data.resultSummary?.trim() || data.latestWorkerReport?.trim() || "";
+		const headline = deliverables?.headline.trim();
+		const title = headline && headline !== data.title ? headline : "";
+		const t6 = new Set(deliverables?.highlights.map(_temp$27).filter((item_0) => item_0 && item_0 !== title && item_0 !== data.title));
+		let t7;
+		if ($[22] !== t6) {
+			t7 = [...t6];
+			$[22] = t6;
+			$[23] = t7;
+		} else t7 = $[23];
+		const highlights = t7;
+		const brief = data.deliveryMode === "code" && highlights.length > 0;
+		metrics = (deliverables?.metrics ?? []).filter(_temp2$20);
+		let t8;
+		if ($[24] !== deliverables?.steps) {
+			t8 = deliverables?.steps ?? [];
+			$[24] = deliverables?.steps;
+			$[25] = t8;
+		} else t8 = $[25];
+		let t9;
+		if ($[26] !== t8) {
+			t9 = t8.filter(_temp3$13);
+			$[26] = t8;
+			$[27] = t9;
+		} else t9 = $[27];
+		const steps = t9;
+		const overview = deliverables?.changeOverview;
+		hasChanges = steps.length || overview?.dimensions.length || overview?.modules.length || overview?.verifications.length;
+		hasSummary = Boolean(title || summary || highlights.length);
+		T0 = ChangeOverview;
+		t1 = overview;
+		t2 = steps;
+		t3 = reports;
+		t4 = children;
+		t5 = (hasSummary || metrics.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "min-w-0 overflow-x-auto rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4 text-[13px] leading-6 [overflow-wrap:anywhere] [&_h1]:text-sm! [&_h2]:text-sm! [&_h3]:text-sm!",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+					className: "m-0 mb-2 text-sm font-semibold",
+					children: title && (brief || !summary.includes(title)) ? title : t(hasSummary ? "resultPageSummaryTitle" : "resultPageMetricsTitle")
+				}),
+				hasSummary && (brief || !summary ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+					text: highlights.map(_temp4$8).join("\n"),
+					labels
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+					text: summary,
+					labels
+				})),
+				metrics.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dl", {
+					className: `m-0 grid min-w-0 grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-5 gap-y-1.5 leading-5 ${hasSummary ? "mt-3 border-t border-(--dsw-alias-border-l3) pt-3" : ""}`,
+					"aria-label": t("resultPageMetricsTitle"),
+					children: metrics.map(_temp5$5)
+				})
 			]
 		});
-		$[90] = t10;
-		$[91] = t11;
-		$[92] = t12;
-		$[93] = t21;
-		$[94] = t4;
-		$[95] = t5;
-		$[96] = t6;
-		$[97] = t7;
-		$[98] = t8;
-		$[99] = t9;
-		$[100] = t22;
-	} else t22 = $[100];
-	return t22;
-}
-function _temp9$1(metric_0, index_0) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex min-w-0 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/35 px-3.5 py-3",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center justify-between gap-2",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0 truncate text-[11px] font-medium text-(--dsw-alias-label-secondary)",
-				title: metric_0.label,
-				children: metric_0.label
-			}), metric_0.delta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-				tone: metricToneToTagTone(metric_0.tone),
-				className: "shrink-0 px-1.5! py-0! text-[10px]! leading-4!",
-				children: metric_0.delta
-			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-baseline gap-1.5 tabular-nums",
-			children: [metric_0.before && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs text-(--dsw-alias-label-tertiary) line-through",
-				children: metric_0.before
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-xs text-(--dsw-alias-label-tertiary)",
-				children: "→"
-			})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-[16px] leading-6 font-semibold text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-				children: metric_0.value
-			})]
-		})]
-	}, `${index_0}:${metric_0.label}`);
-}
-function _temp8$3(point_0, index) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-		className: "flex items-start gap-2 text-[13px] leading-5 text-(--dsw-alias-label-primary)",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCheckCircleOutlineRegular, {
-			size: 15,
-			className: "mt-0.5 shrink-0 text-(--dsw-alias-state-success-primary)"
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "min-w-0 flex-1 [overflow-wrap:anywhere]",
-			children: point_0
-		})]
-	}, `${index}:${point_0}`);
-}
-function _temp7$4(visual) {
-	if (visual.kind === "image") return Boolean(safeDeliverableUrl(visual.url));
-	if (visual.kind === "compare") return Boolean(safeDeliverableUrl(visual.beforeUrl) && safeDeliverableUrl(visual.afterUrl));
-	return Boolean(visual.diagram.trim());
-}
-function _temp6$4(metric) {
-	return metric.label.trim() && metric.value.trim();
-}
-function _temp5$5(step) {
-	return step.title.trim();
-}
-function _temp4$7(point) {
-	return point.trim();
-}
-// src/client/pages/result/components/repo-delivery-card.tsx
-const REPO_STATUS_META$1 = {
-	pending: {
-		label: "resultPageRepoStatusPending",
-		tone: "quiet"
-	},
-	ready: {
-		label: "resultPageRepoStatusReady",
-		tone: "warning"
-	},
-	merged: {
-		label: "resultPageRepoStatusMerged",
-		tone: "success"
-	},
-	closed: {
-		label: "resultPageRepoStatusClosed",
-		tone: "quiet"
-	},
-	rejected: {
-		label: "resultPageRepoStatusRejected",
-		tone: "danger"
+		$[0] = children;
+		$[1] = data.deliveryMode;
+		$[2] = data.latestWorkerReport;
+		$[3] = data.resultSummary;
+		$[4] = data.title;
+		$[5] = deliverables?.changeOverview;
+		$[6] = deliverables?.headline;
+		$[7] = deliverables?.highlights;
+		$[8] = deliverables?.metrics;
+		$[9] = deliverables?.steps;
+		$[10] = labels;
+		$[11] = reports;
+		$[12] = t;
+		$[13] = T0;
+		$[14] = hasChanges;
+		$[15] = hasSummary;
+		$[16] = metrics;
+		$[17] = t1;
+		$[18] = t2;
+		$[19] = t3;
+		$[20] = t4;
+		$[21] = t5;
+	} else {
+		T0 = $[13];
+		hasChanges = $[14];
+		hasSummary = $[15];
+		metrics = $[16];
+		t1 = $[17];
+		t2 = $[18];
+		t3 = $[19];
+		t4 = $[20];
+		t5 = $[21];
 	}
-};
+	let t6;
+	if ($[28] !== data.repositories || $[29] !== hasChanges || $[30] !== hasSummary || $[31] !== metrics || $[32] !== reports || $[33] !== t) {
+		t6 = !hasSummary && !metrics.length && !hasChanges && !data.repositories.length && !reports && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			inline: true,
+			title: t("resultPageSummaryEmpty")
+		});
+		$[28] = data.repositories;
+		$[29] = hasChanges;
+		$[30] = hasSummary;
+		$[31] = metrics;
+		$[32] = reports;
+		$[33] = t;
+		$[34] = t6;
+	} else t6 = $[34];
+	let t7;
+	if ($[35] !== T0 || $[36] !== t1 || $[37] !== t2 || $[38] !== t3 || $[39] !== t4 || $[40] !== t5 || $[41] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
+			overview: t1,
+			steps: t2,
+			reports: t3,
+			children: [
+				t4,
+				t5,
+				t6
+			]
+		});
+		$[35] = T0;
+		$[36] = t1;
+		$[37] = t2;
+		$[38] = t3;
+		$[39] = t4;
+		$[40] = t5;
+		$[41] = t6;
+		$[42] = t7;
+	} else t7 = $[42];
+	return t7;
+}
+function _temp5$5(item_3, index) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "col-span-full grid grid-cols-subgrid items-baseline",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+			className: "text-(--dsw-alias-label-secondary)",
+			children: item_3.label
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
+			className: "m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 tabular-nums",
+			children: [
+				item_3.before && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "text-(--dsw-alias-label-secondary)",
+					children: `${item_3.before} →`
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
+					className: "font-semibold",
+					children: item_3.value
+				}),
+				item_3.delta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "text-xs text-(--dsw-alias-label-secondary)",
+					children: item_3.delta
+				})
+			]
+		})]
+	}, index);
+}
+function _temp4$8(point) {
+	return `- ${point}`;
+}
+function _temp3$13(item_2) {
+	return item_2.title.trim();
+}
+function _temp2$20(item_1) {
+	return item_1.label.trim() && item_1.value.trim();
+}
+function _temp$27(item) {
+	return item.trim();
+}
+// src/client/pages/result/components/merge-method-select.tsx
 const METHOD_LABELS = {
 	squash: "resultPageMergeMethodSquash",
 	merge: "resultPageMergeMethodMerge",
 	pr: "resultPageMergeMethodPr"
 };
-function RepoDeliveryCard({ repo, isTask = false, ticketClosed, merging, resolving, conflictState, onMerge, onResolveConflict }) {
+function MergeMethodSelect(t0) {
+	const $ = (0, import_dist.c)(28);
+	const { scope, methods, value, disabled, onChange } = t0;
 	const { t } = useTranslation();
-	const controlId = (0, react.useId)();
-	const methods = repo.availableMergeMethods.length > 0 ? repo.availableMergeMethods : ["squash", "merge"];
+	const [open, setOpen] = (0, react.useState)(false);
+	const t1 = METHOD_LABELS[value];
+	let t2;
+	if ($[0] !== t || $[1] !== t1) {
+		t2 = t(t1);
+		$[0] = t;
+		$[1] = t1;
+		$[2] = t2;
+	} else t2 = $[2];
+	const currentLabel = t2;
+	const locked = disabled || methods.length < 2;
+	const t3 = open && !locked;
+	let t4;
+	if ($[3] !== methods || $[4] !== t) {
+		let t5;
+		if ($[6] !== t) {
+			t5 = (method) => ({
+				id: method,
+				label: t(METHOD_LABELS[method])
+			});
+			$[6] = t;
+			$[7] = t5;
+		} else t5 = $[7];
+		t4 = methods.map(t5);
+		$[3] = methods;
+		$[4] = t;
+		$[5] = t4;
+	} else t4 = $[5];
+	let t5;
+	if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
+		t5 = () => setOpen(false);
+		$[8] = t5;
+	} else t5 = $[8];
+	let t6;
+	if ($[9] !== locked || $[10] !== methods || $[11] !== onChange) {
+		t6 = (id) => {
+			setOpen(false);
+			const method_0 = methods.find((item) => item === id);
+			if (method_0 && !locked) onChange(method_0);
+		};
+		$[9] = locked;
+		$[10] = methods;
+		$[11] = onChange;
+		$[12] = t6;
+	} else t6 = $[12];
+	let t7;
+	if ($[13] !== t) {
+		t7 = t("resultPageMergeMethod");
+		$[13] = t;
+		$[14] = t7;
+	} else t7 = $[14];
+	const t8 = `${scope} · ${t7}: ${currentLabel}`;
+	const t9 = open && !locked;
+	let t10;
+	if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
+		t10 = () => setOpen(_temp$26);
+		$[15] = t10;
+	} else t10 = $[15];
+	let t11;
+	if ($[16] === Symbol.for("react.memo_cache_sentinel")) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, { size: 14 });
+		$[16] = t11;
+	} else t11 = $[16];
+	let t12;
+	if ($[17] !== currentLabel || $[18] !== locked || $[19] !== t8 || $[20] !== t9) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "outline",
+			disabled: locked,
+			"aria-label": t8,
+			"aria-haspopup": "menu",
+			"aria-expanded": t9,
+			onClick: t10,
+			children: [currentLabel, t11]
+		});
+		$[17] = currentLabel;
+		$[18] = locked;
+		$[19] = t8;
+		$[20] = t9;
+		$[21] = t12;
+	} else t12 = $[21];
+	let t13;
+	if ($[22] !== t12 || $[23] !== t3 || $[24] !== t4 || $[25] !== t6 || $[26] !== value) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+			open: t3,
+			items: t4,
+			selectedId: value,
+			onClose: t5,
+			onSelect: t6,
+			portal: true,
+			minWidthFromAnchor: true,
+			dense: true,
+			anchor: t12
+		});
+		$[22] = t12;
+		$[23] = t3;
+		$[24] = t4;
+		$[25] = t6;
+		$[26] = value;
+		$[27] = t13;
+	} else t13 = $[27];
+	return t13;
+}
+function _temp$26(current) {
+	return !current;
+}
+// src/client/pages/result/components/repository-checks.tsx
+function RepositoryChecks(t0) {
+	const $ = (0, import_dist.c)(10);
+	const { checks } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== checks) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PrStatus, { prSummary: checks });
+		$[0] = checks;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== checks.ciState || $[3] !== checks.prState || $[4] !== checks.prUrl || $[5] !== t) {
+		t2 = checks.ciState === "failing" && (!checks.prUrl || checks.prState !== "open") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs text-(--dsw-alias-state-error-primary)",
+			children: `CI ${t("resultPageVerifyStatusFailed")}`
+		});
+		$[2] = checks.ciState;
+		$[3] = checks.prState;
+		$[4] = checks.prUrl;
+		$[5] = t;
+		$[6] = t2;
+	} else t2 = $[6];
+	let t3;
+	if ($[7] !== t1 || $[8] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t1, t2] });
+		$[7] = t1;
+		$[8] = t2;
+		$[9] = t3;
+	} else t3 = $[9];
+	return t3;
+}
+// src/client/pages/result/components/repo-delivery-card.tsx
+function isNoChangeRepo(repo) {
+	return repo.status === "closed" && repo.mergeMethod === "no_changes" || repo.status !== "merged" && !repo.mergeError && !repo.diff.error && !repo.diff.filesChanged && !repo.diff.aheadCommits && !repo.diff.uncommittedChanges && !repo.prUrl && repo.status !== "pending";
+}
+function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, merging, resolving, conflictState, onMerge, onResolveConflict }) {
+	const { t } = useTranslation();
+	const methods = repo.availableMergeMethods.length > 0 ? [
+		"squash",
+		"merge",
+		"pr"
+	].filter((method) => repo.availableMergeMethods.includes(method)) : ["squash", "merge"];
 	const defaultMethod = methods.includes("pr") ? "pr" : methods.includes("squash") ? "squash" : methods[0];
 	const [selectedMethod, setSelectedMethod] = (0, react.useState)(defaultMethod);
-	const [diffExpanded, setDiffExpanded] = (0, react.useState)(false);
 	const effectiveMethod = methods.includes(selectedMethod) ? selectedMethod : defaultMethod;
-	const statusMeta = REPO_STATUS_META$1[repo.status];
 	const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
-	const isNoChanges = repo.status === "closed" && repo.mergeMethod === "no_changes" || !repo.diff.error && repo.diff.filesChanged === 0 && repo.diff.aheadCommits === 0 && !repo.diff.uncommittedChanges && !prUrl && repo.status !== "pending";
+	const isNoChanges = isNoChangeRepo(repo);
 	const canMerge = !isTask && !isNoChanges && !ticketClosed && repo.status !== "merged" && repo.status !== "closed";
 	const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes("pr"));
-	const hasDiffSummary = repo.diff.filesChanged > 0 || repo.diff.aheadCommits > 0;
 	const conflictFiles = conflictState?.conflictFiles ?? [];
 	const errorText = conflictState?.error ?? repo.mergeError;
-	const hasConflictOrError = Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText);
+	const hasConflictOrError = !merging && repo.status !== "merged" && Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: "flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3",
+		className: "flex min-w-0 flex-col gap-3 p-4 text-xs [overflow-wrap:anywhere]",
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-3",
+				className: "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex min-w-0 flex-1 flex-wrap items-center gap-2",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-							width: 14,
-							height: 14,
-							className: "shrink-0 text-(--dsw-alias-label-secondary)"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "text-[13px] font-semibold text-(--dsw-alias-label-primary)",
-							children: repo.repositoryName
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: isPrDelivery ? "info" : "neutral",
-							className: "px-1.5! py-0! text-[10px]! leading-4!",
-							children: t(isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal")
-						}),
-						repo.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)",
-							children: repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: statusMeta.tone,
-							className: "px-1.5! py-0! text-[10px]! leading-4!",
-							children: t(isNoChanges ? "resultPageRepoNoChanges" : statusMeta.label)
-						}),
-						prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-							href: prUrl,
-							target: "_blank",
-							rel: "noopener noreferrer",
-							className: "inline-flex items-center gap-0.5 text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("overviewOpenPr") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 12 })]
-						})
-					]
+					className: "flex min-w-0 flex-[1_1_14rem] flex-col gap-1",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+								width: 15,
+								height: 15,
+								className: "shrink-0"
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-[13px] font-semibold text-(--dsw-alias-label-primary)",
+								children: repo.repositoryName
+							}),
+							!prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal") }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status]) }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo })
+						]
+					}), (repo.branch || repo.baseBranch) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "font-mono text-xs text-(--dsw-alias-label-secondary)",
+						children: [repo.branch, repo.baseBranch].filter(Boolean).join(" → ")
+					})]
 				}), canMerge && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex shrink-0 flex-wrap items-center gap-2",
-					children: [methods.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedControl, {
-						id: `${controlId}-method`,
-						label: t("resultPageMergeRepo"),
+					className: "ml-auto flex min-w-0 flex-wrap items-center gap-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MergeMethodSelect, {
+						scope: repo.repositoryName,
+						methods,
 						value: effectiveMethod,
-						onChange: (value) => setSelectedMethod(value),
-						options: methods.map((method) => ({
-							value: method,
-							label: t(METHOD_LABELS[method])
-						}))
+						disabled: busy,
+						onChange: setSelectedMethod
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 						type: "button",
 						size: "sm",
-						variant: "primary",
-						disabled: merging || resolving,
+						variant: primary && !hasConflictOrError ? "primary" : "outline",
+						disabled: busy,
 						onClick: () => onMerge(repo.repositoryId, effectiveMethod),
 						children: t(merging ? "resultPageMerging" : "resultPageMergeRepo")
 					})]
 				})]
 			}),
-			hasDiffSummary && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-2",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center justify-between gap-2 text-xs",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-(--dsw-alias-label-secondary)",
-						children: [
-							repo.diff.aheadCommits > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageDiffAheadCommits", { count: repo.diff.aheadCommits }) }),
-							repo.diff.filesChanged > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageDiffSummary", { files: repo.diff.filesChanged }) }),
-							(repo.diff.additions > 0 || repo.diff.deletions > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "text-(--dsw-alias-state-success-primary)",
-									children: `+${repo.diff.additions}`
-								}),
-								" ",
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "text-(--dsw-alias-state-error-primary)",
-									children: `-${repo.diff.deletions}`
-								})
-							] })
-						]
-					}), repo.diff.files.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-						type: "button",
-						size: "sm",
-						variant: "ghost",
-						className: "h-6! px-2! text-[11px]!",
-						"aria-expanded": diffExpanded,
-						onClick: () => setDiffExpanded((open) => !open),
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(diffExpanded ? "resultPageDiffCollapse" : "resultPageDiffExpand") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-							size: 12,
-							className: `transition-transform ${diffExpanded ? "rotate-180" : ""}`
-						})]
-					})]
-				}), diffExpanded && repo.diff.files.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-col gap-2",
-					children: [repo.diff.truncated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 text-[11px] text-(--dsw-alias-label-tertiary)",
-						children: t("resultPageDiffTruncated")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-						className: "m-0 flex list-none flex-col gap-1.5 p-0",
-						children: repo.diff.files.map((file) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-							className: "overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-[11px]",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "min-w-0 truncate text-(--dsw-alias-label-primary)",
-									title: file.path,
-									children: file.previousPath ? `${file.previousPath} → ${file.path}` : file.path
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex shrink-0 items-center gap-1.5 tabular-nums",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "neutral",
-										className: "px-1.5! py-0! text-[10px]! leading-4!",
-										children: file.status
-									}), file.binary ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-(--dsw-alias-label-tertiary)",
-										children: t("resultPageDiffBinary")
-									}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "text-(--dsw-alias-state-success-primary)",
-											children: `+${file.additions}`
-										}),
-										" ",
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "text-(--dsw-alias-state-error-primary)",
-											children: `-${file.deletions}`
-										})
-									] })]
-								})]
-							}), file.patch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
-								className: "m-0 max-h-64 overflow-auto border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-2.5 font-mono text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-								children: file.patch
-							})]
-						}, `${file.status}:${file.path}`))
-					})]
-				})]
+			repo.diff.uncommittedChanges && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+				children: t("resultUncommitted")
 			}),
 			hasConflictOrError && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "alert",
-				className: "flex flex-col gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/50 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2.5 text-xs",
+				className: "flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-3 text-[13px] leading-5",
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap items-center justify-between gap-2",
@@ -79240,9 +80058,8 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, merging, resolvi
 						}), !ticketClosed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 							type: "button",
 							size: "sm",
-							variant: "outline",
-							disabled: resolving || merging,
-							className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
+							variant: "primary",
+							disabled: busy,
 							onClick: () => onResolveConflict(repo.repositoryId, conflictFiles, errorText),
 							children: t(resolving ? "resultPageResolvingConflict" : "resultPageResolveConflict")
 						})]
@@ -79252,13 +80069,13 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, merging, resolvi
 						children: t("resultPageConflictDesc")
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 						className: "m-0 flex list-none flex-wrap gap-1.5 p-0",
-						children: conflictFiles.map((file_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
-							className: "rounded-md border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 font-mono text-[11px] text-(--dsw-alias-state-error-primary)",
-							children: file_0
-						}, file_0))
+						children: conflictFiles.map((file) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
+							className: "font-mono text-xs text-(--dsw-alias-label-secondary)",
+							children: file
+						}, file))
 					})] }),
 					errorText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: "m-0 break-all font-mono text-[11px] text-(--dsw-alias-state-error-primary)",
+						className: "m-0 break-all font-mono text-xs text-(--dsw-alias-label-secondary)",
 						children: errorText
 					})
 				]
@@ -79266,201 +80083,538 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, merging, resolvi
 		]
 	});
 }
-// src/client/pages/result/components/timeline-summary.tsx
-const TASK_STATUS_META$1 = {
-	pending: {
-		label: "ticketDetailTimelineTaskPending",
-		tone: "quiet"
-	},
-	active: {
-		label: "ticketDetailTimelineTaskActive",
-		tone: "info"
-	},
-	done: {
-		label: "ticketDetailTimelineTaskDone",
-		tone: "success"
-	},
-	paused: {
-		label: "ticketDetailTimelineTaskPaused",
-		tone: "warning"
-	},
-	blocked: {
-		label: "ticketDetailTimelineTaskBlocked",
-		tone: "danger"
-	},
-	retired: {
-		label: "ticketDetailTimelineTaskRetired",
-		tone: "quiet"
-	}
+// src/client/pages/ticket/detail/components/timeline-panel.tsx
+const TASK_STATUS = {
+	pending: "ticketDetailTimelineTaskPending",
+	active: "ticketDetailTimelineTaskActive",
+	done: "ticketDetailTimelineTaskDone",
+	paused: "ticketDetailTimelineTaskPaused",
+	blocked: "ticketDetailTimelineTaskBlocked",
+	retired: "ticketDetailTimelineTaskRetired"
 };
-function TimelineSummary(t0) {
-	const $ = (0, import_dist.c)(35);
-	const { timeline } = t0;
+const CONTROL_STATUS = {
+	completed: "ticketStatusDone",
+	answered: "ticketControlAnswered",
+	applied: "ticketControlApplied",
+	unavailable: "ticketControlUnavailable",
+	superseded: "ticketControlSuperseded",
+	accepted: "ticketControlAccepted",
+	sending: "ticketControlSending",
+	unknown: "ticketControlUnknown"
+};
+const PRIORITIES = [
+	"P0",
+	"P1",
+	"P2",
+	"P3"
+];
+const REPORT_SECTIONS = [
+	["progress", "ticketDetailTimelineReportProgress"],
+	["uncertainties", "ticketDetailTimelineReportUncertainties"],
+	["userActions", "ticketDetailTimelineReportUserActions"]
+];
+function TimelinePanel(t0) {
+	const $ = (0, import_dist.c)(79);
+	const { ticketId, timeline, closed } = t0;
 	const { t } = useTranslation();
-	if (!timeline || timeline.tasks.length === 0 && timeline.reports.length === 0) return null;
-	const [doneCount, totalCount] = timeline.progress;
+	const client = useQueryClient();
+	const [annotationText, setAnnotationText] = (0, react.useState)("");
+	const [targetTaskId, setTargetTaskId] = (0, react.useState)("");
 	let t1;
+	if ($[0] !== ticketId) {
+		t1 = (body) => postApiSupermeshTicketIdTimeline({ id: encodeURIComponent(ticketId) }, body);
+		$[0] = ticketId;
+		$[1] = t1;
+	} else t1 = $[1];
 	let t2;
+	if ($[2] !== client || $[3] !== ticketId) {
+		t2 = () => {
+			client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) });
+			client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) });
+			client.invalidateQueries({ queryKey: keys.ticket });
+		};
+		$[2] = client;
+		$[3] = ticketId;
+		$[4] = t2;
+	} else t2 = $[4];
 	let t3;
-	let t4;
-	let t5;
-	if ($[0] !== doneCount || $[1] !== t || $[2] !== timeline.reports || $[3] !== timeline.tasks || $[4] !== totalCount) {
-		const latestReport = timeline.reports.at(-1);
-		t4 = "group rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4";
-		let t6;
-		if ($[10] !== t) {
-			t6 = t("resultPageTimelineTitle");
-			$[10] = t;
-			$[11] = t6;
-		} else t6 = $[11];
-		let t7;
-		if ($[12] !== t6) {
-			t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-primary)",
-				children: t6
-			});
-			$[12] = t6;
-			$[13] = t7;
-		} else t7 = $[13];
-		let t8;
-		if ($[14] !== doneCount || $[15] !== t || $[16] !== totalCount) {
-			t8 = totalCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-				tone: "quiet",
-				children: t("ticketBoardTimelineProgress", {
-					done: doneCount,
-					total: totalCount
-				})
-			});
-			$[14] = doneCount;
-			$[15] = t;
-			$[16] = totalCount;
-			$[17] = t8;
-		} else t8 = $[17];
-		let t9;
-		if ($[18] !== t7 || $[19] !== t8) {
-			t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: "flex items-center gap-2",
-				children: [t7, t8]
-			});
-			$[18] = t7;
-			$[19] = t8;
-			$[20] = t9;
-		} else t9 = $[20];
-		let t10;
-		if ($[21] === Symbol.for("react.memo_cache_sentinel")) {
-			t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-				size: 14,
-				className: "shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
-			});
-			$[21] = t10;
-		} else t10 = $[21];
-		if ($[22] !== t9) {
-			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
-				className: "flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-medium text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden",
-				children: [t9, t10]
-			});
-			$[22] = t9;
-			$[23] = t5;
-		} else t5 = $[23];
-		t1 = "mt-3 flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) pt-3 text-xs";
-		if ($[24] !== t || $[25] !== timeline.tasks) {
-			t2 = timeline.tasks.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-				className: "m-0 flex list-none flex-col gap-1.5 p-0",
-				children: timeline.tasks.map((task) => {
-					const meta = TASK_STATUS_META$1[task.status];
-					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-						className: "flex flex-wrap items-center gap-2",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: meta.tone,
-								className: "px-1.5! py-0! text-[10px]! leading-4!",
-								children: t(meta.label)
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "min-w-0 flex-1 text-(--dsw-alias-label-primary)",
-								children: task.title
-							}),
-							task.priority && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "info",
-								className: "px-1! py-0! text-[10px]! leading-4!",
-								children: task.priority
-							})
-						]
-					}, task.id);
-				})
-			});
-			$[24] = t;
-			$[25] = timeline.tasks;
-			$[26] = t2;
-		} else t2 = $[26];
-		t3 = latestReport && (latestReport.summary.progress.length > 0 || latestReport.summary.uncertainties.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3",
-			children: [latestReport.summary.progress.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-col gap-1",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-[11px] font-medium text-(--dsw-alias-label-secondary)",
-					children: t("ticketDetailTimelineReportProgress")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 list-disc pl-4 text-(--dsw-alias-label-primary)",
-					children: latestReport.summary.progress.map(_temp$27)
-				})]
-			}), latestReport.summary.uncertainties.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "mt-2 flex flex-col gap-1",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-[11px] font-medium text-(--dsw-alias-state-warn-primary)",
-					children: t("ticketDetailTimelineReportUncertainties")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 list-disc pl-4 text-(--dsw-alias-label-secondary)",
-					children: latestReport.summary.uncertainties.map(_temp2$19)
-				})]
-			})]
-		});
-		$[0] = doneCount;
-		$[1] = t;
-		$[2] = timeline.reports;
-		$[3] = timeline.tasks;
-		$[4] = totalCount;
+	if ($[5] !== t1 || $[6] !== t2) {
+		t3 = {
+			mutationFn: t1,
+			onSettled: t2
+		};
 		$[5] = t1;
 		$[6] = t2;
 		$[7] = t3;
-		$[8] = t4;
-		$[9] = t5;
-	} else {
-		t1 = $[5];
-		t2 = $[6];
-		t3 = $[7];
-		t4 = $[8];
-		t5 = $[9];
+	} else t3 = $[7];
+	const { mutate, isPending, error } = useMutation(t3);
+	if (!timeline) {
+		let t4;
+		if ($[8] !== t) {
+			t4 = t("ticketDetailTimelineEmpty");
+			$[8] = t;
+			$[9] = t4;
+		} else t4 = $[9];
+		let t5;
+		if ($[10] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				inline: true,
+				title: t4
+			});
+			$[10] = t4;
+			$[11] = t5;
+		} else t5 = $[11];
+		return t5;
 	}
+	let T0;
+	let t10;
+	let t11;
+	let t12;
+	let t13;
+	let t14;
+	let t15;
+	let t4;
+	let t5;
 	let t6;
-	if ($[27] !== t1 || $[28] !== t2 || $[29] !== t3) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t1,
-			children: [t2, t3]
-		});
-		$[27] = t1;
-		$[28] = t2;
-		$[29] = t3;
-		$[30] = t6;
-	} else t6 = $[30];
 	let t7;
-	if ($[31] !== t4 || $[32] !== t5 || $[33] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-			className: t4,
-			children: [t5, t6]
+	let t8;
+	let t9;
+	if ($[12] !== annotationText || $[13] !== closed || $[14] !== error || $[15] !== isPending || $[16] !== mutate || $[17] !== t || $[18] !== targetTaskId || $[19] !== timeline.activeTreeId || $[20] !== timeline.annotations || $[21] !== timeline.available || $[22] !== timeline.error || $[23] !== timeline.progress || $[24] !== timeline.reports || $[25] !== timeline.tasks || $[26] !== timeline.trees) {
+		t15 = Symbol.for("react.early_return_sentinel");
+		bb0: {
+			const tree = timeline.trees.find((item) => item.id === timeline.activeTreeId) ?? timeline.trees.at(-1);
+			const treeId = tree?.id ?? timeline.activeTreeId ?? void 0;
+			const tasks = orderTimelineTasks(tree?.tasks ?? timeline.tasks);
+			const [done, total] = timeline.progress;
+			const interactive = timeline.available && !closed;
+			if (!tasks.length && !total && !timeline.reports.length && !timeline.annotations.length && !treeId && !timeline.error) {
+				const t16 = timeline.available ? "ticketDetailTimelineEmpty" : "ticketDetailTimelineUnavailable";
+				let t17;
+				if ($[40] !== t || $[41] !== t16) {
+					t17 = t(t16);
+					$[40] = t;
+					$[41] = t16;
+					$[42] = t17;
+				} else t17 = $[42];
+				let t18;
+				if ($[43] !== t17) {
+					t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+						inline: true,
+						title: t17
+					});
+					$[43] = t17;
+					$[44] = t18;
+				} else t18 = $[44];
+				t15 = t18;
+				break bb0;
+			}
+			const selectedTask = tasks.find((t16) => {
+				const { task } = t16;
+				return task.id === targetTaskId;
+			})?.task;
+			const missingTarget = Boolean(targetTaskId && !selectedTask);
+			const controls = timeline.annotations.filter(_temp$25);
+			const technical = error?.message || timeline.error || controls.length || isOpaqueIdentifier(tree?.title);
+			T0 = Section;
+			if ($[45] !== t) {
+				t4 = t("ticketDetailTimelineTitle");
+				$[45] = t;
+				$[46] = t4;
+			} else t4 = $[46];
+			if ($[47] !== done || $[48] !== t || $[49] !== total) {
+				t5 = total > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "text-xs font-normal tabular-nums text-(--dsw-alias-label-secondary)",
+					children: t("ticketBoardTimelineProgress", {
+						done,
+						total
+					})
+				});
+				$[47] = done;
+				$[48] = t;
+				$[49] = total;
+				$[50] = t5;
+			} else t5 = $[50];
+			if ($[51] !== done || $[52] !== t || $[53] !== total) {
+				t6 = total > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					role: "progressbar",
+					"aria-label": t("ticketDetailTimelineTitle"),
+					"aria-valuenow": done,
+					"aria-valuemax": total,
+					className: "h-1 w-full overflow-hidden rounded-full bg-(--dsw-alias-border-l3)",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "h-full rounded-full bg-(--dsw-alias-label-primary) transition-[width]",
+						style: { width: `${Math.min(100, done / total * 100)}%` }
+					})
+				});
+				$[51] = done;
+				$[52] = t;
+				$[53] = total;
+				$[54] = t6;
+			} else t6 = $[54];
+			t7 = (tree?.title || interactive && treeId) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center gap-x-2 gap-y-1",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "min-w-0 flex-1 text-[13px] font-medium [overflow-wrap:anywhere]",
+					children: isOpaqueIdentifier(tree?.title) ? t("ticketDetailTimelineTasks") : tree?.title
+				}), interactive && treeId && ["pause", "resume"].map((intent) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					size: "sm",
+					variant: "ghost",
+					disabled: isPending,
+					onClick: () => mutate({
+						action: "control",
+						target: {
+							kind: "tree",
+							treeId
+						},
+						intent
+					}),
+					children: t(intent === "pause" ? "ticketDetailTimelinePause" : "ticketDetailTimelineResume")
+				}, intent))]
+			});
+			if ($[55] !== t || $[56] !== timeline.available) {
+				t8 = !timeline.available && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "status",
+					className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+					children: t("ticketDetailTimelineUnavailable")
+				});
+				$[55] = t;
+				$[56] = timeline.available;
+				$[57] = t8;
+			} else t8 = $[57];
+			if ($[58] !== error || $[59] !== t || $[60] !== timeline.available || $[61] !== timeline.error) {
+				t9 = (error || timeline.available && timeline.error) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "alert",
+					className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+					children: t("commonError")
+				});
+				$[58] = error;
+				$[59] = t;
+				$[60] = timeline.available;
+				$[61] = timeline.error;
+				$[62] = t9;
+			} else t9 = $[62];
+			t10 = tasks.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				"aria-label": t("ticketDetailTimelineTasks"),
+				className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+				children: tasks.map((t17) => {
+					const { task: task_0, depth } = t17;
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+						style: { paddingInlineStart: `${depth * 14}px` },
+						className: "py-2 text-xs leading-5 text-(--dsw-alias-label-secondary) first:pt-0 last:pb-0",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: task_0.status === "blocked" ? "text-(--dsw-alias-state-error-primary)" : void 0,
+									children: t(TASK_STATUS[task_0.status])
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "min-w-0 flex-[1_1_10rem] text-[13px] text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+									children: task_0.title
+								}),
+								task_0.done[1] > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "tabular-nums",
+									children: `${task_0.done[0]}/${task_0.done[1]}`
+								}),
+								interactive ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+									"aria-label": `${task_0.title} · ${t("ticketPriority")}`,
+									className: "max-w-full cursor-pointer border-0 bg-(--dsw-alias-bg-layer-1) text-inherit",
+									value: task_0.priority ?? "",
+									disabled: isPending,
+									onChange: (event) => {
+										const priority = PRIORITIES.find((item_1) => item_1 === event.currentTarget.value) ?? null;
+										mutate({
+											action: "priority",
+											treeId,
+											taskId: task_0.id,
+											priority
+										});
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: "",
+										children: t(task_0.priority ? "ticketDetailTimelinePriorityClear" : "ticketPriority")
+									}), PRIORITIES.map(_temp2$19)]
+								}) : task_0.priority && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: task_0.priority }),
+								interactive && (task_0.status === "active" || task_0.status === "pending" || task_0.status === "paused") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									type: "button",
+									variant: "ghost",
+									size: "sm",
+									disabled: isPending,
+									onClick: () => mutate({
+										action: "control",
+										target: {
+											kind: "task",
+											treeId,
+											taskId: task_0.id
+										},
+										intent: task_0.status === "paused" ? "resume" : "pause"
+									}),
+									children: t(task_0.status === "paused" ? "ticketDetailTimelineResume" : "ticketDetailTimelinePause")
+								})
+							]
+						}), task_0.note && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]",
+							children: task_0.note
+						})]
+					}, task_0.id);
+				})
+			});
+			t11 = interactive && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+				className: "text-xs text-(--dsw-alias-label-secondary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+					className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+					children: t("ticketDetailTimelineAnnotateSubmit")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+					className: "mt-2 flex flex-wrap items-center gap-2",
+					onSubmit: (event_0) => {
+						event_0.preventDefault();
+						const text = annotationText.trim();
+						if (!text || missingTarget || isPending) return;
+						mutate({
+							action: "annotate",
+							target: selectedTask ? {
+								kind: "task",
+								treeId,
+								taskId: selectedTask.id
+							} : {
+								kind: "tree",
+								treeId
+							},
+							text
+						}, { onSuccess: () => setAnnotationText("") });
+					},
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+							"aria-label": t("ticketDetailTimelineTasks"),
+							className: "max-w-full cursor-pointer rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-1.5 text-inherit @min-[440px]:max-w-40",
+							disabled: isPending,
+							value: targetTaskId,
+							onChange: (event_1) => setTargetTaskId(event_1.currentTarget.value),
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: "",
+									children: t("ticketDetailTimelineAnnotateTargetTree")
+								}),
+								missingTarget && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: targetTaskId,
+									disabled: true,
+									children: t("ticketControlUnavailable")
+								}),
+								tasks.map((t18) => {
+									const { task: task_1 } = t18;
+									return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+										value: task_1.id,
+										children: t("ticketDetailTimelineAnnotateTargetTask", { title: task_1.title })
+									}, task_1.id);
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+							value: annotationText,
+							onChange: (event_2) => setAnnotationText(event_2.currentTarget.value),
+							placeholder: t("ticketDetailTimelineAnnotatePlaceholder"),
+							"aria-label": t("ticketDetailTimelineAnnotatePlaceholder"),
+							disabled: isPending,
+							className: "min-w-0 flex-[1_1_12rem]"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "submit",
+							size: "sm",
+							variant: "outline",
+							disabled: isPending || missingTarget || !annotationText.trim(),
+							children: t("ticketDetailTimelineAnnotateSubmit")
+						})
+					]
+				})]
+			});
+			t12 = timeline.annotations.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+				className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
+					className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+					children: [
+						t("ticketDetailTimelineAnnotations"),
+						" ",
+						"·",
+						" ",
+						timeline.annotations.length
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+					className: "m-0 mt-2 flex list-none flex-col gap-3 p-0 [overflow-wrap:anywhere]",
+					children: [...timeline.annotations].reverse().map((t19) => {
+						const { id, text: text_0, target, control, createdAt, reply } = t19;
+						const task_2 = target.kind === "task" ? tasks.find((item_2) => item_2.task.id === target.task)?.task : null;
+						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "whitespace-pre-wrap text-[13px] text-(--dsw-alias-label-primary)",
+								children: control ? [
+									task_2?.title,
+									t(control.action === "pause" ? "ticketDetailTimelinePause" : "ticketDetailTimelineResume"),
+									t(CONTROL_STATUS[control.outcome?.status ?? control.delivery])
+								].filter(Boolean).join(" · ") : text_0
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+								className: "tabular-nums",
+								children: new Date(createdAt).toLocaleString()
+							})]
+						}), reply && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 mt-1 border-l-2 border-(--dsw-alias-border-l3) pl-3 whitespace-pre-wrap",
+							children: reply.text
+						})] }, id);
+					})
+				})]
+			});
+			if ($[63] !== t || $[64] !== timeline.reports) {
+				t13 = timeline.reports.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+					className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
+						className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+						children: [
+							t("ticketDetailTimelineReports"),
+							" ",
+							"·",
+							" ",
+							timeline.reports.length
+						]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+						className: "m-0 mt-3 flex list-none flex-col gap-4 p-0 [overflow-wrap:anywhere]",
+						children: [...timeline.reports].reverse().map((report) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap justify-between gap-x-2 gap-y-1 tabular-nums",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `${new Date(report.start).toLocaleString()} – ${new Date(report.end).toLocaleTimeString()}` }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketToolCount", { count: report.toolCount }) })]
+						}), REPORT_SECTIONS.map((t20) => {
+							const [key, label] = t20;
+							return report.summary[key].length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "mt-1.5",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "font-medium",
+									children: t(label)
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+									className: "m-0 list-disc pl-5 text-[13px] leading-6 text-(--dsw-alias-label-primary)",
+									children: report.summary[key].map(_temp3$12)
+								})]
+							}, key);
+						})] }, report.id))
+					})]
+				});
+				$[63] = t;
+				$[64] = timeline.reports;
+				$[65] = t13;
+			} else t13 = $[65];
+			t14 = Boolean(technical) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+				className: "text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+						className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+						children: t("ticketTechnicalDetails")
+					}),
+					isOpaqueIdentifier(tree?.title) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: tree?.title }),
+					timeline.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: timeline.error }),
+					error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: error.message }),
+					controls.map(_temp4$7)
+				]
+			});
+		}
+		$[12] = annotationText;
+		$[13] = closed;
+		$[14] = error;
+		$[15] = isPending;
+		$[16] = mutate;
+		$[17] = t;
+		$[18] = targetTaskId;
+		$[19] = timeline.activeTreeId;
+		$[20] = timeline.annotations;
+		$[21] = timeline.available;
+		$[22] = timeline.error;
+		$[23] = timeline.progress;
+		$[24] = timeline.reports;
+		$[25] = timeline.tasks;
+		$[26] = timeline.trees;
+		$[27] = T0;
+		$[28] = t10;
+		$[29] = t11;
+		$[30] = t12;
+		$[31] = t13;
+		$[32] = t14;
+		$[33] = t15;
+		$[34] = t4;
+		$[35] = t5;
+		$[36] = t6;
+		$[37] = t7;
+		$[38] = t8;
+		$[39] = t9;
+	} else {
+		T0 = $[27];
+		t10 = $[28];
+		t11 = $[29];
+		t12 = $[30];
+		t13 = $[31];
+		t14 = $[32];
+		t15 = $[33];
+		t4 = $[34];
+		t5 = $[35];
+		t6 = $[36];
+		t7 = $[37];
+		t8 = $[38];
+		t9 = $[39];
+	}
+	if (t15 !== Symbol.for("react.early_return_sentinel")) return t15;
+	let t16;
+	if ($[66] !== T0 || $[67] !== t10 || $[68] !== t11 || $[69] !== t12 || $[70] !== t13 || $[71] !== t14 || $[72] !== t4 || $[73] !== t5 || $[74] !== t6 || $[75] !== t7 || $[76] !== t8 || $[77] !== t9) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
+			title: t4,
+			meta: t5,
+			children: [
+				t6,
+				t7,
+				t8,
+				t9,
+				t10,
+				t11,
+				t12,
+				t13,
+				t14
+			]
 		});
-		$[31] = t4;
-		$[32] = t5;
-		$[33] = t6;
-		$[34] = t7;
-	} else t7 = $[34];
-	return t7;
+		$[66] = T0;
+		$[67] = t10;
+		$[68] = t11;
+		$[69] = t12;
+		$[70] = t13;
+		$[71] = t14;
+		$[72] = t4;
+		$[73] = t5;
+		$[74] = t6;
+		$[75] = t7;
+		$[76] = t8;
+		$[77] = t9;
+		$[78] = t16;
+	} else t16 = $[78];
+	return t16;
 }
-function _temp2$19(line_0, index_0) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line_0 }, index_0);
+function _temp4$7(item_3) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
+		new Date(item_3.createdAt).toLocaleString(),
+		" ",
+		"·",
+		" ",
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [
+			item_3.control?.action,
+			item_3.control?.delivery,
+			item_3.control?.outcome?.status,
+			item_3.text
+		].filter(Boolean).join(" · ") })
+	] }, item_3.id);
 }
-function _temp$27(line, index) {
+function _temp3$12(line, index) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line }, index);
+}
+function _temp2$19(priority_0) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+		value: priority_0,
+		children: priority_0
+	}, priority_0);
+}
+function _temp$25(item_0) {
+	return item_0.control;
 }
 // src/client/pages/result/page.tsx
 function ResultPage() {
@@ -79477,6 +80631,7 @@ function ResultPage() {
 		staleTime: 0,
 		refetchOnMount: "always"
 	});
+	const [active, setView] = (0, react.useState)("overview");
 	const [bulkMethod, setBulkMethod] = (0, react.useState)("squash");
 	const [conflictsByRepo, setConflictsByRepo] = (0, react.useState)({});
 	const [banner, setBanner] = (0, react.useState)(null);
@@ -79490,8 +80645,8 @@ function ResultPage() {
 		client.invalidateQueries({ queryKey: keys.ticket });
 		client.invalidateQueries({ queryKey: keys.ticketCount });
 		if (ticketId) {
-			client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) });
 			client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) });
+			return client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) });
 		}
 	};
 	const mergeMutation = useMutation({
@@ -79537,16 +80692,33 @@ function ResultPage() {
 	const ticketClosed = Boolean(data && (data.status === "done" || data.status === "cancelled"));
 	const canContinueTask = Boolean(data && isTask && data.status === "done");
 	const canReject = Boolean(data && (!ticketClosed || canContinueTask));
-	const unmergedRepos = isTask ? [] : (data?.repositories ?? []).filter((repo) => repo.status !== "merged" && repo.status !== "closed");
+	const unmergedRepos = isTask ? [] : (data?.repositories ?? []).filter((repo) => repo.status !== "merged" && repo.status !== "closed" && !isNoChangeRepo(repo));
 	const hasLocalMergeableRepo = unmergedRepos.some((repo_0) => repo_0.availableMergeMethods.includes("merge") || repo_0.availableMergeMethods.includes("squash"));
-	const inputImages = (data?.media ?? []).filter((item) => item.role === "input" && item.kind === "image" && item.url.startsWith("/api/supermesh/"));
 	const anyBusy = mergeMutation.isPending || rejectMutation.isPending || acceptMutation.isPending || dismissMutation.isPending;
+	const { visuals, artifacts } = getAttachments(data ?? null);
+	const hasIssue = unmergedRepos.some((repo_1) => conflictsByRepo[repo_1.repositoryId] || repo_1.mergeError);
+	const attachmentCount = visuals.length;
+	const views = [
+		{
+			id: "overview",
+			label: t("resultOverviewTab")
+		},
+		{
+			id: "attachments",
+			label: t("resultAttachmentsTab"),
+			count: attachmentCount || void 0
+		},
+		{
+			id: "process",
+			label: t("resultProcessTab")
+		}
+	];
 	const applyMergeOutcome = (outcome) => {
 		const nextConflicts = {};
-		for (const item_0 of outcome.results) if (!item_0.ok) nextConflicts[item_0.repositoryId] = {
-			conflict: item_0.conflict,
-			conflictFiles: item_0.conflictFiles,
-			error: item_0.error
+		for (const item of outcome.results) if (!item.ok) nextConflicts[item.repositoryId] = {
+			conflict: item.conflict,
+			conflictFiles: item.conflictFiles,
+			error: item.error
 		};
 		setConflictsByRepo((current) => ({
 			...current,
@@ -79557,49 +80729,35 @@ function ResultPage() {
 			text: t("resultPageMergedSuccess")
 		});
 		else {
-			const hasConflict = outcome.results.some((item_1) => item_1.conflict);
-			const firstError = outcome.results.find((item_2) => !item_2.ok)?.error;
+			const hasConflict = outcome.results.some((item_0) => item_0.conflict);
+			const firstError = outcome.results.find((item_1) => !item_1.ok)?.error;
 			setBanner({
 				tone: "error",
-				text: hasConflict ? t("actionCenterMergeConflictNotice") : firstError ?? t("commonError")
+				text: hasConflict ? t("resultPageConflictTitle") : firstError ?? t("commonError")
 			});
 		}
 	};
-	const handleMergeAll = async () => {
+	const handleMerge = async (repositoryId, method) => {
 		if (!ticketId) return;
 		setBanner(null);
-		setMergingRepoId("__all__");
-		try {
-			const outcome_0 = await mergeMutation.mutateAsync(hasLocalMergeableRepo ? { method: bulkMethod } : {});
-			applyMergeOutcome(outcome_0);
-		} catch (reason) {
-			setBanner({
-				tone: "error",
-				text: reason instanceof Error ? reason.message : t("commonError")
-			});
-		} finally {
-			setMergingRepoId(null);
-		}
-	};
-	const handleMergeSingle = async (repositoryId, method) => {
-		if (!ticketId) return;
-		setBanner(null);
-		setMergingRepoId(repositoryId);
+		setMergingRepoId(repositoryId ?? "__all__");
 		setConflictsByRepo((current_0) => {
+			if (!repositoryId) return {};
 			const next = { ...current_0 };
 			delete next[repositoryId];
 			return next;
 		});
 		try {
-			const outcome_1 = await mergeMutation.mutateAsync({
+			const input_1 = repositoryId ? {
 				repositoryId,
 				method
-			});
-			applyMergeOutcome(outcome_1);
-		} catch (reason_0) {
+			} : hasLocalMergeableRepo ? { method: bulkMethod } : {};
+			const outcome_0 = await mergeMutation.mutateAsync(input_1);
+			applyMergeOutcome(outcome_0);
+		} catch (reason) {
 			setBanner({
 				tone: "error",
-				text: reason_0 instanceof Error ? reason_0.message : t("commonError")
+				text: reason instanceof Error ? reason.message : t("commonError")
 			});
 		} finally {
 			setMergingRepoId(null);
@@ -79620,15 +80778,19 @@ function ResultPage() {
 				repositoryIds: [repositoryId_0],
 				feedback: feedbackLines.join("\n")
 			});
+			setBanner({
+				tone: "success",
+				text: t("resultPageFeedbackSent")
+			});
 			setConflictsByRepo((current_1) => {
 				const next_0 = { ...current_1 };
 				delete next_0[repositoryId_0];
 				return next_0;
 			});
-		} catch (reason_1) {
+		} catch (reason_0) {
 			setBanner({
 				tone: "error",
-				text: reason_1 instanceof Error ? reason_1.message : t("commonError")
+				text: reason_0 instanceof Error ? reason_0.message : t("commonError")
 			});
 		} finally {
 			setResolvingRepoId(null);
@@ -79640,12 +80802,17 @@ function ResultPage() {
 		setBanner(null);
 		try {
 			await rejectMutation.mutateAsync({ feedback: trimmed });
+			setBanner({
+				tone: "success",
+				text: t("resultPageFeedbackSent")
+			});
+			setConflictsByRepo({});
 			setRejectFeedback("");
 			setRejectOpen(false);
-		} catch (reason_2) {
+		} catch (reason_1) {
 			setBanner({
 				tone: "error",
-				text: reason_2 instanceof Error ? reason_2.message : t("commonError")
+				text: reason_1 instanceof Error ? reason_1.message : t("commonError")
 			});
 		}
 	};
@@ -79654,10 +80821,10 @@ function ResultPage() {
 		setBanner(null);
 		try {
 			await acceptMutation.mutateAsync();
-		} catch (reason_3) {
+		} catch (reason_2) {
 			setBanner({
 				tone: "error",
-				text: reason_3 instanceof Error ? reason_3.message : t("commonError")
+				text: reason_2 instanceof Error ? reason_2.message : t("commonError")
 			});
 		}
 	};
@@ -79667,10 +80834,10 @@ function ResultPage() {
 		try {
 			await dismissMutation.mutateAsync();
 			setDismissModalOpen(false);
-		} catch (reason_4) {
+		} catch (reason_3) {
 			setBanner({
 				tone: "error",
-				text: reason_4 instanceof Error ? reason_4.message : t("commonError")
+				text: reason_3 instanceof Error ? reason_3.message : t("commonError")
 			});
 		}
 	};
@@ -79683,36 +80850,27 @@ function ResultPage() {
 				tone: "success",
 				text: t("resultPageExportSuccess")
 			});
-		} catch (reason_5) {
+		} catch (reason_4) {
 			setBanner({
 				tone: "error",
-				text: reason_5 instanceof Error ? reason_5.message : t("commonError")
+				text: reason_4 instanceof Error ? reason_4.message : t("commonError")
 			});
 		}
 	};
-	const summaryMarkdown = data?.resultSummary?.trim() || data?.latestWorkerReport?.trim() || "";
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 		className: "@container flex min-w-0 flex-col gap-5 pb-10",
 		"aria-label": t("resultPageTitle"),
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-2",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					variant: "ghost",
-					size: "sm",
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
-						width: 16,
-						height: 16
-					}),
-					onClick: () => go(returnTo),
-					children: t("resultPageBack")
-				}), ticketId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					variant: "outline",
-					size: "sm",
-					onClick: () => openTicket(ticketId),
-					children: t("resultPageOpenDetail")
-				})]
-			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				variant: "ghost",
+				size: "sm",
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+					width: 16,
+					height: 16
+				}),
+				onClick: () => go(returnTo),
+				children: t("resultPageBack")
+			}) }),
 			resultQuery.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				role: "status",
 				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
@@ -79732,122 +80890,99 @@ function ResultPage() {
 				})
 			}),
 			data && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-					className: "flex flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex min-w-0 flex-col gap-3",
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-start justify-between gap-4",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "min-w-0 flex-1",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "mb-1.5 flex flex-wrap items-center gap-2",
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
-											children: data.ticketId
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "outline",
-											children: data.projectName
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: TICKET_STATUS_META[data.status].tone,
-											children: t(TICKET_STATUS_META[data.status].label)
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: TICKET_DELIVERY_MODE_META[data.deliveryMode].tone,
-											children: t(TICKET_DELIVERY_MODE_META[data.deliveryMode].label)
-										})
-									]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-									className: "m-0 text-lg leading-7 font-semibold text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-									children: data.title
-								})]
-							}), (!ticketClosed || canContinueTask) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center gap-2",
-								children: [
-									!ticketClosed && !isTask && unmergedRepos.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [hasLocalMergeableRepo && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedControl, {
-										id: `${controlId}-bulk-method`,
-										label: t("resultPageMergeAll"),
-										value: bulkMethod,
-										onChange: (value) => setBulkMethod(value),
-										options: [{
-											value: "squash",
-											label: t("resultPageMergeMethodSquash")
-										}, {
-											value: "merge",
-											label: t("resultPageMergeMethodMerge")
-										}]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "primary",
-										disabled: anyBusy,
-										onClick: () => void handleMergeAll(),
-										children: t(mergingRepoId === "__all__" ? "resultPageMerging" : "resultPageMergeAll")
-									})] }),
-									!ticketClosed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: unmergedRepos.length === 0 ? "primary" : "outline",
-										disabled: anyBusy,
-										onClick: () => void handleAccept(),
-										children: t(acceptMutation.isPending ? "resultPageAccepting" : "resultPageAcceptComplete")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "outline",
-										disabled: anyBusy,
-										onClick: () => setRejectOpen((open) => !open),
-										children: t(isTask ? "resultPageContinueWorkButton" : "resultPageRejectButton")
-									}),
-									!ticketClosed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "outline",
-										disabled: anyBusy,
-										className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
-										onClick: () => setDismissModalOpen(true),
-										children: t("resultPageDismissButton")
-									})
-								]
-							})]
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(TicketHeader, {
+							ticketId: data.ticketId,
+							ticket: data,
+							pr: data.prUrl ? data : data.repositories.find((repo_2) => repo_2.prUrl) ?? data,
+							sessionId: data.latestWorkerId,
+							actions: ticketClosed || rejectOpen ? [] : [
+								...unmergedRepos.length > 0 && active !== "overview" ? [{
+									id: "review",
+									label: t(hasIssue ? "resultReviewConflict" : "resultReviewRepos"),
+									run: () => setView("overview")
+								}] : [],
+								...unmergedRepos.length > 0 ? [{
+									id: "accept",
+									label: t(acceptMutation.isPending ? "resultPageAccepting" : "resultPageAcceptComplete"),
+									disabled: anyBusy,
+									run: handleAccept
+								}] : [],
+								{
+									id: "cancel",
+									label: t("resultPageDismissButton"),
+									disabled: anyBusy,
+									danger: true,
+									run: () => setDismissModalOpen(true)
+								}
+							],
+							children: [
+								data.ciState && !data.repositories.some((repo_3) => repo_3.ciState) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: {
+									prUrl: null,
+									prState: null,
+									ciState: data.ciState
+								} }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: ticketClosed && !canContinueTask ? "primary" : "outline",
+									size: "sm",
+									onClick: () => openTicket(data.ticketId),
+									children: t("resultPageOpenDetail")
+								}),
+								canReject && !rejectOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [!ticketClosed && unmergedRepos.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									type: "button",
+									size: "sm",
+									variant: "primary",
+									disabled: anyBusy,
+									onClick: () => void handleAccept(),
+									children: t(acceptMutation.isPending ? "resultPageAccepting" : "resultPageAcceptComplete")
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									type: "button",
+									size: "sm",
+									variant: canContinueTask ? "primary" : "outline",
+									"aria-expanded": rejectOpen,
+									disabled: anyBusy,
+									onClick: () => {
+										setBanner(null);
+										setRejectOpen(true);
+									},
+									children: t(isTask ? "resultPageContinueWorkButton" : "resultPageRejectButton")
+								})] })
+							]
 						}),
-						data.status === "done" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						canContinueTask && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 							role: "status",
-							className: "m-0 rounded-xl border border-(--dsw-alias-state-success-primary)/40 bg-(--dsw-alias-state-success-primary)/8 px-3.5 py-2 text-xs text-(--dsw-alias-state-success-primary)",
-							children: t(isTask ? "resultPageTaskDoneBanner" : "resultPageTicketDoneBanner")
-						}),
-						data.status === "cancelled" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							role: "status",
-							className: "m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/50 px-3.5 py-2 text-xs text-(--dsw-alias-label-secondary)",
-							children: t("resultPageTicketCancelledBanner")
+							className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("resultPageTaskDoneBanner")
 						}),
 						banner && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 							role: banner.tone === "error" ? "alert" : "status",
-							className: `m-0 rounded-xl border px-3.5 py-2 text-xs ${banner.tone === "error" ? "border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 text-(--dsw-alias-state-error-primary)" : "border-(--dsw-alias-state-success-primary)/40 bg-(--dsw-alias-state-success-primary)/8 text-(--dsw-alias-state-success-primary)"}`,
+							className: `m-0 text-[13px] [overflow-wrap:anywhere] ${banner.tone === "error" ? "text-(--dsw-alias-state-error-primary)" : "text-(--dsw-alias-label-primary)"}`,
 							children: banner.text
 						}),
 						rejectOpen && canReject && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-							className: "flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/50 p-3.5",
+							className: "flex min-w-0 flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
 							onSubmit: (event) => {
 								event.preventDefault();
 								handleRejectSubmit();
 							},
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
+									htmlFor: `${controlId}-feedback`,
+									className: "text-sm font-medium text-(--dsw-alias-label-primary)",
 									children: t(isTask ? "resultPageContinueWorkTitle" : "resultPageRejectTitle")
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
-									rows: 3,
+									id: `${controlId}-feedback`,
+									rows: 4,
+									autoFocus: true,
 									required: true,
 									value: rejectFeedback,
-									disabled: rejectMutation.isPending,
+									disabled: anyBusy,
 									placeholder: t(isTask ? "resultPageContinueWorkPlaceholder" : "resultPageRejectPlaceholder"),
 									onChange: (event_0) => setRejectFeedback(event_0.currentTarget.value),
-									className: "w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+									className: "box-border w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2 font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 									className: "flex items-center justify-end gap-2",
@@ -79855,101 +80990,124 @@ function ResultPage() {
 										type: "button",
 										size: "sm",
 										variant: "ghost",
-										disabled: rejectMutation.isPending,
+										disabled: anyBusy,
 										onClick: () => setRejectOpen(false),
-										children: t("commonCancel")
+										children: t("commonCollapse")
 									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 										type: "submit",
 										size: "sm",
 										variant: "primary",
-										disabled: rejectMutation.isPending || !rejectFeedback.trim(),
-										children: t(rejectMutation.isPending ? "resultPageRejecting" : isTask ? "resultPageContinueWorkButton" : "resultPageRejectSubmit")
+										disabled: anyBusy || !rejectFeedback.trim(),
+										children: t(rejectMutation.isPending ? "resultPageRejecting" : isTask ? "resultPageContinueSubmit" : "resultPageRejectSubmit")
 									})]
 								})
 							]
 						})
 					]
 				}),
-				inputImages.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-					className: "flex flex-col gap-2.5 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
-					"aria-label": t("resultPageInputMediaTitle"),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-2",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-							className: "m-0 text-xs font-semibold text-(--dsw-alias-label-secondary)",
-							children: t("resultPageInputMediaTitle")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: "quiet",
-							className: "px-1.5! py-0! text-[10px]! leading-4!",
-							children: inputImages.length
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: "flex flex-wrap gap-2.5",
-						children: inputImages.map((media) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-							href: media.url,
-							target: "_blank",
-							rel: "noopener noreferrer",
-							className: "group flex w-40 flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 no-underline transition-colors hover:border-(--dsw-alias-state-business-primary)",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-								src: media.url,
-								alt: media.caption || media.name,
-								loading: "lazy",
-								className: "h-24 w-full object-cover"
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "truncate border-t border-(--dsw-alias-border-l3) px-2 py-1 text-[11px] text-(--dsw-alias-label-secondary)",
-								children: media.caption || media.name
-							})]
-						}, media.id))
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-(--dsw-alias-border-l3)",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						role: "tablist",
+						"aria-label": t("resultPageTitle"),
+						className: "flex min-w-0 flex-wrap gap-x-5",
+						children: views.map((item_2, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							id: `${controlId}-${item_2.id}`,
+							type: "button",
+							role: "tab",
+							"aria-selected": item_2.id === active,
+							"aria-controls": `${controlId}-panel`,
+							tabIndex: item_2.id === active ? 0 : -1,
+							onClick: () => setView(item_2.id),
+							onKeyDown: (event_1) => {
+								const next_1 = {
+									ArrowRight: index + 1,
+									ArrowLeft: index - 1,
+									Home: 0,
+									End: views.length - 1
+								}[event_1.key];
+								if (next_1 === void 0) return;
+								event_1.preventDefault();
+								const target = views[(next_1 + views.length) % views.length];
+								setView(target.id);
+								event_1.currentTarget.ownerDocument.getElementById(`${controlId}-${target.id}`)?.focus();
+							},
+							className: "flex cursor-pointer items-center gap-1.5 border-0 border-b-2 border-transparent bg-transparent px-0 py-2.5 text-[13px] text-(--dsw-alias-label-secondary) hover:text-(--dsw-alias-label-primary) aria-selected:border-(--dsw-alias-label-primary) aria-selected:font-semibold aria-selected:text-(--dsw-alias-label-primary)",
+							children: [
+								item_2.label,
+								item_2.count && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
+									children: item_2.count
+								}),
+								item_2.id === "overview" && active !== "overview" && hasIssue && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-xs text-(--dsw-alias-state-error-primary)",
+									children: t("resultPageMergeErrorTitle")
+								})
+							]
+						}, item_2.id))
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ExportActions, {
+						deliverables: data.deliverables,
+						exporting: exportMutation.isPending,
+						onExport: () => void handleExport()
 					})]
 				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeliverableShowcase, {
-					deliverables: data.deliverables,
-					summaryMarkdown,
-					markdownLabels,
-					exporting: exportMutation.isPending,
-					onExport: () => void handleExport()
-				}),
-				data.repositories.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-					className: "rounded-xl border border-dashed border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs text-(--dsw-alias-label-secondary)",
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					role: "tabpanel",
+					id: `${controlId}-panel`,
+					"aria-labelledby": `${controlId}-${active}`,
+					className: "min-w-0",
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "font-medium text-(--dsw-alias-label-primary)",
-							children: t("resultPageNoReposTitle")
+						active === "overview" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeliveryOverview, {
+							data,
+							labels: markdownLabels,
+							reports: artifacts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArtifactList, {
+								artifacts,
+								markdownLabels
+							}),
+							children: data.repositories.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+								className: "@container min-w-0 divide-y divide-(--dsw-alias-border-l3) rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
+								"aria-label": t("resultPageReposTitle"),
+								children: [data.repositories.map((repo_4) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepoDeliveryCard, {
+									repo: repo_4,
+									isTask,
+									ticketClosed,
+									busy: anyBusy,
+									primary: !hasIssue && unmergedRepos.length === 1,
+									merging: mergeMutation.isPending && (mergingRepoId === repo_4.repositoryId || mergingRepoId === "__all__"),
+									resolving: rejectMutation.isPending && resolvingRepoId === repo_4.repositoryId,
+									conflictState: conflictsByRepo[repo_4.repositoryId],
+									onMerge: (repositoryId_1, method_0) => void handleMerge(repositoryId_1, method_0),
+									onResolveConflict: (repositoryId_2, files, err) => void handleResolveConflict(repositoryId_2, files, err)
+								}, repo_4.repositoryId)), !ticketClosed && unmergedRepos.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-0 flex-wrap items-center justify-end gap-2 px-4 py-3",
+									children: [hasLocalMergeableRepo && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MergeMethodSelect, {
+										scope: t("resultPageMergeAll"),
+										methods: ["squash", "merge"],
+										value: bulkMethod,
+										disabled: anyBusy,
+										onChange: setBulkMethod
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: hasIssue ? "outline" : "primary",
+										disabled: anyBusy,
+										onClick: () => void handleMerge(),
+										children: t(mergingRepoId === "__all__" ? "resultPageMerging" : "resultPageMergeAll")
+									})]
+								})]
+							})
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "mx-1.5 text-(--dsw-alias-label-tertiary)",
-							children: "·"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageNoReposDesc") })
+						active === "attachments" && (attachmentCount > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeliverableShowcase, { visuals }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+							inline: true,
+							title: t("resultAttachmentsEmpty")
+						})),
+						active === "process" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TimelinePanel, {
+							ticketId: data.ticketId,
+							timeline: data.timeline,
+							closed: true
+						})
 					]
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-					className: "flex flex-col gap-2",
-					"aria-label": t("resultPageReposTitle"),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-2 px-0.5",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-							className: "m-0 text-xs font-semibold text-(--dsw-alias-label-secondary)",
-							children: t("resultPageReposTitle")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: "quiet",
-							className: "px-1.5! py-0! text-[10px]! leading-4!",
-							children: data.repositories.length
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: "flex flex-col gap-2",
-						children: data.repositories.map((repo_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepoDeliveryCard, {
-							repo: repo_1,
-							isTask,
-							ticketClosed,
-							merging: mergeMutation.isPending && (mergingRepoId === repo_1.repositoryId || mergingRepoId === "__all__"),
-							resolving: rejectMutation.isPending && resolvingRepoId === repo_1.repositoryId,
-							conflictState: conflictsByRepo[repo_1.repositoryId],
-							onMerge: (repositoryId_1, method_0) => void handleMergeSingle(repositoryId_1, method_0),
-							onResolveConflict: (repositoryId_2, files, err) => void handleResolveConflict(repositoryId_2, files, err)
-						}, repo_1.repositoryId))
-					})]
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TimelineSummary, { timeline: data.timeline })
+				})
 			] }),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 				open: dismissModalOpen,
@@ -80736,7 +81894,7 @@ function ProjectCard(t0) {
 			repo.name,
 			repo.slug,
 			repo.directory,
-			...groups.map(_temp$26)
+			...groups.map(_temp$24)
 		].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
 	}) : [];
 	let t6;
@@ -81271,7 +82429,7 @@ function _temp2$18(t0) {
 		label: repo_0.name
 	};
 }
-function _temp$26(group) {
+function _temp$24(group) {
 	return group.name;
 }
 // src/client/pages/project/components/project-modal.tsx
@@ -81366,7 +82524,7 @@ function ProjectModal(t0) {
 	} else t7 = $[21];
 	let t8;
 	if ($[22] !== mainAgents || $[23] !== t7) {
-		t8 = [t7, ...mainAgents.map(_temp$25)];
+		t8 = [t7, ...mainAgents.map(_temp$23)];
 		$[22] = mainAgents;
 		$[23] = t7;
 		$[24] = t8;
@@ -81759,7 +82917,7 @@ function ProjectModal(t0) {
 function _temp2$17(open_0) {
 	return !open_0;
 }
-function _temp$25(agent) {
+function _temp$23(agent) {
 	return {
 		id: agent.id,
 		label: agent.name
@@ -81774,7 +82932,7 @@ function Project() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.project,
-			queryFn: _temp$24
+			queryFn: _temp$22
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -82404,7 +83562,7 @@ function _temp3$10() {
 function _temp2$16() {
 	return getApiSupermeshChannel();
 }
-function _temp$24() {
+function _temp$22() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/setting/components/preset-select.tsx
@@ -82636,7 +83794,7 @@ function CompactSelect(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp$23);
+		t1 = options.map(_temp$21);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -82733,7 +83891,7 @@ function CompactSelect(t0) {
 function _temp2$15(prev) {
 	return !prev;
 }
-function _temp$23(opt) {
+function _temp$21(opt) {
 	return {
 		id: opt.id,
 		label: opt.label
@@ -83325,7 +84483,7 @@ function AdministratorsSetting(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.administrator,
-			queryFn: _temp$22
+			queryFn: _temp$20
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -83660,10 +84818,13 @@ function AdministratorsSetting(t0) {
 					children: t("settingChannelAdministratorsSaveFailed")
 				})
 			] }),
-			(channel === "qq" || channel === "feishu") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatAdminBind, {
-				channelId: channel,
-				disabled: disabled || save.isPending
-			}, channel)
+			(channel === "qq" || channel === "feishu") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "mt-2 min-w-0",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatAdminBind, {
+					channelId: channel,
+					disabled: disabled || save.isPending
+				}, channel)
+			})
 		] });
 		$[57] = administrators;
 		$[58] = channel;
@@ -83720,7 +84881,7 @@ function _temp2$14(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChatMember({ channel: "qq" }, { signal });
 }
-function _temp$22() {
+function _temp$20() {
 	return getApiSupermeshAdministrator();
 }
 // src/client/pages/setting/components/general.tsx
@@ -83747,7 +84908,7 @@ function General(t0) {
 	let names;
 	let t1;
 	if ($[0] !== value.administrators) {
-		names = value.administrators.map(_temp$21).filter(Boolean);
+		names = value.administrators.map(_temp$19).filter(Boolean);
 		t1 = names.length <= 100 && names.every(isValidAdministrator);
 		$[0] = value.administrators;
 		$[1] = names;
@@ -84337,7 +85498,7 @@ function General(t0) {
 function _temp2$13(open) {
 	return !open;
 }
-function _temp$21(name) {
+function _temp$19(name) {
 	return name.trim();
 }
 // src/client/pages/setting/components/main-agent-memory.tsx
@@ -84359,64 +85520,36 @@ const MEMORY_SECTIONS = [
 		label: "settingMainAgentMemorySectionDecisions"
 	}
 ];
-function MainAgentMemorySummary(t0) {
-	const $ = (0, import_dist.c)(117);
-	const { mainAgentId, agentName } = t0;
+function MainAgentMemory(t0) {
+	const $ = (0, import_dist.c)(79);
+	const { mainAgentId, agentName, open, onClose, memory, memoryError } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const baseId = (0, react.useId)();
 	let t1;
 	if ($[0] !== mainAgentId) {
-		t1 = keys.mainAgentMemory(mainAgentId);
+		t1 = (body) => putApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(mainAgentId) }, body);
 		$[0] = mainAgentId;
 		$[1] = t1;
 	} else t1 = $[1];
 	let t2;
-	if ($[2] !== mainAgentId) {
-		t2 = (t3) => {
-			const { signal } = t3;
-			return getApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(mainAgentId) }, { signal });
-		};
-		$[2] = mainAgentId;
-		$[3] = t2;
-	} else t2 = $[3];
+	if ($[2] !== client || $[3] !== mainAgentId) {
+		t2 = () => client.invalidateQueries({ queryKey: keys.mainAgentMemory(mainAgentId) });
+		$[2] = client;
+		$[3] = mainAgentId;
+		$[4] = t2;
+	} else t2 = $[4];
 	let t3;
-	if ($[4] !== t1 || $[5] !== t2) {
+	if ($[5] !== t1 || $[6] !== t2) {
 		t3 = {
-			queryKey: t1,
-			queryFn: t2,
-			staleTime: 0
+			mutationFn: t1,
+			onSettled: t2
 		};
-		$[4] = t1;
-		$[5] = t2;
-		$[6] = t3;
-	} else t3 = $[6];
-	const memory = useQuery(t3);
-	let t4;
-	if ($[7] !== mainAgentId) {
-		t4 = (body) => putApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(mainAgentId) }, body);
-		$[7] = mainAgentId;
-		$[8] = t4;
-	} else t4 = $[8];
-	let t5;
-	if ($[9] !== client || $[10] !== mainAgentId) {
-		t5 = () => client.invalidateQueries({ queryKey: keys.mainAgentMemory(mainAgentId) });
-		$[9] = client;
-		$[10] = mainAgentId;
-		$[11] = t5;
-	} else t5 = $[11];
-	let t6;
-	if ($[12] !== t4 || $[13] !== t5) {
-		t6 = {
-			mutationFn: t4,
-			onSettled: t5
-		};
-		$[12] = t4;
-		$[13] = t5;
-		$[14] = t6;
-	} else t6 = $[14];
-	const updateMemory = useMutation(t6);
-	const [open, setOpen] = (0, react.useState)(false);
+		$[5] = t1;
+		$[6] = t2;
+		$[7] = t3;
+	} else t3 = $[7];
+	const updateMemory = useMutation(t3);
 	const [section, setSection] = (0, react.useState)("facts");
 	const [content, setContent] = (0, react.useState)("");
 	const [rawMode, setRawMode] = (0, react.useState)(false);
@@ -84426,35 +85559,20 @@ function MainAgentMemorySummary(t0) {
 	const [maxEntriesDraft, setMaxEntriesDraft] = (0, react.useState)("");
 	const [maxEntryDraft, setMaxEntryDraft] = (0, react.useState)("");
 	const [error, setError] = (0, react.useState)(null);
-	const quota = memory.data?.quota;
-	let t7;
-	if ($[15] !== memory.data?.entries) {
-		t7 = memory.data?.entries ?? [];
-		$[15] = memory.data?.entries;
-		$[16] = t7;
-	} else t7 = $[16];
-	const entries = t7;
-	const markdown = memory.data?.markdown ?? "";
-	const limitsSource = memory.data?.limitsSource ?? "global";
+	const quota = memory?.quota;
+	let t4;
+	if ($[8] !== memory?.entries) {
+		t4 = memory?.entries ?? [];
+		$[8] = memory?.entries;
+		$[9] = t4;
+	} else t4 = $[9];
+	const entries = t4;
+	const markdown = memory?.markdown ?? "";
+	const limitsSource = memory?.limitsSource ?? "global";
 	const effectiveRaw = rawDraft ?? markdown;
-	let t8;
-	if ($[17] !== quota) {
-		t8 = () => {
-			setError(null);
-			if (quota) {
-				setMaxTotalDraft(String(quota.maxTotalChars));
-				setMaxEntriesDraft(String(quota.maxEntries));
-				setMaxEntryDraft(String(quota.maxEntryChars));
-			}
-			setOpen(true);
-		};
-		$[17] = quota;
-		$[18] = t8;
-	} else t8 = $[18];
-	const openModal = t8;
-	let t9;
-	if ($[19] !== content || $[20] !== section || $[21] !== t || $[22] !== updateMemory) {
-		t9 = () => {
+	let t5;
+	if ($[10] !== content || $[11] !== section || $[12] !== t || $[13] !== updateMemory) {
+		t5 = () => {
 			const trimmed = content.trim();
 			if (!trimmed || updateMemory.isPending) return;
 			setError(null);
@@ -84469,16 +85587,16 @@ function MainAgentMemorySummary(t0) {
 				onError: (err) => setError(err instanceof Error ? err.message : t("settingSaveFailed"))
 			});
 		};
-		$[19] = content;
-		$[20] = section;
-		$[21] = t;
-		$[22] = updateMemory;
-		$[23] = t9;
-	} else t9 = $[23];
-	const handleAdd = t9;
-	let t10;
-	if ($[24] !== t || $[25] !== updateMemory) {
-		t10 = (entryId) => {
+		$[10] = content;
+		$[11] = section;
+		$[12] = t;
+		$[13] = updateMemory;
+		$[14] = t5;
+	} else t5 = $[14];
+	const handleAdd = t5;
+	let t6;
+	if ($[15] !== t || $[16] !== updateMemory) {
+		t6 = (entryId) => {
 			if (updateMemory.isPending) return;
 			setError(null);
 			updateMemory.mutate({ deleteId: entryId }, {
@@ -84486,14 +85604,14 @@ function MainAgentMemorySummary(t0) {
 				onError: (err_0) => setError(err_0 instanceof Error ? err_0.message : t("settingSaveFailed"))
 			});
 		};
-		$[24] = t;
-		$[25] = updateMemory;
-		$[26] = t10;
-	} else t10 = $[26];
-	const handleDelete = t10;
-	let t11;
-	if ($[27] !== effectiveRaw || $[28] !== t || $[29] !== updateMemory) {
-		t11 = () => {
+		$[15] = t;
+		$[16] = updateMemory;
+		$[17] = t6;
+	} else t6 = $[17];
+	const handleDelete = t6;
+	let t7;
+	if ($[18] !== effectiveRaw || $[19] !== t || $[20] !== updateMemory) {
+		t7 = () => {
 			if (updateMemory.isPending) return;
 			setError(null);
 			updateMemory.mutate({ markdown: effectiveRaw }, {
@@ -84501,15 +85619,15 @@ function MainAgentMemorySummary(t0) {
 				onError: (err_1) => setError(err_1 instanceof Error ? err_1.message : t("settingSaveFailed"))
 			});
 		};
-		$[27] = effectiveRaw;
-		$[28] = t;
-		$[29] = updateMemory;
-		$[30] = t11;
-	} else t11 = $[30];
-	const handleSaveRaw = t11;
-	let t12;
-	if ($[31] !== maxEntriesDraft || $[32] !== maxEntryDraft || $[33] !== maxTotalDraft || $[34] !== t || $[35] !== updateMemory) {
-		t12 = () => {
+		$[18] = effectiveRaw;
+		$[19] = t;
+		$[20] = updateMemory;
+		$[21] = t7;
+	} else t7 = $[21];
+	const handleSaveRaw = t7;
+	let t8;
+	if ($[22] !== maxEntriesDraft || $[23] !== maxEntryDraft || $[24] !== maxTotalDraft || $[25] !== t || $[26] !== updateMemory) {
+		t8 = () => {
 			if (updateMemory.isPending) return;
 			setError(null);
 			updateMemory.mutate({ limits: {
@@ -84521,17 +85639,17 @@ function MainAgentMemorySummary(t0) {
 				onError: (err_2) => setError(err_2 instanceof Error ? err_2.message : t("settingSaveFailed"))
 			});
 		};
-		$[31] = maxEntriesDraft;
-		$[32] = maxEntryDraft;
-		$[33] = maxTotalDraft;
-		$[34] = t;
-		$[35] = updateMemory;
-		$[36] = t12;
-	} else t12 = $[36];
-	const handleSaveLimits = t12;
-	let t13;
-	if ($[37] !== t || $[38] !== updateMemory) {
-		t13 = () => {
+		$[22] = maxEntriesDraft;
+		$[23] = maxEntryDraft;
+		$[24] = maxTotalDraft;
+		$[25] = t;
+		$[26] = updateMemory;
+		$[27] = t8;
+	} else t8 = $[27];
+	const handleSaveLimits = t8;
+	let t9;
+	if ($[28] !== t || $[29] !== updateMemory) {
+		t9 = () => {
 			if (updateMemory.isPending) return;
 			setError(null);
 			updateMemory.mutate({ limits: null }, {
@@ -84544,177 +85662,68 @@ function MainAgentMemorySummary(t0) {
 				onError: (err_3) => setError(err_3 instanceof Error ? err_3.message : t("settingSaveFailed"))
 			});
 		};
-		$[37] = t;
-		$[38] = updateMemory;
-		$[39] = t13;
-	} else t13 = $[39];
-	const handleResetLimits = t13;
+		$[28] = t;
+		$[29] = updateMemory;
+		$[30] = t9;
+	} else t9 = $[30];
+	const handleResetLimits = t9;
+	let t10;
+	if ($[31] !== t) {
+		t10 = t("settingMainAgentMemoryTitle");
+		$[31] = t;
+		$[32] = t10;
+	} else t10 = $[32];
+	const t11 = `${agentName} · ${t10}`;
+	let t12;
+	if ($[33] !== t) {
+		t12 = t("commonClose");
+		$[33] = t;
+		$[34] = t12;
+	} else t12 = $[34];
+	let t13;
+	if ($[35] !== t) {
+		t13 = t("modalDone");
+		$[35] = t;
+		$[36] = t13;
+	} else t13 = $[36];
 	let t14;
-	if ($[40] !== t) {
-		t14 = t("settingMainAgentMemoryTitle");
-		$[40] = t;
-		$[41] = t14;
-	} else t14 = $[41];
-	let t15;
-	if ($[42] !== t14) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
-			children: t14
-		});
-		$[42] = t14;
-		$[43] = t15;
-	} else t15 = $[43];
-	let t16;
-	if ($[44] !== t) {
-		t16 = t("settingAgentMaintainedBadge");
-		$[44] = t;
-		$[45] = t16;
-	} else t16 = $[45];
-	let t17;
-	if ($[46] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "info",
-			children: t16
-		});
-		$[46] = t16;
-		$[47] = t17;
-	} else t17 = $[47];
-	let t18;
-	if ($[48] !== quota || $[49] !== t) {
-		t18 = quota && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-[11px] text-(--dsw-alias-label-tertiary) tabular-nums",
-			children: t("settingMainAgentMemoryQuota", {
-				entries: quota.entries,
-				maxEntries: quota.maxEntries,
-				chars: quota.totalChars,
-				maxChars: quota.maxTotalChars
-			})
-		});
-		$[48] = quota;
-		$[49] = t;
-		$[50] = t18;
-	} else t18 = $[50];
-	let t19;
-	if ($[51] !== limitsSource || $[52] !== t) {
-		t19 = limitsSource === "override" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "quiet",
-			children: t("settingMainAgentMemoryLimitsOverride")
-		});
-		$[51] = limitsSource;
-		$[52] = t;
-		$[53] = t19;
-	} else t19 = $[53];
-	let t20;
-	if ($[54] !== t15 || $[55] !== t17 || $[56] !== t18 || $[57] !== t19) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-wrap items-center gap-2",
-			children: [
-				t15,
-				t17,
-				t18,
-				t19
-			]
-		});
-		$[54] = t15;
-		$[55] = t17;
-		$[56] = t18;
-		$[57] = t19;
-		$[58] = t20;
-	} else t20 = $[58];
-	let t21;
-	if ($[59] !== t) {
-		t21 = t("settingMainAgentMemoryManage");
-		$[59] = t;
-		$[60] = t21;
-	} else t21 = $[60];
-	let t22;
-	if ($[61] !== openModal || $[62] !== t21) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "button",
-			size: "sm",
-			variant: "ghost",
-			onClick: openModal,
-			children: t21
-		});
-		$[61] = openModal;
-		$[62] = t21;
-		$[63] = t22;
-	} else t22 = $[63];
-	let t23;
-	if ($[64] !== t20 || $[65] !== t22) {
-		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center justify-between gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5",
-			children: [t20, t22]
-		});
-		$[64] = t20;
-		$[65] = t22;
-		$[66] = t23;
-	} else t23 = $[66];
-	let t24;
-	if ($[67] === Symbol.for("react.memo_cache_sentinel")) {
-		t24 = () => setOpen(false);
-		$[67] = t24;
-	} else t24 = $[67];
-	let t25;
-	if ($[68] !== t) {
-		t25 = t("settingMainAgentMemoryTitle");
-		$[68] = t;
-		$[69] = t25;
-	} else t25 = $[69];
-	const t26 = `${agentName} · ${t25}`;
-	let t27;
-	if ($[70] !== t) {
-		t27 = t("modalDone");
-		$[70] = t;
-		$[71] = t27;
-	} else t27 = $[71];
-	let t28;
-	if ($[72] === Symbol.for("react.memo_cache_sentinel")) {
-		t28 = () => setOpen(false);
-		$[72] = t28;
-	} else t28 = $[72];
-	let t29;
-	if ($[73] !== t) {
-		t29 = t("modalDone");
-		$[73] = t;
-		$[74] = t29;
-	} else t29 = $[74];
-	let t30;
-	if ($[75] !== t29) {
-		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[37] !== onClose || $[38] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "primary",
-			onClick: t28,
-			children: t29
+			onClick: onClose,
+			children: t13
 		});
-		$[75] = t29;
-		$[76] = t30;
-	} else t30 = $[76];
-	let t31;
-	if ($[77] !== memory.isLoading || $[78] !== t) {
-		t31 = memory.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[37] = onClose;
+		$[38] = t13;
+		$[39] = t14;
+	} else t14 = $[39];
+	let t15;
+	if ($[40] !== memory || $[41] !== memoryError || $[42] !== t) {
+		t15 = !memory && !memoryError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
-			children: t("channelLoading")
+			children: t("commonLoading")
 		});
-		$[77] = memory.isLoading;
-		$[78] = t;
-		$[79] = t31;
-	} else t31 = $[79];
-	let t32;
-	if ($[80] !== memory.error) {
-		t32 = memory.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[40] = memory;
+		$[41] = memoryError;
+		$[42] = t;
+		$[43] = t15;
+	} else t15 = $[43];
+	let t16;
+	if ($[44] !== memoryError) {
+		t16 = memoryError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-			children: memory.error.message
+			children: memoryError
 		});
-		$[80] = memory.error;
-		$[81] = t32;
-	} else t32 = $[81];
-	let t33;
-	if ($[82] !== baseId || $[83] !== content || $[84] !== effectiveRaw || $[85] !== entries || $[86] !== error || $[87] !== handleAdd || $[88] !== handleDelete || $[89] !== handleResetLimits || $[90] !== handleSaveLimits || $[91] !== handleSaveRaw || $[92] !== limitsOpen || $[93] !== limitsSource || $[94] !== maxEntriesDraft || $[95] !== maxEntryDraft || $[96] !== maxTotalDraft || $[97] !== quota || $[98] !== rawDraft || $[99] !== rawMode || $[100] !== section || $[101] !== t || $[102] !== updateMemory.isPending) {
-		t33 = quota && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		$[44] = memoryError;
+		$[45] = t16;
+	} else t16 = $[45];
+	let t17;
+	if ($[46] !== baseId || $[47] !== content || $[48] !== effectiveRaw || $[49] !== entries || $[50] !== error || $[51] !== handleAdd || $[52] !== handleDelete || $[53] !== handleResetLimits || $[54] !== handleSaveLimits || $[55] !== handleSaveRaw || $[56] !== limitsOpen || $[57] !== limitsSource || $[58] !== maxEntriesDraft || $[59] !== maxEntryDraft || $[60] !== maxTotalDraft || $[61] !== quota || $[62] !== rawDraft || $[63] !== rawMode || $[64] !== section || $[65] !== t || $[66] !== updateMemory.isPending) {
+		t17 = quota && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex flex-wrap items-center justify-between gap-2",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -84732,22 +85741,23 @@ function MainAgentMemorySummary(t0) {
 						children: t(limitsSource === "override" ? "settingMainAgentMemoryLimitsOverride" : "settingMainAgentMemoryLimitsGlobal")
 					})]
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex items-center gap-1.5",
+					className: "flex flex-wrap items-center gap-2",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 						type: "button",
 						size: "sm",
-						variant: "ghost",
+						variant: "outline",
+						"aria-expanded": limitsOpen,
 						onClick: () => {
 							setMaxTotalDraft(String(quota.maxTotalChars));
 							setMaxEntriesDraft(String(quota.maxEntries));
 							setMaxEntryDraft(String(quota.maxEntryChars));
-							setLimitsOpen(_temp$20);
+							setLimitsOpen(_temp$18);
 						},
 						children: t("settingMainAgentMemoryLimitsToggle")
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 						type: "button",
 						size: "sm",
-						variant: "ghost",
+						variant: "outline",
 						onClick: () => {
 							setRawMode(_temp2$12);
 							setRawDraft(null);
@@ -84760,7 +85770,7 @@ function MainAgentMemorySummary(t0) {
 			limitsOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: "flex flex-col gap-2.5 border-y border-(--dsw-alias-border-l3) py-3",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "grid gap-2.5 sm:grid-cols-3",
+					className: "grid gap-2.5 @min-[540px]:grid-cols-3",
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex flex-col gap-1",
@@ -84839,7 +85849,8 @@ function MainAgentMemorySummary(t0) {
 				className: "flex flex-col gap-2",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
 					id: `${baseId}-raw`,
-					rows: 10,
+					rows: 16,
+					"aria-label": t("settingMainAgentMemoryRawEdit"),
 					value: effectiveRaw,
 					disabled: updateMemory.isPending,
 					onChange: (event_2) => setRawDraft(event_2.target.value),
@@ -84868,21 +85879,23 @@ function MainAgentMemorySummary(t0) {
 					className: "flex flex-wrap items-center gap-1",
 					children: MEMORY_SECTIONS.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 						type: "button",
+						"aria-pressed": section === item.id,
 						onClick: () => setSection(item.id),
 						className: `cursor-pointer rounded-md border px-2 py-1 font-[inherit] text-[11px] leading-4 transition-colors ${section === item.id ? "border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) font-medium text-(--dsw-alias-label-primary)" : "border-(--dsw-alias-border-l3) bg-transparent text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-card-fill)"}`,
 						children: t(item.label)
 					}, item.id))
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex min-w-52 flex-1 items-center gap-2",
+					className: "flex min-w-0 flex-[1_1_18rem] items-center gap-2",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 						value: content,
 						disabled: updateMemory.isPending,
 						maxLength: quota.maxEntryChars,
-						placeholder: t("settingMainAgentMemoryAddPlaceholder"),
+						placeholder: t("settingMainAgentMemoryAddPlaceholder", { max: quota.maxEntryChars }),
+						"aria-label": t("settingMainAgentMemoryAdd"),
 						className: "min-w-0 flex-1 !text-xs",
 						onChange: (event_3) => setContent(event_3.target.value),
 						onKeyDown: (event_4) => {
-							if (event_4.key === "Enter") {
+							if (event_4.key === "Enter" && !event_4.nativeEvent.isComposing) {
 								event_4.preventDefault();
 								handleAdd();
 							}
@@ -84896,9 +85909,9 @@ function MainAgentMemorySummary(t0) {
 						children: t("settingMainAgentMemoryAdd")
 					})]
 				})]
-			}), entries.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 text-xs text-(--dsw-alias-label-tertiary)",
-				children: t("settingMainAgentMemoryEmpty")
+			}), entries.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				inline: true,
+				title: t("settingMainAgentMemoryEmpty")
 			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 				className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) rounded-lg border border-(--dsw-alias-border-l3) p-0",
 				children: entries.map((entry) => {
@@ -84926,74 +85939,70 @@ function MainAgentMemorySummary(t0) {
 				})
 			})] })
 		] });
-		$[82] = baseId;
-		$[83] = content;
-		$[84] = effectiveRaw;
-		$[85] = entries;
-		$[86] = error;
-		$[87] = handleAdd;
-		$[88] = handleDelete;
-		$[89] = handleResetLimits;
-		$[90] = handleSaveLimits;
-		$[91] = handleSaveRaw;
-		$[92] = limitsOpen;
-		$[93] = limitsSource;
-		$[94] = maxEntriesDraft;
-		$[95] = maxEntryDraft;
-		$[96] = maxTotalDraft;
-		$[97] = quota;
-		$[98] = rawDraft;
-		$[99] = rawMode;
-		$[100] = section;
-		$[101] = t;
-		$[102] = updateMemory.isPending;
-		$[103] = t33;
-	} else t33 = $[103];
-	let t34;
-	if ($[104] !== t31 || $[105] !== t32 || $[106] !== t33) {
-		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex max-h-[65vh] min-w-0 flex-col gap-3 overflow-y-auto pr-1",
+		$[46] = baseId;
+		$[47] = content;
+		$[48] = effectiveRaw;
+		$[49] = entries;
+		$[50] = error;
+		$[51] = handleAdd;
+		$[52] = handleDelete;
+		$[53] = handleResetLimits;
+		$[54] = handleSaveLimits;
+		$[55] = handleSaveRaw;
+		$[56] = limitsOpen;
+		$[57] = limitsSource;
+		$[58] = maxEntriesDraft;
+		$[59] = maxEntryDraft;
+		$[60] = maxTotalDraft;
+		$[61] = quota;
+		$[62] = rawDraft;
+		$[63] = rawMode;
+		$[64] = section;
+		$[65] = t;
+		$[66] = updateMemory.isPending;
+		$[67] = t17;
+	} else t17 = $[67];
+	let t18;
+	if ($[68] !== t15 || $[69] !== t16 || $[70] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "@container flex min-w-0 flex-col gap-4",
 			children: [
-				t31,
-				t32,
-				t33
+				t15,
+				t16,
+				t17
 			]
 		});
-		$[104] = t31;
-		$[105] = t32;
-		$[106] = t33;
-		$[107] = t34;
-	} else t34 = $[107];
-	let t35;
-	if ($[108] !== open || $[109] !== t26 || $[110] !== t27 || $[111] !== t30 || $[112] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+		$[68] = t15;
+		$[69] = t16;
+		$[70] = t17;
+		$[71] = t18;
+	} else t18 = $[71];
+	let t19;
+	if ($[72] !== onClose || $[73] !== open || $[74] !== t11 || $[75] !== t12 || $[76] !== t14 || $[77] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open,
-			onClose: t24,
-			title: t26,
-			closeLabel: t27,
-			footer: t30,
-			children: t34
+			onClose,
+			title: t11,
+			closeLabel: t12,
+			className: "h-[70vh] max-h-full w-full! max-w-[960px]",
+			contentClassName: "min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]",
+			footer: t14,
+			children: t18
 		});
-		$[108] = open;
-		$[109] = t26;
-		$[110] = t27;
-		$[111] = t30;
-		$[112] = t34;
-		$[113] = t35;
-	} else t35 = $[113];
-	let t36;
-	if ($[114] !== t23 || $[115] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t23, t35] });
-		$[114] = t23;
-		$[115] = t35;
-		$[116] = t36;
-	} else t36 = $[116];
-	return t36;
+		$[72] = onClose;
+		$[73] = open;
+		$[74] = t11;
+		$[75] = t12;
+		$[76] = t14;
+		$[77] = t18;
+		$[78] = t19;
+	} else t19 = $[78];
+	return t19;
 }
 function _temp2$12(prev_0) {
 	return !prev_0;
 }
-function _temp$20(prev) {
+function _temp$18(prev) {
 	return !prev;
 }
 // src/client/pages/setting/components/main-agents.tsx
@@ -85047,9 +86056,10 @@ function MainAgentBasicFields({ name, description, persona, multilinePersona = t
 		})]
 	})] });
 }
-function MainAgentCard({ agent, catalogue, catalogueFetching, catalogueError, onReloadCatalog, onSaved }) {
+function MainAgentCard({ agent, memory, memoryError, catalogue, catalogueFetching, catalogueError, onReloadCatalog, onSaved }) {
 	const { t } = useTranslation();
 	const ctx = useDshContext();
+	const [memoryOpen, setMemoryOpen] = (0, react.useState)(false);
 	const client = useQueryClient();
 	const [editing, setEditing] = (0, react.useState)(false);
 	const [confirmDelete, setConfirmDelete] = (0, react.useState)(false);
@@ -85137,20 +86147,6 @@ function MainAgentCard({ agent, catalogue, catalogueFetching, catalogueError, on
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 							type: "button",
 							size: "sm",
-							variant: "outline",
-							onClick: () => void openSession("reception"),
-							children: t("openReceptionSession")
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-							type: "button",
-							size: "sm",
-							variant: "outline",
-							onClick: () => void openSession("orchestrator"),
-							children: t("openOrchestratorSession")
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-							type: "button",
-							size: "sm",
 							variant: "ghost",
 							onClick: () => {
 								setName(agent.name);
@@ -85162,6 +86158,20 @@ function MainAgentCard({ agent, catalogue, catalogueFetching, catalogueError, on
 								setError(null);
 							},
 							children: t(editing ? "settingCancel" : "settingMainAgentEdit")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => void openSession("reception"),
+							children: t("openReceptionSession")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => void openSession("orchestrator"),
+							children: t("openOrchestratorSession")
 						}),
 						!agent.isDefault && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
 							checked: agent.enabled,
@@ -85296,15 +86306,63 @@ function MainAgentCard({ agent, catalogue, catalogueFetching, catalogueError, on
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentMemorySummary, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-center justify-between gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex min-w-0 flex-wrap items-center gap-2",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs font-medium text-(--dsw-alias-label-secondary)",
+							children: t("settingMainAgentMemoryTitle")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+							tone: "info",
+							children: t("settingAgentMaintainedBadge")
+						}),
+						memory && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-[11px] text-(--dsw-alias-label-tertiary) tabular-nums",
+							children: t("settingMainAgentMemoryQuota", {
+								entries: memory.quota.entries,
+								maxEntries: memory.quota.maxEntries,
+								chars: memory.quota.totalChars,
+								maxChars: memory.quota.maxTotalChars
+							})
+						}),
+						memory?.limitsSource === "override" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+							tone: "quiet",
+							children: t("settingMainAgentMemoryLimitsOverride")
+						}),
+						memoryError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							role: "alert",
+							className: "text-xs text-(--dsw-alias-state-error-primary)",
+							children: memoryError
+						})
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					type: "button",
+					size: "sm",
+					variant: "outline",
+					"aria-haspopup": "dialog",
+					onClick: () => {
+						setMemoryOpen(true);
+						client.invalidateQueries({ queryKey: keys.mainAgentMemory(agent.id) });
+					},
+					children: t("settingMainAgentMemoryManage")
+				})]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentMemory, {
+				open: memoryOpen,
+				onClose: () => setMemoryOpen(false),
 				mainAgentId: agent.id,
-				agentName: agent.name
+				agentName: agent.name,
+				memory,
+				memoryError
 			})
 		]
 	});
 }
 function MainAgents(t0) {
-	const $ = (0, import_dist.c)(58);
+	const $ = (0, import_dist.c)(65);
 	const { onNotice } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
@@ -85313,38 +86371,57 @@ function MainAgents(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.mainAgent,
-			queryFn: _temp$19
+			queryFn: _temp$17
 		};
 		$[0] = t1;
 	} else t1 = $[0];
 	const agents = useQuery(t1);
 	let t2;
-	if ($[1] === Symbol.for("react.memo_cache_sentinel")) {
-		t2 = {
-			queryKey: keys.agentModelCatalog,
-			queryFn: _temp2$11
-		};
-		$[1] = t2;
-	} else t2 = $[1];
-	const catalog = useQuery(t2);
+	if ($[1] !== agents.data) {
+		t2 = agents.data ?? [];
+		$[1] = agents.data;
+		$[2] = t2;
+	} else t2 = $[2];
 	let t3;
-	if ($[2] !== client) {
-		t3 = {
-			mutationFn: _temp3$8,
+	if ($[3] !== t2) {
+		t3 = t2.map(_temp2$11);
+		$[3] = t2;
+		$[4] = t3;
+	} else t3 = $[4];
+	let t4;
+	if ($[5] !== t3) {
+		t4 = { queries: t3 };
+		$[5] = t3;
+		$[6] = t4;
+	} else t4 = $[6];
+	const memories = useQueries(t4);
+	let t5;
+	if ($[7] === Symbol.for("react.memo_cache_sentinel")) {
+		t5 = {
+			queryKey: keys.agentModelCatalog,
+			queryFn: _temp3$8
+		};
+		$[7] = t5;
+	} else t5 = $[7];
+	const catalog = useQuery(t5);
+	let t6;
+	if ($[8] !== client) {
+		t6 = {
+			mutationFn: _temp4$4,
 			onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent })
 		};
-		$[2] = client;
-		$[3] = t3;
-	} else t3 = $[3];
-	const createMutation = useMutation(t3);
+		$[8] = client;
+		$[9] = t6;
+	} else t6 = $[9];
+	const createMutation = useMutation(t6);
 	const [creating, setCreating] = (0, react.useState)(false);
 	const [name, setName] = (0, react.useState)("");
 	const [description, setDescription] = (0, react.useState)("");
 	const [persona, setPersona] = (0, react.useState)("");
 	const [createError, setCreateError] = (0, react.useState)(null);
-	let t4;
-	if ($[4] !== createMutation || $[5] !== description || $[6] !== name || $[7] !== onNotice || $[8] !== persona || $[9] !== t) {
-		t4 = () => {
+	let t7;
+	if ($[10] !== createMutation || $[11] !== description || $[12] !== name || $[13] !== onNotice || $[14] !== persona || $[15] !== t) {
+		t7 = () => {
 			if (!name.trim() || createMutation.isPending) return;
 			setCreateError(null);
 			createMutation.mutate({
@@ -85362,101 +86439,101 @@ function MainAgents(t0) {
 				onError: (err) => setCreateError(err instanceof Error ? err.message : t("settingSaveFailed"))
 			});
 		};
-		$[4] = createMutation;
-		$[5] = description;
-		$[6] = name;
-		$[7] = onNotice;
-		$[8] = persona;
-		$[9] = t;
-		$[10] = t4;
-	} else t4 = $[10];
-	const handleCreate = t4;
-	let t5;
-	if ($[11] !== t) {
-		t5 = t("settingMainAgents");
-		$[11] = t;
-		$[12] = t5;
-	} else t5 = $[12];
-	let t6;
-	if ($[13] !== id || $[14] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+		$[10] = createMutation;
+		$[11] = description;
+		$[12] = name;
+		$[13] = onNotice;
+		$[14] = persona;
+		$[15] = t;
+		$[16] = t7;
+	} else t7 = $[16];
+	const handleCreate = t7;
+	let t8;
+	if ($[17] !== t) {
+		t8 = t("settingMainAgents");
+		$[17] = t;
+		$[18] = t8;
+	} else t8 = $[18];
+	let t9;
+	if ($[19] !== id || $[20] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
 			id,
 			className: "mb-0 mt-1 text-[13px] font-medium text-(--dsw-alias-label-primary)",
-			children: t5
+			children: t8
 		});
-		$[13] = id;
-		$[14] = t5;
-		$[15] = t6;
-	} else t6 = $[15];
-	let t7;
-	if ($[16] !== t) {
-		t7 = t("settingMainAgentsDesc");
-		$[16] = t;
-		$[17] = t7;
-	} else t7 = $[17];
-	let t8;
-	if ($[18] !== t7) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-			children: t7
-		});
-		$[18] = t7;
-		$[19] = t8;
-	} else t8 = $[19];
-	let t9;
-	if ($[20] !== t6 || $[21] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "min-w-0 flex-1",
-			children: [t6, t8]
-		});
-		$[20] = t6;
-		$[21] = t8;
-		$[22] = t9;
-	} else t9 = $[22];
+		$[19] = id;
+		$[20] = t8;
+		$[21] = t9;
+	} else t9 = $[21];
 	let t10;
-	let t11;
-	if ($[23] === Symbol.for("react.memo_cache_sentinel")) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 });
-		t11 = () => setCreating(_temp4$4);
+	if ($[22] !== t) {
+		t10 = t("settingMainAgentsDesc");
+		$[22] = t;
 		$[23] = t10;
-		$[24] = t11;
-	} else {
-		t10 = $[23];
-		t11 = $[24];
-	}
-	const t12 = creating ? "settingCancel" : "settingMainAgentAdd";
+	} else t10 = $[23];
+	let t11;
+	if ($[24] !== t10) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t10
+		});
+		$[24] = t10;
+		$[25] = t11;
+	} else t11 = $[25];
+	let t12;
+	if ($[26] !== t11 || $[27] !== t9) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "min-w-0 flex-1",
+			children: [t9, t11]
+		});
+		$[26] = t11;
+		$[27] = t9;
+		$[28] = t12;
+	} else t12 = $[28];
 	let t13;
-	if ($[25] !== t || $[26] !== t12) {
-		t13 = t(t12);
-		$[25] = t;
-		$[26] = t12;
-		$[27] = t13;
-	} else t13 = $[27];
 	let t14;
-	if ($[28] !== t13) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[29] === Symbol.for("react.memo_cache_sentinel")) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconPlusOutlineRegular, { size: 14 });
+		t14 = () => setCreating(_temp5$2);
+		$[29] = t13;
+		$[30] = t14;
+	} else {
+		t13 = $[29];
+		t14 = $[30];
+	}
+	const t15 = creating ? "settingCancel" : "settingMainAgentAdd";
+	let t16;
+	if ($[31] !== t || $[32] !== t15) {
+		t16 = t(t15);
+		$[31] = t;
+		$[32] = t15;
+		$[33] = t16;
+	} else t16 = $[33];
+	let t17;
+	if ($[34] !== t16) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			size: "sm",
 			variant: "outline",
-			icon: t10,
-			onClick: t11,
-			children: t13
+			icon: t13,
+			onClick: t14,
+			children: t16
 		});
-		$[28] = t13;
-		$[29] = t14;
-	} else t14 = $[29];
-	let t15;
-	if ($[30] !== t14 || $[31] !== t9) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		$[34] = t16;
+		$[35] = t17;
+	} else t17 = $[35];
+	let t18;
+	if ($[36] !== t12 || $[37] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex flex-none flex-wrap items-center justify-between gap-3 px-5 py-2",
-			children: [t9, t14]
+			children: [t12, t17]
 		});
-		$[30] = t14;
-		$[31] = t9;
-		$[32] = t15;
-	} else t15 = $[32];
-	let t16;
-	if ($[33] !== createError || $[34] !== createMutation || $[35] !== creating || $[36] !== description || $[37] !== handleCreate || $[38] !== name || $[39] !== persona || $[40] !== t) {
-		t16 = creating && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[36] = t12;
+		$[37] = t17;
+		$[38] = t18;
+	} else t18 = $[38];
+	let t19;
+	if ($[39] !== createError || $[40] !== createMutation || $[41] !== creating || $[42] !== description || $[43] !== handleCreate || $[44] !== name || $[45] !== persona || $[46] !== t) {
+		t19 = creating && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-3 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-5 py-4",
 			children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
@@ -85496,43 +86573,45 @@ function MainAgents(t0) {
 				})
 			]
 		});
-		$[33] = createError;
-		$[34] = createMutation;
-		$[35] = creating;
-		$[36] = description;
-		$[37] = handleCreate;
-		$[38] = name;
-		$[39] = persona;
-		$[40] = t;
-		$[41] = t16;
-	} else t16 = $[41];
-	let t17;
-	if ($[42] !== agents.isLoading || $[43] !== t) {
-		t17 = agents.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[39] = createError;
+		$[40] = createMutation;
+		$[41] = creating;
+		$[42] = description;
+		$[43] = handleCreate;
+		$[44] = name;
+		$[45] = persona;
+		$[46] = t;
+		$[47] = t19;
+	} else t19 = $[47];
+	let t20;
+	if ($[48] !== agents.isLoading || $[49] !== t) {
+		t20 = agents.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs text-(--dsw-alias-label-secondary)",
 			children: t("channelLoading")
 		});
-		$[42] = agents.isLoading;
-		$[43] = t;
-		$[44] = t17;
-	} else t17 = $[44];
-	let t18;
-	if ($[45] !== agents.error) {
-		t18 = agents.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[48] = agents.isLoading;
+		$[49] = t;
+		$[50] = t20;
+	} else t20 = $[50];
+	let t21;
+	if ($[51] !== agents.error) {
+		t21 = agents.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 border-t border-(--dsw-alias-border-l3) px-5 py-4 text-xs text-(--dsw-alias-state-error-primary)",
 			children: agents.error.message
 		});
-		$[45] = agents.error;
-		$[46] = t18;
-	} else t18 = $[46];
-	let t19;
-	if ($[47] !== agents.data || $[48] !== catalog || $[49] !== onNotice) {
-		t19 = agents.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+		$[51] = agents.error;
+		$[52] = t21;
+	} else t21 = $[52];
+	let t22;
+	if ($[53] !== agents.data || $[54] !== catalog || $[55] !== memories || $[56] !== onNotice) {
+		t22 = agents.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none p-0",
-			children: agents.data.map((agent) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentCard, {
-				agent,
+			children: agents.data.map((agent_0, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MainAgentCard, {
+				agent: agent_0,
+				memory: memories[index]?.data,
+				memoryError: memories[index]?.error?.message,
 				catalogue: catalog.data,
 				catalogueFetching: catalog.isFetching,
 				catalogueError: catalog.error?.message ?? null,
@@ -85540,46 +86619,56 @@ function MainAgents(t0) {
 					catalog.refetch();
 				},
 				onSaved: onNotice
-			}, agent.id))
+			}, agent_0.id))
 		});
-		$[47] = agents.data;
-		$[48] = catalog;
-		$[49] = onNotice;
-		$[50] = t19;
-	} else t19 = $[50];
-	let t20;
-	if ($[51] !== id || $[52] !== t15 || $[53] !== t16 || $[54] !== t17 || $[55] !== t18 || $[56] !== t19) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[53] = agents.data;
+		$[54] = catalog;
+		$[55] = memories;
+		$[56] = onNotice;
+		$[57] = t22;
+	} else t22 = $[57];
+	let t23;
+	if ($[58] !== id || $[59] !== t18 || $[60] !== t19 || $[61] !== t20 || $[62] !== t21 || $[63] !== t22) {
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)",
 			"aria-labelledby": id,
 			children: [
-				t15,
-				t16,
-				t17,
 				t18,
-				t19
+				t19,
+				t20,
+				t21,
+				t22
 			]
 		});
-		$[51] = id;
-		$[52] = t15;
-		$[53] = t16;
-		$[54] = t17;
-		$[55] = t18;
-		$[56] = t19;
-		$[57] = t20;
-	} else t20 = $[57];
-	return t20;
+		$[58] = id;
+		$[59] = t18;
+		$[60] = t19;
+		$[61] = t20;
+		$[62] = t21;
+		$[63] = t22;
+		$[64] = t23;
+	} else t23 = $[64];
+	return t23;
 }
-function _temp4$4(prev) {
+function _temp5$2(prev) {
 	return !prev;
 }
-function _temp3$8(body) {
+function _temp4$4(body) {
 	return postApiSupermeshMainAgent(body);
 }
-function _temp2$11() {
+function _temp3$8() {
 	return getApiSupermeshAgentModelCatalog();
 }
-function _temp$19() {
+function _temp2$11(agent) {
+	return {
+		queryKey: keys.mainAgentMemory(agent.id),
+		queryFn: (t0) => {
+			const { signal } = t0;
+			return getApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(agent.id) }, { signal });
+		}
+	};
+}
+function _temp$17() {
 	return getApiSupermeshMainAgent();
 }
 // src/client/pages/setting/components/runtime.tsx
@@ -86354,7 +87443,7 @@ function Runtime(t0) {
 	} else t56 = $[150];
 	let t57;
 	if ($[151] === Symbol.for("react.memo_cache_sentinel")) {
-		t57 = () => setDeliveryOpen(_temp$18);
+		t57 = () => setDeliveryOpen(_temp$16);
 		$[151] = t57;
 	} else t57 = $[151];
 	const t58 = `text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? "" : "-rotate-90"}`;
@@ -86510,7 +87599,7 @@ function Runtime(t0) {
 	} else t71 = $[200];
 	return t71;
 }
-function _temp$18(prev) {
+function _temp$16(prev) {
 	return !prev;
 }
 // src/client/pages/setting/page.tsx
@@ -86560,7 +87649,7 @@ function numbersValid(value) {
 function Setting() {
 	const $ = (0, import_dist.c)(150);
 	const { t } = useTranslation();
-	const activeSection = useStore(_temp$17);
+	const activeSection = useStore(_temp$15);
 	const { setSettingSection } = useActions();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -87124,175 +88213,333 @@ function _temp3$7(input) {
 function _temp2$10() {
 	return getApiSupermeshSetting();
 }
-function _temp$17(state) {
+function _temp$15(state) {
 	return state.setting.section;
 }
-// src/client/pages/ticket/detail/components/arrivals.tsx
-function Arrivals(t0) {
-	const $ = (0, import_dist.c)(13);
-	const { triggers, inbox } = t0;
-	const { t } = useTranslation();
+// src/client/components/input-images.tsx
+function InputImages(t0) {
+	const $ = (0, import_dist.c)(4);
+	const { images } = t0;
 	let t1;
+	if ($[0] !== images) {
+		t1 = images.map(_temp$14);
+		$[0] = images;
+		$[1] = t1;
+	} else t1 = $[1];
 	let t2;
-	if ($[0] !== inbox || $[1] !== t || $[2] !== triggers) {
-		t2 = Symbol.for("react.early_return_sentinel");
-		bb0: {
-			let t3;
-			if ($[5] !== triggers) {
-				t3 = (message) => !message.triggerId || !triggers.some((trigger_0) => trigger_0.id === message.triggerId);
-				$[5] = triggers;
-				$[6] = t3;
-			} else t3 = $[6];
-			const arrivals = [...triggers.map(_temp$16), ...inbox.filter(t3).map(_temp2$9)].sort(_temp3$6);
-			let t4;
-			if ($[7] !== t) {
-				t4 = (arrival) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex min-w-0 items-start gap-2 text-[13px] leading-5",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-							state: "idle",
-							size: 6,
-							className: "mt-[7px] shrink-0"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-							className: "min-w-0 flex-1 whitespace-pre-wrap text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-							children: [arrival.message, arrival.answer && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "block",
-								children: arrival.answer
-							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-							dateTime: arrival.at,
-							className: "shrink-0 whitespace-nowrap text-xs text-(--dsw-alias-label-tertiary) tabular-nums",
-							children: t("ticketArrivedAgo", { count: Math.max(0, Math.floor((Date.now() - new Date(arrival.at).getTime()) / 36e5)) })
-						})
-					]
-				}, arrival.id);
-				$[7] = t;
-				$[8] = t4;
-			} else t4 = $[8];
-			const row = t4;
-			if (!arrivals.length) {
-				let t5;
-				if ($[9] !== t) {
-					t5 = t("ticketArrivalsEmpty");
-					$[9] = t;
-					$[10] = t5;
-				} else t5 = $[10];
-				let t6;
-				if ($[11] !== t5) {
-					t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-						inline: true,
-						title: t5
-					});
-					$[11] = t5;
-					$[12] = t6;
-				} else t6 = $[12];
-				t2 = t6;
-				break bb0;
-			}
-			t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex min-w-0 flex-col gap-3",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 flex list-none flex-col gap-2 p-0",
-					children: arrivals.slice(0, 2).map(row)
-				}), arrivals.length > 2 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-					className: "group",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
-						className: "flex cursor-pointer list-none items-center gap-3 rounded-md py-1 text-xs text-(--dsw-alias-label-secondary) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) [&::-webkit-details-marker]:hidden",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								"aria-hidden": "true",
-								className: "h-px flex-1 bg-(--dsw-alias-border-l3)"
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "group-open:hidden",
-								children: t("ticketExpandArrivals")
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "hidden group-open:inline",
-								children: t("ticketCollapseArrivals")
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								"aria-hidden": "true",
-								className: "h-px flex-1 bg-(--dsw-alias-border-l3)"
-							})
-						]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-						className: "m-0 mt-3 flex list-none flex-col gap-2 p-0",
-						children: arrivals.slice(2).map(row)
-					})]
-				})]
-			});
-		}
-		$[0] = inbox;
-		$[1] = t;
-		$[2] = triggers;
-		$[3] = t1;
-		$[4] = t2;
-	} else {
-		t1 = $[3];
-		t2 = $[4];
-	}
-	if (t2 !== Symbol.for("react.early_return_sentinel")) return t2;
-	return t1;
-}
-function _temp3$6(a, b) {
-	return b.at.localeCompare(a.at);
-}
-function _temp2$9(message_0) {
-	return {
-		id: `inbox-${message_0.id}`,
-		message: sanitizeChatText(message_0.message),
-		at: message_0.createdAt,
-		answer: message_0.answer
-	};
-}
-function _temp$16(trigger) {
-	return {
-		id: `trigger-${trigger.id}`,
-		message: sanitizeChatText(trigger.text),
-		at: trigger.at,
-		answer: null
-	};
-}
-// src/client/pages/ticket/detail/components/section.tsx
-function Section(t0) {
-	const $ = (0, import_dist.c)(7);
-	const { title, meta, children } = t0;
-	let t1;
-	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "h-3 w-0.5 shrink-0 rounded-full bg-(--dsw-alias-state-business-primary) mt-px",
-			"aria-hidden": "true"
+	if ($[2] !== t1) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "flex flex-wrap gap-2.5",
+			children: t1
 		});
-		$[0] = t1;
-	} else t1 = $[0];
-	let t2;
-	if ($[1] !== meta || $[2] !== title) {
-		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
-			className: "m-0 flex flex-wrap items-center gap-2 text-sm leading-5 font-medium",
-			children: [
-				t1,
-				title,
-				meta
-			]
-		});
-		$[1] = meta;
-		$[2] = title;
+		$[2] = t1;
 		$[3] = t2;
 	} else t2 = $[3];
-	let t3;
-	if ($[4] !== children || $[5] !== t2) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "flex min-w-0 flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-4",
-			children: [t2, children]
+	return t2;
+}
+function _temp$14(media) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+		href: media.url,
+		target: "_blank",
+		rel: "noopener noreferrer",
+		className: "flex w-36 max-w-full flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 no-underline transition-colors hover:border-(--dsw-alias-state-business-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+			src: media.url,
+			alt: media.caption || media.name,
+			loading: "lazy",
+			className: "h-24 w-full object-contain"
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "truncate border-t border-(--dsw-alias-border-l3) px-2 py-1 text-[11px] text-(--dsw-alias-label-secondary)",
+			children: media.caption || media.name
+		})]
+	}, media.id);
+}
+// src/client/components/followup.tsx
+const STATE_KEYS = {
+	"delivered": "mailboxFollowupStateDelivered",
+	"read": "mailboxFollowupStateRead",
+	"claimed": "mailboxFollowupStateClaimed",
+	"handed-back": "mailboxFollowupStateHandedBack",
+	"released": "mailboxFollowupStateReleased",
+	"returned": "mailboxFollowupStateReturned",
+	"context": "mailboxFollowupStateContext",
+	"resolved": "mailboxFollowupStateResolved"
+};
+function stateColor(followup) {
+	return followup.needsAction ? "text-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "text-(--dsw-alias-state-business-primary)" : "text-(--dsw-alias-label-tertiary)";
+}
+function FollowupStateText(t0) {
+	const $ = (0, import_dist.c)(8);
+	const { followup } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== followup) {
+		t1 = stateColor(followup);
+		$[0] = followup;
+		$[1] = t1;
+	} else t1 = $[1];
+	const t2 = `shrink-0 text-[11px] leading-4 ${t1}`;
+	const t3 = STATE_KEYS[followup.state];
+	let t4;
+	if ($[2] !== t || $[3] !== t3) {
+		t4 = t(t3);
+		$[2] = t;
+		$[3] = t3;
+		$[4] = t4;
+	} else t4 = $[4];
+	let t5;
+	if ($[5] !== t2 || $[6] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: t2,
+			children: t4
 		});
-		$[4] = children;
 		$[5] = t2;
-		$[6] = t3;
-	} else t3 = $[6];
-	return t3;
+		$[6] = t4;
+		$[7] = t5;
+	} else t5 = $[7];
+	return t5;
+}
+// src/client/components/more.tsx
+function More({ children, height = 120 }) {
+	const { t } = useTranslation();
+	const id = (0, react.useId)();
+	const body = (0, react.useRef)(null);
+	const [long, setLong] = (0, react.useState)(false);
+	const [expanded, setExpanded] = (0, react.useState)(false);
+	(0, react.useEffect)(() => {
+		const element = body.current;
+		if (!element) return;
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry) setLong(entry.contentRect.height > height);
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [height]);
+	const clipped = long && !expanded;
+	const fade = Math.min(80, height * 2 / 3);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "group/more relative min-w-0",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			id,
+			className: clipped ? "cursor-pointer overflow-clip" : "overflow-clip",
+			style: clipped ? {
+				maxHeight: height,
+				maskImage: `linear-gradient(to bottom, black ${height - fade}px, transparent ${height - 24}px)`
+			} : void 0,
+			onClick: clipped ? (event) => {
+				if (event.defaultPrevented || !window.getSelection()?.isCollapsed) return;
+				if (event.target instanceof Element && event.target.closest("a, button, input, select, textarea, summary, [role=\"button\"], [role=\"link\"], [contenteditable]")) return;
+				setExpanded(true);
+			} : void 0,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				ref: body,
+				className: "flow-root",
+				onFocus: (event_0) => {
+					if (clipped && event_0.target.getBoundingClientRect().bottom > event_0.currentTarget.getBoundingClientRect().top + height - fade) setExpanded(true);
+				},
+				children
+			})
+		}), long && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: clipped ? "pointer-events-none absolute inset-x-0 bottom-1 flex justify-center" : "mt-2 flex justify-center",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				"aria-controls": id,
+				"aria-expanded": expanded,
+				onClick: () => setExpanded(!expanded),
+				className: `pointer-events-auto cursor-pointer border-0 bg-transparent px-2 py-1 text-[13px] leading-5 text-(--dsw-alias-state-business-primary) underline-offset-4 focus-visible:underline ${clipped ? "group-hover/more:underline" : "hover:underline"}`,
+				children: t(expanded ? "commonCollapse" : "ticketExpandMessage")
+			})
+		})]
+	});
+}
+// src/client/pages/ticket/detail/components/arrivals.tsx
+const PAGE_SIZE$2 = 3;
+const PR_STATES = {
+	open: "ticketPrOpen",
+	merged: "ticketPrMerged",
+	closed: "ticketPrClosed"
+};
+const CI_STATES = {
+	passing: "resultPageVerifyStatusPassed",
+	failing: "resultPageVerifyStatusFailed",
+	running: "ticketStatusRunning",
+	pending: "resultPageStepStatusPending"
+};
+function collectRecords({ triggers, inbox, followups }) {
+	const rows = /* @__PURE__ */ new Map();
+	for (const trigger of triggers) rows.set(`trigger:${trigger.id}`, {
+		id: `trigger:${trigger.id}`,
+		threadId: trigger.threadId,
+		message: trigger.text,
+		at: trigger.at,
+		actor: trigger.actorName,
+		kind: trigger.kind,
+		messages: []
+	});
+	const messages = new Map(inbox.map((item) => [item.id, item]));
+	for (const item of followups) messages.set(item.id, item);
+	for (const item of messages.values()) {
+		const id = item.triggerId ? `trigger:${item.triggerId}` : `inbox:${item.id}`;
+		const row = rows.get(id);
+		if (row) {
+			row.threadId ??= item.threadId;
+			row.messages.push(item);
+			if (!row.message.trim()) row.message = item.message;
+		} else rows.set(id, {
+			id,
+			threadId: item.threadId,
+			message: item.message,
+			at: item.createdAt,
+			messages: [item]
+		});
+	}
+	return [...rows.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+function reviewMarkdown(text) {
+	return sanitizeChatText(text).split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g).map((part, index) => index % 2 ? part : part.replace(/<!--[\s\S]*?-->/g, "").replace(/<picture\b[^>]*>[\s\S]*?<\/picture>/gi, "").replace(/<\/?(?:summary|details|br|hr|dl|dt|dd)\b[^>]*>/gi, "\n\n").replace(/<\/?(?:img|source|sub|sup|a|div|span|p)\b[^>]*>/gi, "").replace(/&nbsp;/gi, " ")).join("").trim();
+}
+function Arrivals(t0) {
+	const $ = (0, import_dist.c)(15);
+	const { labels, ...records } = t0;
+	const { t } = useTranslation();
+	const { openThread } = useActions();
+	let t1;
+	if ($[0] !== t) {
+		t1 = (message) => {
+			const text = reviewMarkdown(message);
+			const pr = /^(PR #\d+): (open|merged|closed), CI (passing|failing|running|pending)$/.exec(text);
+			if (pr) {
+				const state = PR_STATES[pr[2]];
+				const ci = CI_STATES[pr[3]];
+				return `${pr[1]} ${t(state)} · CI ${t(ci)}`;
+			}
+			const match = /^Worker (.+?) (paused waiting for an answer\. It will automatically resume once answered\.|finished\. It cannot receive follow-up messages\.|was stopped before it finished\.|failed before it finished\.)(?:\s+Its closing message:|\s+It left no closing message\.|$)/.exec(text);
+			if (!match) return text;
+			const name = match[1];
+			const action = match[2].split(" ")[0];
+			const label = action === "paused" ? "ticketWorkerWaiting" : action === "finished." ? "ticketWorkerFinished" : action === "was" ? "ticketWorkerStopped" : "ticketWorkerFailed";
+			const messageBody = text.slice(match[0].length).trim();
+			const status = t(label, { name: isOpaqueIdentifier(name) ? "" : name });
+			return messageBody ? `${status}\n\n${messageBody}` : status;
+		};
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	const renderMessage = t1;
+	const [current, setCurrent] = (0, react.useState)(1);
+	const arrivals = collectRecords(records);
+	const followups = new Map(records.followups.map(_temp$13));
+	const count = Math.ceil(arrivals.length / PAGE_SIZE$2);
+	const page = Math.min(current, Math.max(count, 1));
+	const T0 = Section;
+	let t2;
+	if ($[2] !== t) {
+		t2 = t("ticketArrivals");
+		$[2] = t;
+		$[3] = t2;
+	} else t2 = $[3];
+	const t3 = arrivals.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
+		children: arrivals.length
+	});
+	const t4 = !arrivals.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+		inline: true,
+		title: t("ticketArrivalsEmpty")
+	});
+	const t5 = arrivals.slice((page - 1) * PAGE_SIZE$2, page * PAGE_SIZE$2).map((row) => {
+		const original = [...new Set([row.message, ...row.messages.flatMap(_temp2$9)].filter(_temp3$6))];
+		const body = [...new Set(original.map(renderMessage).filter(Boolean))];
+		const date = new Date(row.at);
+		const { threadId } = row;
+		const source = row.actor?.trim() || t(row.kind === "ci" ? "triggerKindCi" : row.kind ? "triggerAutomated" : "ticketOtherMessages");
+		const states = row.messages.map((item_1) => followups.get(item_1.id));
+		const followup = states.find(_temp4$3) ?? states.find(Boolean);
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+			className: "min-w-0 border-b border-(--dsw-alias-border-l3) pb-3 last:border-0 last:pb-0 [overflow-wrap:anywhere]",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+				className: "flex min-w-0 items-center gap-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "min-w-0 truncate font-medium",
+						title: source,
+						children: source
+					}),
+					followup && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateText, { followup }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+						dateTime: row.at,
+						title: date.toLocaleString(),
+						className: "ml-auto shrink-0 tabular-nums",
+						children: date.toLocaleString(void 0, {
+							month: "numeric",
+							day: "numeric",
+							hour: "2-digit",
+							minute: "2-digit",
+							hour12: false
+						})
+					}),
+					threadId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: "shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
+						onClick: () => openThread(threadId),
+						children: t("triggerOpenTopic")
+					})
+				]
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "mt-1 flex min-w-0 flex-col gap-2",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(More, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: "flex min-w-0 flex-col gap-2 overflow-x-auto text-[13px] leading-6 [&_h1]:text-sm! [&_h2]:text-sm! [&_h3]:text-sm!",
+					children: body.map((text_1, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+						text: text_1,
+						labels
+					}, index))
+				}) })
+			})]
+		}, row.id);
+	});
+	let t6;
+	if ($[4] !== count || $[5] !== page || $[6] !== setCurrent) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Pagination, {
+			page,
+			pageCount: count,
+			onChange: setCurrent
+		});
+		$[4] = count;
+		$[5] = page;
+		$[6] = setCurrent;
+		$[7] = t6;
+	} else t6 = $[7];
+	let t7;
+	if ($[8] !== T0 || $[9] !== t2 || $[10] !== t3 || $[11] !== t4 || $[12] !== t5 || $[13] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
+			title: t2,
+			meta: t3,
+			children: [
+				t4,
+				t5,
+				t6
+			]
+		});
+		$[8] = T0;
+		$[9] = t2;
+		$[10] = t3;
+		$[11] = t4;
+		$[12] = t5;
+		$[13] = t6;
+		$[14] = t7;
+	} else t7 = $[14];
+	return t7;
+}
+function _temp4$3(item_2) {
+	return item_2?.needsAction;
+}
+function _temp3$6(text_0) {
+	return Boolean(text_0);
+}
+function _temp2$9(item_0) {
+	return [item_0.message, item_0.answer];
+}
+function _temp$13(item) {
+	return [item.id, item.followup];
 }
 // src/utils/authorization.ts
 function summarizeAuthorization(rows) {
@@ -87350,242 +88597,223 @@ const REASON_KEYS = {
 	actor_mismatch: "authorizationReasonActorMismatch",
 	source_unlinked: "authorizationReasonSourceUnlinked"
 };
-function formatTime(value) {
-	if (!value) return "—";
-	const date = new Date(value);
-	return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+function actorName(row) {
+	return row.actorName !== row.actorId && !isOpaqueIdentifier(row.actorName) ? row.actorName : null;
 }
 function Authorization(t0) {
-	const $ = (0, import_dist.c)(21);
+	const $ = (0, import_dist.c)(26);
 	const { ticketId, authorizations, closed } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
-	const [failed, setFailed] = (0, react.useState)(false);
-	const summary = summarizeAuthorization(authorizations);
+	const { state, current, reason, latestRecheck, history } = summarizeAuthorization(authorizations);
 	let t1;
 	if ($[0] !== ticketId) {
-		t1 = () => postApiSupermeshTicketIdAuthorization({ id: ticketId }, { confirm: true });
+		t1 = () => postApiSupermeshTicketIdAuthorization({ id: encodeURIComponent(ticketId) }, { confirm: true });
 		$[0] = ticketId;
 		$[1] = t1;
 	} else t1 = $[1];
 	let t2;
+	if ($[2] !== client || $[3] !== ticketId) {
+		t2 = () => client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) });
+		$[2] = client;
+		$[3] = ticketId;
+		$[4] = t2;
+	} else t2 = $[4];
 	let t3;
-	if ($[2] === Symbol.for("react.memo_cache_sentinel")) {
-		t2 = () => setFailed(false);
-		t3 = () => setFailed(true);
-		$[2] = t2;
-		$[3] = t3;
-	} else {
-		t2 = $[2];
-		t3 = $[3];
-	}
-	let t4;
-	if ($[4] !== client || $[5] !== ticketId) {
-		t4 = () => client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) });
-		$[4] = client;
-		$[5] = ticketId;
-		$[6] = t4;
-	} else t4 = $[6];
-	let t5;
-	if ($[7] !== t1 || $[8] !== t4) {
-		t5 = {
+	if ($[5] !== t1 || $[6] !== t2) {
+		t3 = {
 			mutationFn: t1,
-			onMutate: t2,
-			onError: t3,
-			onSettled: t4
+			onSettled: t2
 		};
-		$[7] = t1;
-		$[8] = t4;
-		$[9] = t5;
-	} else t5 = $[9];
-	const confirm = useMutation(t5);
-	let t6;
-	if ($[10] !== t) {
-		t6 = (basis) => {
-			const key = BASIS_KEYS[basis];
-			return key ? t(key) : basis;
-		};
-		$[10] = t;
-		$[11] = t6;
-	} else t6 = $[11];
-	const basisLabel = t6;
-	let t7;
-	if ($[12] !== t) {
-		t7 = (reason) => {
-			const key_0 = reason ? REASON_KEYS[reason] : void 0;
-			return key_0 ? t(key_0) : t("authorizationReasonUnknown");
-		};
-		$[12] = t;
-		$[13] = t7;
-	} else t7 = $[13];
-	const reasonLabel = t7;
-	const current = summary.current;
+		$[5] = t1;
+		$[6] = t2;
+		$[7] = t3;
+	} else t3 = $[7];
+	const confirm = useMutation(t3);
+	if (!history.length) return null;
+	let t4;
+	if ($[8] !== t) {
+		t4 = (value) => t(value && REASON_KEYS[value] || "authorizationReasonUnknown");
+		$[8] = t;
+		$[9] = t4;
+	} else t4 = $[9];
+	const reasonLabel = t4;
 	const scope = current ? parseAuthorizationScope(current.scope) : null;
-	const stateLabel = summary.state === "allowed" ? t("authorizationStateAllowed") : summary.state === "denied" ? t("authorizationStateDenied") : t("authorizationStatePending");
-	const T0 = Section;
-	let t8;
-	if ($[14] !== t) {
-		t8 = t("authorizationTitle");
-		$[14] = t;
-		$[15] = t8;
-	} else t8 = $[15];
-	const t9 = !current ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		role: "status",
-		className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-		children: t("authorizationEmpty")
-	}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-		summary.state === "denied" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	const channel = current?.channelId.split(":")[0];
+	const recheckedAt = latestRecheck?.recheckedAt ?? latestRecheck?.createdAt;
+	const stateLabel = state === "allowed" ? t("authorizationStateAllowed") : state === "denied" ? t("authorizationStateDenied") : t("authorizationStatePending");
+	const newestFirst = [...history].reverse();
+	const action = !closed && current && state !== "pending" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex min-w-0 flex-wrap items-center gap-2",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: state === "denied" ? "primary" : "outline",
+			disabled: confirm.isPending,
+			onClick: () => confirm.mutate(),
+			children: t(confirm.isPending ? "authorizationReconfirming" : "authorizationReconfirm")
+		}), confirm.isError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			role: "alert",
-			className: "flex flex-col gap-2 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "font-medium",
-					children: t("authorizationDeniedTitle")
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: reasonLabel(summary.reason) }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-(--dsw-alias-label-secondary)",
-					children: t("authorizationReconfirmHelp")
-				}),
-				!closed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-wrap items-center gap-2",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-						size: "sm",
-						variant: "outline",
-						disabled: confirm.isPending,
-						onClick: () => confirm.mutate(),
-						children: t(confirm.isPending ? "authorizationReconfirming" : "authorizationReconfirm")
-					}), failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						role: "alert",
-						children: t("authorizationReconfirmFailed")
-					})]
-				})
-			]
-		}),
-		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
-			className: "m-0 grid gap-2 text-xs leading-5 @min-[520px]:grid-cols-2",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationBasis")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-					className: "m-0 mt-0.5",
-					children: basisLabel(current.basis)
-				})] }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationActor")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
-					className: "m-0 mt-0.5 [overflow-wrap:anywhere]",
-					children: [current.actorName ?? t("authorizationActorUnknown"), current.actorId && current.actorId !== current.actorName ? ` (${current.actorId})` : ""]
-				})] }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationSource")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
-					className: "m-0 mt-0.5 [overflow-wrap:anywhere]",
-					children: [current.channelId, current.triggerId ? ` · ${current.triggerId}` : ""]
-				})] }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationScope")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-					className: "m-0 mt-0.5 [overflow-wrap:anywhere]",
-					children: scope ? `${scope.projectId}${scope.chatId ? ` · ${scope.chatId}` : ""} · ${t("authorizationThreadCount", { count: scope.threadIds.length })}` : current.scope
-				})] }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationLatestRecheck")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
-					className: "m-0 mt-0.5",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: stateLabel }), summary.latestRecheck && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "text-(--dsw-alias-label-tertiary)",
-						children: ` · ${formatTime(summary.latestRecheck.recheckedAt ?? summary.latestRecheck.createdAt)}`
-					})]
-				})] }),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
-					className: "text-(--dsw-alias-label-tertiary)",
-					children: t("authorizationDigest")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-					className: "m-0 mt-0.5 font-mono text-[11px] text-(--dsw-alias-label-secondary)",
-					title: current.policyDigest,
-					children: current.policyDigest.slice(0, 16)
-				})] })
-			]
-		}),
-		summary.state === "allowed" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center gap-2",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-xs text-(--dsw-alias-label-secondary)",
-					children: t("authorizationAllowedHelp")
-				}),
-				!closed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					size: "sm",
-					variant: "outline",
-					disabled: confirm.isPending,
-					onClick: () => confirm.mutate(),
-					children: t(confirm.isPending ? "authorizationReconfirming" : "authorizationReconfirm")
-				}),
-				failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					role: "alert",
-					className: "text-xs text-(--dsw-alias-state-error-primary)",
-					children: t("authorizationReconfirmFailed")
-				})
-			]
-		})
-	] });
-	const t10 = summary.history.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-		className: "min-w-0",
-		open: summary.state !== "pending" && summary.state === "denied",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
-			className: "cursor-pointer text-xs text-(--dsw-alias-label-secondary)",
-			children: t("authorizationHistory", { count: summary.history.length })
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
-			className: "m-0 mt-2 flex list-none flex-col gap-1.5 p-0",
-			children: [...summary.history].reverse().map((row) => {
-				const isRecheck = row.recheckResult !== null;
-				const denied = row.recheckResult === "denied";
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-5 text-(--dsw-alias-label-secondary)",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-							dateTime: row.createdAt,
-							className: "shrink-0 tabular-nums text-(--dsw-alias-label-tertiary)",
-							children: formatTime(isRecheck ? row.recheckedAt ?? row.createdAt : row.createdAt)
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: denied ? "text-(--dsw-alias-state-error-primary)" : void 0,
-							children: isRecheck ? `${t("authorizationRecheckEvent")} · ${denied ? t("authorizationStateDenied") : t("authorizationStateAllowed")}${denied ? ` · ${reasonLabel(row.recheckReason)}` : ""}` : `${t("authorizationGrantEvent")} · ${basisLabel(row.basis)}${row.actorName ? ` · ${row.actorName}` : ""}`
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "font-mono text-[10px] text-(--dsw-alias-label-tertiary)",
-							title: row.policyDigest,
-							children: row.policyDigest.slice(0, 8)
-						})
-					]
-				}, row.id);
-			})
+			className: "text-xs text-(--dsw-alias-state-error-primary)",
+			children: t("authorizationReconfirmFailed")
 		})]
 	});
-	let t11;
-	if ($[16] !== T0 || $[17] !== t10 || $[18] !== t8 || $[19] !== t9) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(T0, {
-			title: t8,
-			children: [t9, t10]
-		});
-		$[16] = T0;
-		$[17] = t10;
+	let t5;
+	if ($[10] !== t) {
+		t5 = t("authorizationTitle");
+		$[10] = t;
+		$[11] = t5;
+	} else t5 = $[11];
+	let t6;
+	if ($[12] !== reasonLabel || $[13] !== t) {
+		t6 = (row) => {
+			const at = row.recheckedAt ?? row.createdAt;
+			const denied = row.recheckResult === "denied";
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+				className: "flex flex-wrap items-baseline justify-between gap-x-2 py-2 first:pt-0 last:pb-0",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: denied ? "text-(--dsw-alias-state-error-primary)" : "text-(--dsw-alias-label-primary)",
+						children: row.recheckResult !== null ? `${t("authorizationRecheckEvent")} · ${denied ? t("authorizationStateDenied") : t("authorizationStateAllowed")}` : [
+							t("authorizationGrantEvent"),
+							t(BASIS_KEYS[row.basis]),
+							actorName(row)
+						].filter(Boolean).join(" · ")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+						dateTime: at,
+						className: "tabular-nums",
+						children: new Date(at).toLocaleString()
+					}),
+					denied && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: "w-full",
+						children: reasonLabel(row.recheckReason)
+					})
+				]
+			}, row.id);
+		};
+		$[12] = reasonLabel;
+		$[13] = t;
+		$[14] = t6;
+	} else t6 = $[14];
+	let t7;
+	if ($[15] !== t) {
+		t7 = t("ticketTechnicalDetails");
+		$[15] = t;
+		$[16] = t7;
+	} else t7 = $[16];
+	let t8;
+	if ($[17] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t7 });
+		$[17] = t7;
 		$[18] = t8;
-		$[19] = t9;
-		$[20] = t11;
-	} else t11 = $[20];
-	return t11;
+	} else t8 = $[18];
+	const t9 = "m-0 mt-2 list-none divide-y divide-(--dsw-alias-border-l3) p-0";
+	let t10;
+	if ($[19] !== t) {
+		t10 = (row_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+			className: "flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0 [&_code]:select-all",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "tabular-nums text-(--dsw-alias-label-primary)",
+					children: new Date(row_0.recheckedAt ?? row_0.createdAt).toLocaleString()
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: row_0.id }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: t("authorizationSource") }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [
+					row_0.channelId,
+					row_0.triggerId,
+					row_0.threadId
+				].filter(Boolean).join(" · ") }),
+				(row_0.actorName || row_0.actorId) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: t("authorizationActor") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [row_0.actorName, row_0.actorId].filter(Boolean).join(" · ") })] }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: t("authorizationScope") }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: row_0.scope }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: t("authorizationDigest") }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: row_0.policyDigest }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [
+					row_0.basis,
+					row_0.recheckResult,
+					row_0.recheckReason
+				].filter(Boolean).join(" · ") })
+			]
+		}, row_0.id);
+		$[19] = t;
+		$[20] = t10;
+	} else t10 = $[20];
+	const t11 = newestFirst.map(t10);
+	let t12;
+	if ($[21] !== t11) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+			className: t9,
+			children: t11
+		});
+		$[21] = t11;
+		$[22] = t12;
+	} else t12 = $[22];
+	let t13;
+	if ($[23] !== t12 || $[24] !== t8) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", { children: [t8, t12] });
+		$[23] = t12;
+		$[24] = t8;
+		$[25] = t13;
+	} else t13 = $[25];
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Section, {
+		title: t5,
+		meta: current && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			className: "ml-auto",
+			tone: state === "denied" ? "danger" : state === "allowed" ? "success" : "quiet",
+			children: stateLabel
+		}),
+		children: [
+			state === "denied" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col gap-2 border-l-2 border-(--dsw-alias-state-error-primary) pl-3",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					role: "alert",
+					className: "flex flex-col gap-1 text-[13px] leading-5 [overflow-wrap:anywhere]",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
+							className: "font-medium text-(--dsw-alias-state-error-primary)",
+							children: t("authorizationDeniedTitle")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: reasonLabel(reason) }),
+						!closed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("authorizationReconfirmHelp")
+						})
+					]
+				}), action]
+			}),
+			current && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
+				className: "m-0 grid min-w-0 grid-cols-[fit-content(38%)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5 [overflow-wrap:anywhere] [&_dd]:m-0 [&_dt]:text-xs [&_dt]:text-(--dsw-alias-label-secondary)",
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("authorizationBasis") }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", { children: t(BASIS_KEYS[current.basis]) }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("authorizationActor") }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", { children: actorName(current) || t("authorizationActorUnknown") }),
+					channel && isChannelKind(channel) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("ticketChannel") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", { children: t(CHANNELS[channel].label) })] }),
+					scope && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("authorizationScope") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", { children: t("authorizationThreadCount", { count: scope.threadIds.length }) })] }),
+					recheckedAt && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", { children: t("authorizationLatestRecheck") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+						dateTime: recheckedAt,
+						className: "tabular-nums",
+						children: new Date(recheckedAt).toLocaleString()
+					}) })] })
+				]
+			}),
+			state === "allowed" && action,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex min-w-0 flex-col gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere] [&_details]:min-w-0 [&_details[open]]:w-full [&_summary]:w-fit [&_summary]:cursor-pointer [&_summary:hover]:text-(--dsw-alias-label-primary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t("authorizationHistory", { count: history.length }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+					className: "m-0 mt-2 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+					children: newestFirst.map(t6)
+				})] }), t13]
+			})
+		]
+	});
 }
 // src/client/pages/ticket/detail/components/contexts.tsx
 function Contexts(t0) {
-	const $ = (0, import_dist.c)(12);
-	const { contexts } = t0;
+	const $ = (0, import_dist.c)(13);
+	const { contexts, labels } = t0;
 	const { t } = useTranslation();
 	const { openThread } = useActions();
 	let t1;
@@ -87597,469 +88825,98 @@ function Contexts(t0) {
 	let t2;
 	if ($[2] !== contexts.length) {
 		t2 = contexts.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
+			className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
 			children: contexts.length
 		});
 		$[2] = contexts.length;
 		$[3] = t2;
 	} else t2 = $[3];
 	let t3;
-	if ($[4] !== contexts || $[5] !== openThread || $[6] !== t) {
+	if ($[4] !== contexts || $[5] !== labels || $[6] !== openThread || $[7] !== t) {
 		t3 = contexts.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: t("ticketContextsHint")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: "m-0 flex list-none flex-col gap-2.5 p-0",
-			children: contexts.map((context) => {
-				const label = formatTriggerThreadLabel({
-					id: context.thread.id,
-					kind: context.thread.kind,
-					ref: context.thread.refId,
-					url: context.thread.url ?? void 0
-				}, context.thread.channelId, t);
-				const href = sourceHref(context.thread.channelId, context.thread.url ?? void 0);
-				const title = sanitizeChatTitle(context.thread.title, label.text);
+			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: contexts.map((t4) => {
+				const { thread, triggers } = t4;
+				const target = parseThreadTarget(thread);
+				const href = sourceHref(thread.channelId, thread.url ?? void 0);
+				const title = sanitizeChatTitle(thread.title);
+				const kind = t(THREAD_KINDS[thread.kind]);
+				const fallback = target.type === "forge" ? `${target.repo}${target.symbol}${target.number}` : kind;
+				const display = title && !isOpaqueIdentifier(title) && title !== thread.refId ? title : fallback;
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "min-w-0 rounded-lg border border-(--dsw-alias-border-l3) p-2.5 text-[13px] leading-5",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex min-w-0 flex-wrap items-center gap-2",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "outline",
-								children: t(THREAD_KINDS[context.thread.kind])
-							}),
-							href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-								href,
-								target: "_blank",
-								rel: "noopener noreferrer",
-								title: label.title,
-								className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) no-underline underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-								children: title
-							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								title: label.title,
-								className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) no-underline underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-								onClick: () => openThread(context.thread.id),
-								children: title
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "outline",
-								onClick: () => openThread(context.thread.id),
-								children: t("ticketOpenTopic")
-							})
-						]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-						className: "group mt-2 text-xs",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
-							className: "flex cursor-pointer list-none items-center gap-2 text-(--dsw-alias-label-secondary) [&::-webkit-details-marker]:hidden",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketContextMessages", { count: context.triggers.length }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-								size: 12,
-								className: "shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
-							})]
-						}), context.triggers.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-							className: "m-0 mt-2 flex max-h-60 list-none flex-col gap-2 overflow-auto p-0",
-							children: context.triggers.map((trigger) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-								className: "min-w-0 border-l border-(--dsw-alias-border-l3) pl-2.5 text-[13px] leading-5",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-2 text-[11px] text-(--dsw-alias-label-tertiary)",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: trigger.actorName || t("triggerAutomated") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("time", {
-										dateTime: trigger.at,
-										className: "tabular-nums",
-										children: [
-											trigger.at.slice(0, 10),
-											" ",
-											trigger.at.slice(11, 16)
-										]
+					className: "min-w-0 py-3 text-[13px] leading-5 first:pt-0 last:pb-0",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1",
+							children: [
+								display !== kind && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-xs text-(--dsw-alias-label-secondary)",
+									children: kind
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									className: "min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-inherit underline-offset-4 [overflow-wrap:anywhere] hover:underline",
+									onClick: () => openThread(thread.id),
+									children: display
+								}),
+								href && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+									href,
+									target: "_blank",
+									rel: "noopener noreferrer",
+									className: "text-xs text-(--dsw-alias-label-secondary) underline-offset-4 hover:underline",
+									children: t("triggerOpenEvent")
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "mt-1 text-xs text-(--dsw-alias-label-secondary)",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketContextMessages", { count: triggers.length }) }), triggers.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+								className: "m-0 mt-3 flex list-none flex-col gap-4 p-0",
+								children: triggers.map((trigger) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+									className: "min-w-0 border-l-2 border-(--dsw-alias-border-l3) pl-3",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-baseline gap-x-3 gap-y-1 [overflow-wrap:anywhere]",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: trigger.actorName && !isOpaqueIdentifier(trigger.actorName) ? trigger.actorName : t(trigger.human ? "triggerUser" : "triggerAutomated") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+											dateTime: trigger.at,
+											className: "tabular-nums",
+											children: new Date(trigger.at).toLocaleString()
+										})]
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+										className: "mt-1 min-w-0 overflow-x-auto text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere] [&_h1]:text-sm! [&_h2]:text-sm! [&_h3]:text-sm!",
+										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+											text: sanitizeChatText(trigger.text),
+											labels
+										})
 									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: "m-0 mt-0.5 whitespace-pre-wrap text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-									children: sanitizeChatText(trigger.text)
-								})]
-							}, trigger.id))
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 mt-2 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-							children: t("contextNoMessages")
-						})]
-					})]
-				}, context.threadId);
+								}, trigger.id))
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+								inline: true,
+								title: t("contextNoMessages")
+							})]
+						}),
+						display !== title && title && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+							className: "mt-1 text-xs text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+								className: "w-fit cursor-pointer",
+								children: t("ticketTechnicalDetails")
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: title })]
+						})
+					]
+				}, thread.id);
 			})
 		})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			inline: true,
-			title: t("ticketContextsEmpty")
+			title: t("ticketContextsEmpty"),
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+				state: "idle",
+				size: 7
+			})
 		});
 		$[4] = contexts;
-		$[5] = openThread;
-		$[6] = t;
-		$[7] = t3;
-	} else t3 = $[7];
-	let t4;
-	if ($[8] !== t1 || $[9] !== t2 || $[10] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-			title: t1,
-			meta: t2,
-			children: t3
-		});
-		$[8] = t1;
-		$[9] = t2;
-		$[10] = t3;
-		$[11] = t4;
-	} else t4 = $[11];
-	return t4;
-}
-// src/client/components/followup.tsx
-const STATE_KEYS = {
-	"delivered": "mailboxFollowupStateDelivered",
-	"read": "mailboxFollowupStateRead",
-	"claimed": "mailboxFollowupStateClaimed",
-	"handed-back": "mailboxFollowupStateHandedBack",
-	"released": "mailboxFollowupStateReleased",
-	"returned": "mailboxFollowupStateReturned",
-	"context": "mailboxFollowupStateContext",
-	"resolved": "mailboxFollowupStateResolved"
-};
-const RELATION_KEYS = {
-	source: "mailboxFollowupRelationSource",
-	followed: "mailboxFollowupRelationFollowed",
-	context: "mailboxFollowupRelationContext"
-};
-function stateColor(followup) {
-	return followup.needsAction ? "text-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "text-(--dsw-alias-state-business-primary)" : "text-(--dsw-alias-label-tertiary)";
-}
-function stateBorder(followup) {
-	return followup.needsAction ? "border-(--dsw-alias-state-warn-primary)" : followup.state === "claimed" || followup.state === "read" ? "border-(--dsw-alias-state-business-primary)" : "border-(--dsw-alias-border-l2)";
-}
-function FollowupStateBadge(t0) {
-	const $ = (0, import_dist.c)(10);
-	const { followup } = t0;
-	const { t } = useTranslation();
-	let t1;
-	if ($[0] !== followup) {
-		t1 = stateBorder(followup);
-		$[0] = followup;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== followup) {
-		t2 = stateColor(followup);
-		$[2] = followup;
-		$[3] = t2;
-	} else t2 = $[3];
-	const t3 = `inline-flex shrink-0 items-center rounded-md border px-1.5 py-px text-[11px] leading-4 font-medium ${t1} ${t2}`;
-	const t4 = STATE_KEYS[followup.state];
-	let t5;
-	if ($[4] !== t || $[5] !== t4) {
-		t5 = t(t4);
-		$[4] = t;
-		$[5] = t4;
-		$[6] = t5;
-	} else t5 = $[6];
-	let t6;
-	if ($[7] !== t3 || $[8] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: t3,
-			children: t5
-		});
-		$[7] = t3;
-		$[8] = t5;
-		$[9] = t6;
-	} else t6 = $[9];
-	return t6;
-}
-function FollowupStateText(t0) {
-	const $ = (0, import_dist.c)(8);
-	const { followup } = t0;
-	const { t } = useTranslation();
-	let t1;
-	if ($[0] !== followup) {
-		t1 = stateColor(followup);
-		$[0] = followup;
-		$[1] = t1;
-	} else t1 = $[1];
-	const t2 = `shrink-0 text-[11px] leading-4 ${t1}`;
-	const t3 = STATE_KEYS[followup.state];
-	let t4;
-	if ($[2] !== t || $[3] !== t3) {
-		t4 = t(t3);
-		$[2] = t;
-		$[3] = t3;
-		$[4] = t4;
-	} else t4 = $[4];
-	let t5;
-	if ($[5] !== t2 || $[6] !== t4) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: t2,
-			children: t4
-		});
-		$[5] = t2;
-		$[6] = t4;
-		$[7] = t5;
-	} else t5 = $[7];
-	return t5;
-}
-function FollowupSummary(t0) {
-	const $ = (0, import_dist.c)(42);
-	const { followup } = t0;
-	const { t } = useTranslation();
-	let t1;
-	if ($[0] !== followup.ownerRole || $[1] !== t) {
-		t1 = followup.ownerRole ? t(followup.ownerRole === "orchestrator" ? "mailboxFollowupRoleOrchestrator" : "mailboxFollowupRoleManager") : null;
-		$[0] = followup.ownerRole;
-		$[1] = t;
-		$[2] = t1;
-	} else t1 = $[2];
-	const role = t1;
-	let t2;
-	if ($[3] !== followup.owner || $[4] !== followup.owners || $[5] !== role || $[6] !== t) {
-		t2 = followup.owner?.role === "manager" && followup.owner.ticketId ? `${followup.owner.ticketId} · ${role}` : followup.owner ? role : followup.owners.length ? `${t("mailboxFollowupPendingOwner")} · ${followup.owners.map(_temp$15).join("、")}（${t("mailboxFollowupRoleManager")}）` : t("mailboxFollowupNone");
-		$[3] = followup.owner;
-		$[4] = followup.owners;
-		$[5] = role;
-		$[6] = t;
-		$[7] = t2;
-	} else t2 = $[7];
-	const owner = t2;
-	let t3;
-	if ($[8] !== t) {
-		t3 = t("mailboxFollowupOwner");
-		$[8] = t;
-		$[9] = t3;
-	} else t3 = $[9];
-	let t4;
-	if ($[10] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t3 });
-		$[10] = t3;
-		$[11] = t4;
-	} else t4 = $[11];
-	let t5;
-	if ($[12] !== owner) {
-		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "font-medium text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-			children: owner
-		});
-		$[12] = owner;
-		$[13] = t5;
-	} else t5 = $[13];
-	let t6;
-	if ($[14] !== t4 || $[15] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "inline-flex min-w-0 items-center gap-1 whitespace-nowrap",
-			children: [t4, t5]
-		});
-		$[14] = t4;
-		$[15] = t5;
-		$[16] = t6;
-	} else t6 = $[16];
-	const t7 = followup.read ? "mailboxFollowupRead" : "mailboxFollowupUnread";
-	let t8;
-	if ($[17] !== t || $[18] !== t7) {
-		t8 = t(t7);
-		$[17] = t;
-		$[18] = t7;
-		$[19] = t8;
-	} else t8 = $[19];
-	let t9;
-	if ($[20] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "whitespace-nowrap",
-			children: t8
-		});
-		$[20] = t8;
-		$[21] = t9;
-	} else t9 = $[21];
-	const t10 = followup.claimed ? "mailboxFollowupClaimed" : "mailboxFollowupUnclaimed";
-	let t11;
-	if ($[22] !== t || $[23] !== t10) {
-		t11 = t(t10);
-		$[22] = t;
-		$[23] = t10;
-		$[24] = t11;
-	} else t11 = $[24];
-	let t12;
-	if ($[25] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "whitespace-nowrap",
-			children: t11
-		});
-		$[25] = t11;
-		$[26] = t12;
-	} else t12 = $[26];
-	const t13 = `whitespace-nowrap ${followup.needsAction ? "font-medium text-(--dsw-alias-state-warn-primary)" : ""}`;
-	const t14 = followup.needsAction ? "mailboxFollowupNeedsAction" : "mailboxFollowupNoAction";
-	let t15;
-	if ($[27] !== t || $[28] !== t14) {
-		t15 = t(t14);
-		$[27] = t;
-		$[28] = t14;
-		$[29] = t15;
-	} else t15 = $[29];
-	let t16;
-	if ($[30] !== t13 || $[31] !== t15) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: t13,
-			children: t15
-		});
-		$[30] = t13;
-		$[31] = t15;
-		$[32] = t16;
-	} else t16 = $[32];
-	let t17;
-	if ($[33] !== followup.relation || $[34] !== t) {
-		t17 = followup.relation && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "whitespace-nowrap",
-			children: t(RELATION_KEYS[followup.relation])
-		});
-		$[33] = followup.relation;
-		$[34] = t;
-		$[35] = t17;
-	} else t17 = $[35];
-	let t18;
-	if ($[36] !== t12 || $[37] !== t16 || $[38] !== t17 || $[39] !== t6 || $[40] !== t9) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
-			children: [
-				t6,
-				t9,
-				t12,
-				t16,
-				t17
-			]
-		});
-		$[36] = t12;
-		$[37] = t16;
-		$[38] = t17;
-		$[39] = t6;
-		$[40] = t9;
-		$[41] = t18;
-	} else t18 = $[41];
-	return t18;
-}
-function _temp$15(item) {
-	return item.ticketId;
-}
-// src/client/pages/ticket/detail/components/followups.tsx
-function Followups(t0) {
-	const $ = (0, import_dist.c)(8);
-	const { followups } = t0;
-	const { t } = useTranslation();
-	if (!followups.length) {
-		let t1;
-		if ($[0] !== t) {
-			t1 = t("ticketFollowupsEmpty");
-			$[0] = t;
-			$[1] = t1;
-		} else t1 = $[1];
-		let t2;
-		if ($[2] !== t1) {
-			t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-				inline: true,
-				title: t1
-			});
-			$[2] = t1;
-			$[3] = t2;
-		} else t2 = $[3];
-		return t2;
-	}
-	let t1;
-	if ($[4] !== followups) {
-		t1 = followups.map(_temp$14);
-		$[4] = followups;
-		$[5] = t1;
-	} else t1 = $[5];
-	let t2;
-	if ($[6] !== t1) {
-		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: "m-0 flex list-none flex-col gap-2 p-0",
-			children: t1
-		});
-		$[6] = t1;
-		$[7] = t2;
-	} else t2 = $[7];
-	return t2;
-}
-function _temp$14(item) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-		className: "flex min-w-0 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2.5",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 items-start justify-between gap-3",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-				children: sanitizeChatText(item.message)
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupStateBadge, { followup: item.followup })]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FollowupSummary, { followup: item.followup })]
-	}, item.id);
-}
-// src/client/pages/ticket/detail/components/issues.tsx
-function Issues(t0) {
-	const $ = (0, import_dist.c)(13);
-	const { issues } = t0;
-	const { t } = useTranslation();
-	const { openThread } = useActions();
-	let t1;
-	if ($[0] !== t) {
-		t1 = t("ticketIssues");
-		$[0] = t;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== issues.length || $[3] !== t) {
-		t2 = issues.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
-			children: [
-				t("ticketSourceSubscription"),
-				" ",
-				"·",
-				" ",
-				issues.length
-			]
-		});
-		$[2] = issues.length;
-		$[3] = t;
-		$[4] = t2;
-	} else t2 = $[4];
-	let t3;
-	if ($[5] !== issues || $[6] !== openThread || $[7] !== t) {
-		t3 = issues.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: "m-0 flex list-none flex-col gap-2.5 p-0",
-			children: issues.map((issue) => {
-				const target = parseThreadTarget(issue);
-				const ref = target.type === "forge" ? `#${target.number}` : issue.refId;
-				const href = sourceHref(issue.channelId, issue.url ?? void 0);
-				const Icon = issue.issueState === "closed" ? IssueClosedIcon : IssueOpenIcon;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex items-start gap-2 text-[13px] leading-5 text-(--dsw-alias-label-secondary)",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-							"aria-hidden": "true",
-							width: 14,
-							height: 14,
-							className: "mt-0.5 shrink-0"
-						}),
-						href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-							href,
-							target: "_blank",
-							rel: "noreferrer",
-							className: "shrink-0 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
-							children: ref
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: ref }),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-							type: "button",
-							className: "min-w-0 flex-1 cursor-pointer rounded-md border-0 bg-transparent p-0 text-left font-[inherit] text-inherit underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-							onClick: () => openThread(issue.id),
-							children: issue.title
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "shrink-0 text-xs leading-5",
-							children: t(issue.issueState === "closed" ? "ticketIssueClosed" : issue.issueState === "open" ? "ticketIssueOpen" : "ticketIssueUnknown")
-						})
-					]
-				}, issue.id);
-			})
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-			inline: true,
-			title: t("ticketIssuesEmpty")
-		});
-		$[5] = issues;
+		$[5] = labels;
 		$[6] = openThread;
 		$[7] = t;
 		$[8] = t3;
@@ -88077,6 +88934,204 @@ function Issues(t0) {
 		$[12] = t4;
 	} else t4 = $[12];
 	return t4;
+}
+// src/client/pages/ticket/detail/components/executions.tsx
+const STATUS = {
+	queued: "ticketStatusQueued",
+	running: "ticketStatusRunning",
+	ended: "ticketEnded"
+};
+const OUTCOME = {
+	completed: "ticketStatusDone",
+	stopped: "ticketStopped",
+	restarted: "ticketRestarted",
+	failed: "resultPageVerifyStatusFailed",
+	ready: "ticketReported",
+	dropped: "ticketDropped"
+};
+function Executions(t0) {
+	const $ = (0, import_dist.c)(12);
+	const { executions } = t0;
+	const { t } = useTranslation();
+	const ctx = useDshContext();
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("ticketDetailExecutionsTitle");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== executions.length) {
+		t2 = executions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
+			children: executions.length
+		});
+		$[2] = executions.length;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] !== ctx || $[5] !== executions || $[6] !== t) {
+		t3 = !executions.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			inline: true,
+			title: t("ticketDetailExecutionsEmpty")
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
+			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: [...executions].sort(_temp$12).map((exec) => {
+				const start = exec.startedAt ?? exec.createdAt;
+				const state = exec.endedReason ? OUTCOME[exec.endedReason] : STATUS[exec.status];
+				const report = exec.reportState ? OUTCOME[exec.reportState] : null;
+				const failed = exec.reportState === "failed" || exec.endedReason === "failed";
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					className: "py-3 text-xs leading-5 first:pt-0 last:pb-0",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: `text-[13px] font-medium ${failed ? "text-(--dsw-alias-state-error-primary)" : ""}`,
+								children: [t(state), report && report !== state && ` · ${t(report)}`]
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "tabular-nums text-(--dsw-alias-label-secondary)",
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+									dateTime: start,
+									children: new Date(start).toLocaleString()
+								}), exec.endedAt && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [" – ", /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+									dateTime: exec.endedAt,
+									children: new Date(start).toDateString() === new Date(exec.endedAt).toDateString() ? new Date(exec.endedAt).toLocaleTimeString() : new Date(exec.endedAt).toLocaleString()
+								})] })]
+							})]
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							size: "sm",
+							variant: "outline",
+							onClick: () => ctx.uiWorkspace.openSession(exec.id),
+							children: t("overviewOpenSession")
+						})]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+						className: "text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+								className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+								children: t("ticketTechnicalDetails")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: "mt-1",
+								children: [
+									t("ticketSessionId"),
+									" ",
+									"·",
+									" ",
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: exec.id })
+								]
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [
+								exec.status,
+								exec.endedReason,
+								exec.reportState
+							].filter(Boolean).join(" · ") })
+						]
+					})]
+				}, exec.id);
+			})
+		});
+		$[4] = ctx;
+		$[5] = executions;
+		$[6] = t;
+		$[7] = t3;
+	} else t3 = $[7];
+	let t4;
+	if ($[8] !== t1 || $[9] !== t2 || $[10] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			meta: t2,
+			children: t3
+		});
+		$[8] = t1;
+		$[9] = t2;
+		$[10] = t3;
+		$[11] = t4;
+	} else t4 = $[11];
+	return t4;
+}
+function _temp$12(a, b) {
+	return b.createdAt.localeCompare(a.createdAt);
+}
+// src/client/pages/ticket/detail/components/issues.tsx
+function Issues(t0) {
+	const $ = (0, import_dist.c)(8);
+	const { issues } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("ticketIssues");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== issues || $[3] !== t) {
+		t2 = issues.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: issues.map((issue) => {
+				const target = parseThreadTarget(issue);
+				const ref = target.type === "forge" ? `${target.symbol}${target.number}` : null;
+				const href = sourceHref(issue.channelId, issue.url ?? void 0);
+				const Icon = issue.issueState === "closed" ? IssueClosedIcon : IssueOpenIcon;
+				const state = t(issue.issueState === "closed" ? "ticketIssueClosed" : issue.issueState === "open" ? "ticketIssueOpen" : "ticketIssueUnknown");
+				const title = !issue.title || isOpaqueIdentifier(issue.title) ? t("ticketIssueUntitled") : issue.title.trim();
+				const label = ref && !title.startsWith(ref) ? `${ref} ${title}` : title;
+				const content = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					title: state,
+					role: "img",
+					"aria-label": state,
+					className: "mt-0.5 shrink-0",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+						"aria-hidden": "true",
+						width: 16,
+						height: 16,
+						className: issue.issueState === "closed" ? "text-(--dsw-alias-state-done-primary)" : issue.issueState === "open" ? "text-(--dsw-alias-state-success-primary)" : "text-(--dsw-alias-label-secondary)"
+					})
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "min-w-0 [overflow-wrap:anywhere]",
+					children: label
+				})] });
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					className: "py-2.5 text-[13px] leading-5 first:pt-0 last:pb-0",
+					children: [href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+						href,
+						target: "_blank",
+						rel: "noreferrer",
+						className: "flex w-fit items-start gap-2 font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
+						children: content
+					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "flex items-start gap-2 font-medium",
+						children: content
+					}), (!ref || isOpaqueIdentifier(issue.title)) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+						className: "mt-1 text-xs text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+							className: "w-fit cursor-pointer",
+							children: t("ticketTechnicalDetails")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: [issue.refId, isOpaqueIdentifier(issue.title) && issue.title].filter(Boolean).join(" · ") })]
+					})]
+				}, issue.id);
+			})
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			inline: true,
+			title: t("ticketIssuesEmpty")
+		});
+		$[2] = issues;
+		$[3] = t;
+		$[4] = t2;
+	} else t2 = $[4];
+	let t3;
+	if ($[5] !== t1 || $[6] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			children: t2
+		});
+		$[5] = t1;
+		$[6] = t2;
+		$[7] = t3;
+	} else t3 = $[7];
+	return t3;
 }
 // src/client/pages/ticket/detail/components/metric.tsx
 function Metric(t0) {
@@ -88123,8 +89178,40 @@ function Metric(t0) {
 	} else t4 = $[9];
 	return t4;
 }
+// src/client/pages/ticket/detail/components/overview-text.tsx
+function OverviewText(t0) {
+	const $ = (0, import_dist.c)(6);
+	const { title, text, labels } = t0;
+	let t1;
+	if ($[0] !== labels || $[1] !== text) {
+		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(More, {
+			height: 168,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "min-w-0 overflow-x-auto text-[13px] leading-6 [overflow-wrap:anywhere] [&_h1]:text-sm! [&_h2]:text-sm! [&_h3]:text-sm!",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+					text,
+					labels
+				})
+			})
+		});
+		$[0] = labels;
+		$[1] = text;
+		$[2] = t1;
+	} else t1 = $[2];
+	let t2;
+	if ($[3] !== t1 || $[4] !== title) {
+		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title,
+			children: t1
+		});
+		$[3] = t1;
+		$[4] = title;
+		$[5] = t2;
+	} else t2 = $[5];
+	return t2;
+}
 // src/client/pages/ticket/detail/components/pending-ask-panel.tsx
-function PendingAskPanel({ ticketId, asks }) {
+function PendingAskPanel({ ticketId, asks, labels }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const [busyId, setBusyId] = (0, react.useState)(null);
@@ -88165,15 +89252,15 @@ function PendingAskPanel({ ticketId, asks }) {
 		}
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: "flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-state-warn-primary)/60 bg-(--dsw-alias-state-warn-primary)/5 p-4",
+		className: "flex flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
 		"aria-label": t("ticketDetailPendingAskTitle"),
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex items-center gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-				className: "m-0 text-sm font-semibold text-(--dsw-alias-state-warn-primary)",
+				className: "m-0 text-sm font-semibold",
 				children: t("ticketDetailPendingAskTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-				tone: "warning",
+			}), asks.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+				tone: "quiet",
 				children: asks.length
 			})]
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
@@ -88183,28 +89270,31 @@ function PendingAskPanel({ ticketId, asks }) {
 				const busy = answerMutation.isPending && busyId === ask.id;
 				const failure = failures[ask.id];
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-3.5",
+					className: "flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 first:border-0 first:pt-0",
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center justify-between gap-2",
+							className: "flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1",
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex items-center gap-2",
-								children: [isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-									tone: "info",
-									children: t("repoAddBadge")
-								}), ask.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "text-xs font-medium text-(--dsw-alias-label-primary)",
-									children: ask.title
-								})]
+								className: "min-w-0 flex-[1_1_16rem] text-[13px] leading-5 [overflow-wrap:anywhere]",
+								children: [
+									isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										tone: "info",
+										children: t("repoAddBadge")
+									}),
+									ask.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "block font-medium",
+										children: ask.title
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+										text: ask.message,
+										labels
+									})
+								]
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
 								dateTime: ask.createdAt,
 								className: "text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
 								children: new Date(ask.createdAt).toLocaleString()
 							})]
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: "m-0 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-							children: ask.message
 						}),
 						isRepoAdd ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-2",
@@ -88266,960 +89356,266 @@ function PendingAskPanel({ ticketId, asks }) {
 		})]
 	});
 }
-// src/client/pages/ticket/detail/components/pr-status.tsx
-function PrStatus(t0) {
-	const $ = (0, import_dist.c)(11);
-	const { prSummary } = t0;
-	const { t } = useTranslation();
-	if (!prSummary.prUrl || !/^https?:\/\//i.test(prSummary.prUrl) || !URL.canParse(prSummary.prUrl)) return null;
-	const blocked = prSummary.prState === "open" && prSummary.ciState === "failing";
-	let t1;
-	if ($[0] !== blocked || $[1] !== prSummary.prState || $[2] !== prSummary.prUrl || $[3] !== t) {
-		const { Icon, color, label } = {
-			open: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-state-success-primary)",
-				label: "ticketPrOpen"
-			},
-			blocked: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-state-warn-primary)",
-				label: "ticketPrBlocked"
-			},
-			merged: {
-				Icon: PullRequestMergedIcon,
-				color: "var(--dsw-alias-state-done-primary)",
-				label: "ticketPrMerged"
-			},
-			closed: {
-				Icon: PullRequestClosedIcon,
-				color: "var(--dsw-alias-state-error-primary)",
-				label: "ticketPrClosed"
-			},
-			unknown: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-label-tertiary)",
-				label: null
-			}
-		}[blocked ? "blocked" : prSummary.prState ?? "unknown"];
-		let t2;
-		if ($[5] !== prSummary.prUrl) {
-			t2 = parseThreadTarget({ url: prSummary.prUrl });
-			$[5] = prSummary.prUrl;
-			$[6] = t2;
-		} else t2 = $[6];
-		const target = t2;
-		const ref = target.type === "forge" && target.kind === "pull" ? `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number}` : "PR";
-		const description = [ref, label ? t(label) : ""].filter(Boolean).join(" · ");
-		const t3 = prSummary.prUrl;
-		let t4;
-		if ($[7] !== t) {
-			t4 = t("overviewOpenPr");
-			$[7] = t;
-			$[8] = t4;
-		} else t4 = $[8];
-		let t5;
-		if ($[9] !== ref) {
-			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "tabular-nums",
-				children: ref
-			});
-			$[9] = ref;
-			$[10] = t5;
-		} else t5 = $[10];
-		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-			href: t3,
-			target: "_blank",
-			rel: "noreferrer",
-			"aria-label": t4,
-			title: description,
-			className: "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-2.5 text-xs leading-4 font-medium text-(--dsw-alias-label-primary) no-underline outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) active:bg-(--dsw-alias-interactive-bg-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-					width: 12,
-					height: 12,
-					style: { color }
-				}),
-				t5,
-				label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "text-[11px] font-normal text-(--dsw-alias-label-secondary)",
-					children: t(label)
-				})
-			]
-		});
-		$[0] = blocked;
-		$[1] = prSummary.prState;
-		$[2] = prSummary.prUrl;
-		$[3] = t;
-		$[4] = t1;
-	} else t1 = $[4];
-	return t1;
-}
 // src/client/pages/ticket/detail/components/relations.tsx
 function Relations(t0) {
-	const $ = (0, import_dist.c)(11);
+	const $ = (0, import_dist.c)(31);
 	const { links, ticketId, empty, clear } = t0;
 	const { openTicket } = useActions();
 	const { t } = useTranslation();
 	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
-		t1 = {
-			queryKey: keys.ticketPage(1, 100),
-			queryFn: _temp$13
-		};
+		t1 = keys.ticketPage(1, 100);
 		$[0] = t1;
 	} else t1 = $[0];
-	const { data: tickets, error } = useQuery(t1);
-	if (error) {
-		const t2 = error instanceof Error ? error.message : "任务列表加载失败";
-		let t3;
-		if ($[1] !== t2) {
-			t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
-				children: t2
+	const t2 = links.length > 0;
+	let t3;
+	if ($[1] !== t2) {
+		t3 = {
+			queryKey: t1,
+			queryFn: _temp$11,
+			enabled: t2
+		};
+		$[1] = t2;
+		$[2] = t3;
+	} else t3 = $[2];
+	const { data: tickets, error, isLoading } = useQuery(t3);
+	if (!links.length) {
+		const t4 = clear ? "done" : "idle";
+		let t5;
+		if ($[3] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
+				state: t4,
+				size: 7
 			});
-			$[1] = t2;
-			$[2] = t3;
-		} else t3 = $[2];
-		return t3;
+			$[3] = t4;
+			$[4] = t5;
+		} else t5 = $[4];
+		let t6;
+		if ($[5] !== empty || $[6] !== t5) {
+			t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+				inline: true,
+				title: empty,
+				icon: t5
+			});
+			$[5] = empty;
+			$[6] = t5;
+			$[7] = t6;
+		} else t6 = $[7];
+		return t6;
 	}
-	let t2;
-	if ($[3] !== clear || $[4] !== empty || $[5] !== links || $[6] !== openTicket || $[7] !== t || $[8] !== ticketId || $[9] !== tickets?.data) {
-		t2 = links.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-			className: "m-0 flex list-none flex-col gap-2 p-0",
-			children: links.map((link) => {
+	if (isLoading) {
+		let t4;
+		if ($[8] !== t) {
+			t4 = t("commonLoading");
+			$[8] = t;
+			$[9] = t4;
+		} else t4 = $[9];
+		let t5;
+		if ($[10] !== t4) {
+			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+				children: t4
+			});
+			$[10] = t4;
+			$[11] = t5;
+		} else t5 = $[11];
+		return t5;
+	}
+	let t4;
+	if ($[12] !== error || $[13] !== t) {
+		t4 = error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)",
+			children: t("commonError")
+		});
+		$[12] = error;
+		$[13] = t;
+		$[14] = t4;
+	} else t4 = $[14];
+	let t5;
+	if ($[15] !== links || $[16] !== openTicket || $[17] !== t || $[18] !== ticketId || $[19] !== tickets?.data) {
+		let t6;
+		if ($[21] !== openTicket || $[22] !== t || $[23] !== ticketId || $[24] !== tickets?.data) {
+			t6 = (link) => {
 				const id = link.ticketId === ticketId ? link.relatedId : link.ticketId;
 				const task_0 = tickets?.data.find((task) => task.id === id);
+				const title = task_0?.title && !isOpaqueIdentifier(task_0.title) ? task_0.title : null;
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-					className: "flex flex-wrap items-center gap-x-2 gap-y-1",
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-							variant: "ghost",
-							size: "sm",
-							className: "max-w-full !h-auto !justify-start !whitespace-normal text-left",
-							onClick: () => openTicket(id),
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "text-xs text-(--dsw-alias-label-secondary)",
-								children: id
-							}), task_0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "[overflow-wrap:anywhere]",
-								children: task_0.title
-							})]
-						}),
-						task_0 && (() => {
-							const meta = TICKET_STATUS_META[task_0.status];
-							return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: meta.tone,
-								children: t(meta.label)
-							});
-						})(),
-						task_0?.needsHuman && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: "warning",
-							children: t("ticketStageNeedsHuman")
-						}),
-						Boolean(task_0?.paused) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-							tone: "warning",
-							children: t("ticketStatusPaused")
-						})
-					]
-				}, link.ticketId + link.relatedId + link.kind);
-			})
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-			inline: true,
-			title: empty,
-			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.StateDot, {
-				state: clear ? "done" : "idle",
-				size: 7
-			})
+					className: "py-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary) first:pt-0 last:pb-0",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: "min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] text-(--dsw-alias-label-primary) underline-offset-4 [overflow-wrap:anywhere] hover:underline",
+								onClick: () => openTicket(id),
+								children: title || (isOpaqueIdentifier(id) ? t("actionCenterOpenTicket") : id)
+							}),
+							task_0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(TICKET_STATUS_META[task_0.status].label) }),
+							task_0?.needsHuman && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketStageNeedsHuman") }),
+							Boolean(task_0?.paused) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("ticketStatusPaused") })
+						]
+					}), (title || isOpaqueIdentifier(id) || isOpaqueIdentifier(task_0?.title)) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+						className: "mt-1 [overflow-wrap:anywhere]",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", {
+								className: "w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)",
+								children: t("ticketTechnicalDetails")
+							}),
+							t("ticketId"),
+							" ",
+							"·",
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: id }),
+							!title && task_0?.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: task_0.title })
+						]
+					})]
+				}, `${link.ticketId}:${link.relatedId}:${link.kind}`);
+			};
+			$[21] = openTicket;
+			$[22] = t;
+			$[23] = ticketId;
+			$[24] = tickets?.data;
+			$[25] = t6;
+		} else t6 = $[25];
+		t5 = links.map(t6);
+		$[15] = links;
+		$[16] = openTicket;
+		$[17] = t;
+		$[18] = ticketId;
+		$[19] = tickets?.data;
+		$[20] = t5;
+	} else t5 = $[20];
+	let t6;
+	if ($[26] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: t5
 		});
-		$[3] = clear;
-		$[4] = empty;
-		$[5] = links;
-		$[6] = openTicket;
-		$[7] = t;
-		$[8] = ticketId;
-		$[9] = tickets?.data;
-		$[10] = t2;
-	} else t2 = $[10];
-	return t2;
+		$[26] = t5;
+		$[27] = t6;
+	} else t6 = $[27];
+	let t7;
+	if ($[28] !== t4 || $[29] !== t6) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t4, t6] });
+		$[28] = t4;
+		$[29] = t6;
+		$[30] = t7;
+	} else t7 = $[30];
+	return t7;
 }
-function _temp$13() {
+function _temp$11(t0) {
+	const { signal } = t0;
 	return getApiSupermeshTicket({
 		page: "1",
 		pageSize: "100"
-	});
+	}, { signal });
 }
-// src/client/pages/ticket/detail/components/timeline-panel.tsx
-const TASK_STATUS_META = {
-	pending: {
-		label: "ticketDetailTimelineTaskPending",
-		tone: "quiet"
-	},
-	active: {
-		label: "ticketDetailTimelineTaskActive",
-		tone: "info"
-	},
-	done: {
-		label: "ticketDetailTimelineTaskDone",
-		tone: "success"
-	},
-	paused: {
-		label: "ticketDetailTimelineTaskPaused",
-		tone: "warning"
-	},
-	blocked: {
-		label: "ticketDetailTimelineTaskBlocked",
-		tone: "danger"
-	},
-	retired: {
-		label: "ticketDetailTimelineTaskRetired",
-		tone: "quiet"
-	}
-};
-function orderTasks(tasks) {
-	const byParent = /* @__PURE__ */ new Map();
-	const ids = new Set(tasks.map((item) => item.id));
-	for (const task of tasks) {
-		const parentKey = task.parent && ids.has(task.parent) ? task.parent : null;
-		const list = byParent.get(parentKey);
-		if (list) list.push(task);
-		else byParent.set(parentKey, [task]);
-	}
-	const result = [];
-	const visited = /* @__PURE__ */ new Set();
-	const walk = (parentId, depth) => {
-		for (const item of byParent.get(parentId) ?? []) {
-			if (visited.has(item.id)) continue;
-			visited.add(item.id);
-			result.push({
-				task: item,
-				depth
-			});
-			walk(item.id, Math.min(depth + 1, 4));
-		}
-	};
-	walk(null, 0);
-	for (const task of tasks) if (!visited.has(task.id)) result.push({
-		task,
-		depth: 0
-	});
-	return result;
-}
-function TimelinePanel(t0) {
-	const $ = (0, import_dist.c)(107);
-	const { ticketId, timeline, closed } = t0;
-	const { t } = useTranslation();
-	const client = useQueryClient();
-	const [annotationText, setAnnotationText] = (0, react.useState)("");
-	const [targetTaskId, setTargetTaskId] = (0, react.useState)("__tree__");
-	const [openPriorityTaskId, setOpenPriorityTaskId] = (0, react.useState)(null);
-	const [openTargetMenu, setOpenTargetMenu] = (0, react.useState)(false);
-	const [actionError, setActionError] = (0, react.useState)(null);
-	let t1;
-	if ($[0] !== ticketId) {
-		t1 = (body) => postApiSupermeshTicketIdTimeline({ id: encodeURIComponent(ticketId) }, body);
-		$[0] = ticketId;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== client || $[3] !== ticketId) {
-		t2 = () => {
-			client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) });
-			client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) });
-			client.invalidateQueries({ queryKey: keys.ticket });
-		};
-		$[2] = client;
-		$[3] = ticketId;
-		$[4] = t2;
-	} else t2 = $[4];
-	let t3;
-	if ($[5] !== t1 || $[6] !== t2) {
-		t3 = {
-			mutationFn: t1,
-			onSettled: t2
-		};
-		$[5] = t1;
-		$[6] = t2;
-		$[7] = t3;
-	} else t3 = $[7];
-	const timelineMutation = useMutation(t3);
-	let t4;
-	bb0: {
-		if (!timeline) {
-			t4 = null;
-			break bb0;
-		}
-		let t5;
-		if ($[8] !== timeline.activeTreeId || $[9] !== timeline.trees) {
-			t5 = timeline.trees.find((tree) => tree.id === timeline.activeTreeId) ?? timeline.trees.at(-1) ?? null;
-			$[8] = timeline.activeTreeId;
-			$[9] = timeline.trees;
-			$[10] = t5;
-		} else t5 = $[10];
-		t4 = t5;
-	}
-	const activeTree = t4;
-	let t5;
-	bb1: {
-		if (!timeline) {
-			let t6;
-			if ($[11] === Symbol.for("react.memo_cache_sentinel")) {
-				t6 = [];
-				$[11] = t6;
-			} else t6 = $[11];
-			t5 = t6;
-			break bb1;
-		}
-		const t6 = activeTree?.tasks ?? timeline.tasks;
-		let t7;
-		if ($[12] !== t6) {
-			t7 = orderTasks(t6);
-			$[12] = t6;
-			$[13] = t7;
-		} else t7 = $[13];
-		t5 = t7;
-	}
-	const orderedTasks = t5;
-	const interactive = Boolean(timeline?.available && !closed);
-	let t6;
-	if ($[14] !== timeline?.progress) {
-		t6 = timeline?.progress ?? [0, 0];
-		$[14] = timeline?.progress;
-		$[15] = t6;
-	} else t6 = $[15];
-	const [doneCount, totalCount] = t6;
-	let t7;
-	if ($[16] !== doneCount || $[17] !== totalCount) {
-		t7 = totalCount > 0 ? Math.min(100, Math.round(doneCount / totalCount * 100)) : 0;
-		$[16] = doneCount;
-		$[17] = totalCount;
-		$[18] = t7;
-	} else t7 = $[18];
-	const progressPct = t7;
-	const activeTreeId = activeTree?.id ?? timeline?.activeTreeId ?? void 0;
-	let t8;
-	if ($[19] !== t || $[20] !== timelineMutation) {
-		t8 = async (body_0) => {
-			setActionError(null);
-			try {
-				await timelineMutation.mutateAsync(body_0);
-				return true;
-			} catch (t9) {
-				const reason = t9;
-				setActionError(reason instanceof Error ? reason.message : t("commonError"));
-				return false;
-			}
-		};
-		$[19] = t;
-		$[20] = timelineMutation;
-		$[21] = t8;
-	} else t8 = $[21];
-	const runAction = t8;
-	let t9;
-	if ($[22] !== t) {
-		t9 = t("ticketDetailTimelineAnnotateTargetTree");
-		$[22] = t;
-		$[23] = t9;
-	} else t9 = $[23];
-	let t10;
-	if ($[24] !== t9) {
-		t10 = {
-			id: "__tree__",
-			label: t9
-		};
-		$[24] = t9;
-		$[25] = t10;
-	} else t10 = $[25];
-	let t11;
-	if ($[26] !== orderedTasks || $[27] !== t || $[28] !== t10) {
-		let t12;
-		if ($[30] !== t) {
-			t12 = (t13) => {
-				const { task } = t13;
-				return {
-					id: task.id,
-					label: t("ticketDetailTimelineAnnotateTargetTask", { title: task.title })
-				};
-			};
-			$[30] = t;
-			$[31] = t12;
-		} else t12 = $[31];
-		t11 = [t10, ...orderedTasks.map(t12)];
-		$[26] = orderedTasks;
-		$[27] = t;
-		$[28] = t10;
-		$[29] = t11;
-	} else t11 = $[29];
-	const targetMenuItems = t11;
-	let t12;
-	let t13;
-	let t14;
-	let t15;
-	if ($[32] === Symbol.for("react.memo_cache_sentinel")) {
-		t12 = {
-			id: "P0",
-			label: "P0"
-		};
-		t13 = {
-			id: "P1",
-			label: "P1"
-		};
-		t14 = {
-			id: "P2",
-			label: "P2"
-		};
-		t15 = {
-			id: "P3",
-			label: "P3"
-		};
-		$[32] = t12;
-		$[33] = t13;
-		$[34] = t14;
-		$[35] = t15;
-	} else {
-		t12 = $[32];
-		t13 = $[33];
-		t14 = $[34];
-		t15 = $[35];
-	}
-	let t16;
-	if ($[36] !== t) {
-		t16 = t("ticketDetailTimelinePriorityClear");
-		$[36] = t;
-		$[37] = t16;
-	} else t16 = $[37];
-	let t17;
-	if ($[38] !== t16) {
-		t17 = [
-			t12,
-			t13,
-			t14,
-			t15,
-			{
-				id: "__clear__",
-				label: t16
-			}
-		];
-		$[38] = t16;
-		$[39] = t17;
-	} else t17 = $[39];
-	const priorityItems = t17;
-	let t18;
-	if ($[40] !== orderedTasks || $[41] !== t || $[42] !== targetTaskId) {
-		t18 = targetTaskId === "__tree__" ? t("ticketDetailTimelineAnnotateTargetTree") : t("ticketDetailTimelineAnnotateTargetTask", { title: orderedTasks.find((item) => item.task.id === targetTaskId)?.task.title ?? targetTaskId });
-		$[40] = orderedTasks;
-		$[41] = t;
-		$[42] = targetTaskId;
-		$[43] = t18;
-	} else t18 = $[43];
-	const selectedTargetLabel = t18;
-	let t19;
-	if ($[44] !== activeTreeId || $[45] !== annotationText || $[46] !== runAction || $[47] !== targetTaskId) {
-		t19 = async () => {
-			const trimmed = annotationText.trim();
-			if (!trimmed) return;
-			if (await runAction({
-				action: "annotate",
-				target: targetTaskId === "__tree__" ? {
-					kind: "tree",
-					treeId: activeTreeId
-				} : {
-					kind: "task",
-					treeId: activeTreeId,
-					taskId: targetTaskId
-				},
-				text: trimmed
-			})) setAnnotationText("");
-		};
-		$[44] = activeTreeId;
-		$[45] = annotationText;
-		$[46] = runAction;
-		$[47] = targetTaskId;
-		$[48] = t19;
-	} else t19 = $[48];
-	const handleAnnotate = t19;
-	let t20;
-	if ($[49] !== t) {
-		t20 = t("ticketDetailTimelineTitle");
-		$[49] = t;
-		$[50] = t20;
-	} else t20 = $[50];
-	let t21;
-	if ($[51] !== t) {
-		t21 = t("ticketDetailTimelineTitle");
-		$[51] = t;
-		$[52] = t21;
-	} else t21 = $[52];
-	let t22;
-	if ($[53] !== t21) {
-		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-sm font-semibold text-(--dsw-alias-label-primary)",
-			children: t21
-		});
-		$[53] = t21;
-		$[54] = t22;
-	} else t22 = $[54];
-	let t23;
-	if ($[55] !== doneCount || $[56] !== t || $[57] !== totalCount) {
-		t23 = totalCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: "info",
-			children: t("ticketBoardTimelineProgress", {
-				done: doneCount,
-				total: totalCount
-			})
-		});
-		$[55] = doneCount;
-		$[56] = t;
-		$[57] = totalCount;
-		$[58] = t23;
-	} else t23 = $[58];
-	let t24;
-	if ($[59] !== activeTree) {
-		t24 = activeTree?.title && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "truncate text-xs text-(--dsw-alias-label-secondary)",
-			children: activeTree.title
-		});
-		$[59] = activeTree;
-		$[60] = t24;
-	} else t24 = $[60];
-	let t25;
-	if ($[61] !== t22 || $[62] !== t23 || $[63] !== t24) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-wrap items-center gap-2",
-			children: [
-				t22,
-				t23,
-				t24
-			]
-		});
-		$[61] = t22;
-		$[62] = t23;
-		$[63] = t24;
-		$[64] = t25;
-	} else t25 = $[64];
-	let t26;
-	if ($[65] !== t || $[66] !== timeline) {
-		t26 = timeline && !timeline.available && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 mt-1 text-xs text-(--dsw-alias-label-tertiary)",
-			children: t("ticketDetailTimelineUnavailable")
-		});
-		$[65] = t;
-		$[66] = timeline;
-		$[67] = t26;
-	} else t26 = $[67];
-	let t27;
-	if ($[68] !== t25 || $[69] !== t26) {
-		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "min-w-0 flex-1",
-			children: [t25, t26]
-		});
-		$[68] = t25;
-		$[69] = t26;
-		$[70] = t27;
-	} else t27 = $[70];
-	let t28;
-	if ($[71] !== activeTreeId || $[72] !== interactive || $[73] !== runAction || $[74] !== t || $[75] !== timelineMutation) {
-		t28 = interactive && activeTreeId && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex shrink-0 items-center gap-2",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				type: "button",
-				size: "sm",
-				variant: "outline",
-				disabled: timelineMutation.isPending,
-				onClick: () => void runAction({
-					action: "control",
-					target: {
-						kind: "tree",
-						treeId: activeTreeId
-					},
-					intent: "pause"
-				}),
-				children: t("ticketDetailTimelinePause")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				type: "button",
-				size: "sm",
-				variant: "outline",
-				disabled: timelineMutation.isPending,
-				onClick: () => void runAction({
-					action: "control",
-					target: {
-						kind: "tree",
-						treeId: activeTreeId
-					},
-					intent: "resume"
-				}),
-				children: t("ticketDetailTimelineResume")
-			})]
-		});
-		$[71] = activeTreeId;
-		$[72] = interactive;
-		$[73] = runAction;
-		$[74] = t;
-		$[75] = timelineMutation;
-		$[76] = t28;
-	} else t28 = $[76];
-	let t29;
-	if ($[77] !== t27 || $[78] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-wrap items-center justify-between gap-3",
-			children: [t27, t28]
-		});
-		$[77] = t27;
-		$[78] = t28;
-		$[79] = t29;
-	} else t29 = $[79];
-	let t30;
-	if ($[80] !== progressPct || $[81] !== totalCount) {
-		t30 = totalCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "h-2 w-full overflow-hidden rounded-full bg-(--dsw-alias-border-l3)",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "h-full rounded-full bg-(--dsw-alias-state-business-primary) transition-all",
-				style: { width: `${progressPct}%` }
-			})
-		});
-		$[80] = progressPct;
-		$[81] = totalCount;
-		$[82] = t30;
-	} else t30 = $[82];
-	let t31;
-	if ($[83] !== actionError) {
-		t31 = actionError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-			children: actionError
-		});
-		$[83] = actionError;
-		$[84] = t31;
-	} else t31 = $[84];
-	let t32;
-	if ($[85] !== activeTreeId || $[86] !== annotationText || $[87] !== handleAnnotate || $[88] !== interactive || $[89] !== openPriorityTaskId || $[90] !== openTargetMenu || $[91] !== orderedTasks || $[92] !== priorityItems || $[93] !== runAction || $[94] !== selectedTargetLabel || $[95] !== t || $[96] !== targetMenuItems || $[97] !== targetTaskId || $[98] !== timeline || $[99] !== timelineMutation) {
-		t32 = !timeline || orderedTasks.length === 0 && timeline.reports.length === 0 && timeline.annotations.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-4 py-4 text-xs text-(--dsw-alias-label-tertiary)",
-			children: t("ticketDetailTimelineEmpty")
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-4",
-			children: [
-				orderedTasks.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-col gap-2",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-						className: "m-0 text-xs font-medium text-(--dsw-alias-label-secondary)",
-						children: t("ticketDetailTimelineTasks")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-						className: "m-0 flex list-none flex-col gap-1.5 p-0",
-						children: orderedTasks.map((t33) => {
-							const { task: task_0, depth } = t33;
-							const meta = TASK_STATUS_META[task_0.status];
-							const isPaused = task_0.status === "paused";
-							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-								style: { paddingLeft: `${depth * 18}px` },
-								className: "flex flex-col gap-1",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 px-3 py-2 text-xs",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex min-w-0 flex-1 flex-wrap items-center gap-2",
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: meta.tone,
-												className: "px-1.5! py-0! text-[10px]! leading-4!",
-												children: t(meta.label)
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "min-w-0 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-												children: task_0.title
-											}),
-											task_0.done[1] > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "font-mono text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
-												children: `[${task_0.done[0]}/${task_0.done[1]}]`
-											}),
-											task_0.priority && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: "info",
-												className: "px-1! py-0! text-[10px]! leading-4!",
-												children: task_0.priority
-											})
-										]
-									}), interactive && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex shrink-0 items-center gap-1.5",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-											open: openPriorityTaskId === task_0.id,
-											onClose: () => setOpenPriorityTaskId(null),
-											items: priorityItems,
-											selectedId: task_0.priority ?? "__clear__",
-											onSelect: (value) => {
-												setOpenPriorityTaskId(null);
-												const priority = value === "__clear__" ? null : value;
-												runAction({
-													action: "priority",
-													treeId: activeTreeId,
-													taskId: task_0.id,
-													priority
-												});
-											},
-											align: "end",
-											portal: true,
-											dense: true,
-											anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												type: "button",
-												size: "sm",
-												variant: "ghost",
-												disabled: timelineMutation.isPending,
-												className: "h-6! px-1.5! text-[11px]!",
-												onClick: () => setOpenPriorityTaskId((current) => current === task_0.id ? null : task_0.id),
-												children: [task_0.priority ?? "P?", /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, { size: 12 })]
-											})
-										}), (task_0.status === "active" || task_0.status === "pending" || task_0.status === "paused") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-											type: "button",
-											size: "sm",
-											variant: "ghost",
-											disabled: timelineMutation.isPending,
-											className: "h-6! px-1.5! text-[11px]!",
-											onClick: () => void runAction({
-												action: "control",
-												target: {
-													kind: "task",
-													treeId: activeTreeId,
-													taskId: task_0.id
-												},
-												intent: isPaused ? "resume" : "pause"
-											}),
-											children: t(isPaused ? "ticketDetailTimelineResume" : "ticketDetailTimelinePause")
-										})]
-									})]
-								}), task_0.note && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: "m-0 pl-3 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-									children: task_0.note
-								})]
-							}, task_0.id);
-						})
-					})]
-				}),
-				interactive && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-					className: "flex flex-wrap items-center gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3",
-					onSubmit: (event) => {
-						event.preventDefault();
-						handleAnnotate();
-					},
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-							open: openTargetMenu,
-							onClose: () => setOpenTargetMenu(false),
-							items: targetMenuItems,
-							selectedId: targetTaskId,
-							onSelect: (value_0) => {
-								setOpenTargetMenu(false);
-								setTargetTaskId(value_0);
-							},
-							align: "start",
-							portal: true,
-							dense: true,
-							anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								type: "button",
-								size: "sm",
-								variant: "outline",
-								disabled: timelineMutation.isPending,
-								onClick: () => setOpenTargetMenu(_temp$12),
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "max-w-44 truncate",
-									children: selectedTargetLabel
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, { size: 13 })]
-							})
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-							value: annotationText,
-							onChange: (event_0) => setAnnotationText(event_0.currentTarget.value),
-							placeholder: t("ticketDetailTimelineAnnotatePlaceholder"),
-							"aria-label": t("ticketDetailTimelineAnnotatePlaceholder"),
-							disabled: timelineMutation.isPending,
-							className: "min-w-48 flex-1 !text-xs"
-						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-							type: "submit",
-							size: "sm",
-							variant: "primary",
-							disabled: timelineMutation.isPending || !annotationText.trim(),
-							children: t("ticketDetailTimelineAnnotateSubmit")
-						})
-					]
-				}),
-				timeline.annotations.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-col gap-2",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-						className: "m-0 text-xs font-medium text-(--dsw-alias-label-secondary)",
-						children: t("ticketDetailTimelineAnnotations")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-						className: "m-0 flex list-none flex-col gap-2 p-0",
-						children: timeline.annotations.map(_temp2$8)
-					})]
-				}),
-				timeline.reports.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "flex flex-col gap-2",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-						className: "m-0 text-xs font-medium text-(--dsw-alias-label-secondary)",
-						children: t("ticketDetailTimelineReports")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-						className: "m-0 flex list-none flex-col gap-2.5 p-0",
-						children: [...timeline.reports].reverse().slice(0, 5).map((report) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-							className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/30 p-3 text-xs",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-(--dsw-alias-label-tertiary)",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "tabular-nums",
-										children: `${new Date(report.start).toLocaleTimeString()} – ${new Date(report.end).toLocaleTimeString()}`
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "tabular-nums",
-										children: `tools: ${report.toolCount}`
-									})]
-								}),
-								report.summary.progress.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-0.5",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-(--dsw-alias-label-secondary)",
-										children: t("ticketDetailTimelineReportProgress")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-										className: "m-0 list-disc pl-4 text-(--dsw-alias-label-primary)",
-										children: report.summary.progress.map(_temp3$5)
-									})]
-								}),
-								report.summary.uncertainties.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "mt-2 flex flex-col gap-0.5",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-(--dsw-alias-state-warn-primary)",
-										children: t("ticketDetailTimelineReportUncertainties")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-										className: "m-0 list-disc pl-4 text-(--dsw-alias-label-secondary)",
-										children: report.summary.uncertainties.map(_temp4$3)
-									})]
-								}),
-								report.summary.userActions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "mt-2 flex flex-col gap-0.5",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "text-[11px] font-medium text-(--dsw-alias-state-business-primary)",
-										children: t("ticketDetailTimelineReportUserActions")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-										className: "m-0 list-disc pl-4 text-(--dsw-alias-label-primary)",
-										children: report.summary.userActions.map(_temp5$2)
-									})]
-								})
-							]
-						}, report.id))
-					})]
-				})
-			]
-		});
-		$[85] = activeTreeId;
-		$[86] = annotationText;
-		$[87] = handleAnnotate;
-		$[88] = interactive;
-		$[89] = openPriorityTaskId;
-		$[90] = openTargetMenu;
-		$[91] = orderedTasks;
-		$[92] = priorityItems;
-		$[93] = runAction;
-		$[94] = selectedTargetLabel;
-		$[95] = t;
-		$[96] = targetMenuItems;
-		$[97] = targetTaskId;
-		$[98] = timeline;
-		$[99] = timelineMutation;
-		$[100] = t32;
-	} else t32 = $[100];
-	let t33;
-	if ($[101] !== t20 || $[102] !== t29 || $[103] !== t30 || $[104] !== t31 || $[105] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: "flex flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5",
-			"aria-label": t20,
-			children: [
-				t29,
-				t30,
-				t31,
-				t32
-			]
-		});
-		$[101] = t20;
-		$[102] = t29;
-		$[103] = t30;
-		$[104] = t31;
-		$[105] = t32;
-		$[106] = t33;
-	} else t33 = $[106];
-	return t33;
-}
-function _temp5$2(line_1, index_1) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line_1 }, index_1);
-}
-function _temp4$3(line_0, index_0) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line_0 }, index_0);
-}
-function _temp3$5(line, index) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: line }, index);
-}
-function _temp2$8(item_0) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-		className: "rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/30 px-3 py-2 text-xs",
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "flex flex-wrap items-center justify-between gap-2",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: "font-medium text-(--dsw-alias-label-primary)",
-					children: item_0.text
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-					className: "text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
-					children: new Date(item_0.createdAt).toLocaleTimeString()
-				})]
-			}),
-			item_0.control && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-(--dsw-alias-label-secondary)",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "info",
-					className: "px-1.5! py-0! text-[10px]! leading-4!",
-					children: item_0.control.action
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: item_0.control.outcome?.status ?? item_0.control.delivery })]
-			}),
-			item_0.reply && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1.5 border-l-2 border-(--dsw-alias-state-business-primary) pl-2.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
-				children: item_0.reply.text
-			})
-		]
-	}, item_0.id);
-}
-function _temp$12(open) {
-	return !open;
-}
-// src/client/pages/ticket/detail/page.tsx
+// src/client/pages/ticket/detail/components/repositories.tsx
 const REPO_SOURCE_KEYS = {
 	local: "repoAddSourceLocal",
 	clone: "repoAddSourceClone",
 	init: "repoAddSourceInit"
 };
-const REPO_STATUS_META = {
-	pending: {
-		label: "resultPageRepoStatusPending",
-		tone: "quiet"
-	},
-	ready: {
-		label: "resultPageRepoStatusReady",
-		tone: "warning"
-	},
-	merged: {
-		label: "resultPageRepoStatusMerged",
-		tone: "success"
-	},
-	closed: {
-		label: "resultPageRepoStatusClosed",
-		tone: "quiet"
-	},
-	rejected: {
-		label: "resultPageRepoStatusRejected",
-		tone: "danger"
-	}
-};
+function Repositories(t0) {
+	const $ = (0, import_dist.c)(11);
+	const { repositories } = t0;
+	const { t } = useTranslation();
+	let t1;
+	if ($[0] !== t) {
+		t1 = t("ticketDetailRepositoriesTitle");
+		$[0] = t;
+		$[1] = t1;
+	} else t1 = $[1];
+	let t2;
+	if ($[2] !== repositories.length) {
+		t2 = repositories.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "text-xs text-(--dsw-alias-label-tertiary)",
+			children: repositories.length
+		});
+		$[2] = repositories.length;
+		$[3] = t2;
+	} else t2 = $[3];
+	let t3;
+	if ($[4] !== repositories || $[5] !== t) {
+		t3 = repositories.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			inline: true,
+			title: t("ticketDetailRepositoriesEmpty")
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+			className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) p-0",
+			children: repositories.map((repo) => {
+				const isNoChanges = repo.status === "closed" && repo.mergeMethod === "no_changes";
+				const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+					className: "flex min-w-0 flex-col gap-1.5 py-3 text-xs first:pt-0 last:pb-0 [overflow-wrap:anywhere]",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-1.5",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+									width: 13,
+									height: 13,
+									className: "shrink-0 text-(--dsw-alias-label-secondary)"
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "font-medium",
+									children: repo.repositoryName
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-(--dsw-alias-label-secondary)",
+									children: t(REPO_SOURCE_KEYS[repo.sourceKind])
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: repo.mergeError ? "ml-auto text-(--dsw-alias-state-error-primary)" : "ml-auto text-(--dsw-alias-label-secondary)",
+									children: t(repo.mergeError ? "ticketBoardMergeErrorBadge" : isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status])
+								})
+							]
+						}),
+						repo.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "font-mono text-[11px] text-(--dsw-alias-label-secondary)",
+							title: repo.branch,
+							children: repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch
+						}),
+						prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+							href: prUrl,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							className: "inline-flex w-fit items-center gap-0.5 text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("overviewOpenPr") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 11 })]
+						}),
+						repo.mergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "break-all font-mono text-[11px] text-(--dsw-alias-state-error-primary)",
+							children: repo.mergeError
+						})
+					]
+				}, repo.repositoryId);
+			})
+		});
+		$[4] = repositories;
+		$[5] = t;
+		$[6] = t3;
+	} else t3 = $[6];
+	let t4;
+	if ($[7] !== t1 || $[8] !== t2 || $[9] !== t3) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title: t1,
+			meta: t2,
+			children: t3
+		});
+		$[7] = t1;
+		$[8] = t2;
+		$[9] = t3;
+		$[10] = t4;
+	} else t4 = $[10];
+	return t4;
+}
+// src/client/pages/ticket/detail/page.tsx
 function TicketDetail() {
-	const $ = (0, import_dist.c)(129);
+	const $ = (0, import_dist.c)(139);
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const { go, openResult } = useActions();
-	const { ticketId, returnTo } = useStore(_temp$11);
+	const { ticketId, returnTo } = useStore(_temp$10);
 	let t0;
 	if ($[0] !== ticketId) {
 		t0 = keys.ticketDetail(ticketId ?? "");
@@ -89354,199 +89750,205 @@ function TicketDetail() {
 	const detail = stored?.ticket?.id === ticketId ? stored : null;
 	const task = detail?.ticket;
 	const unavailable = stored !== void 0 && !detail;
+	let latest;
 	let t14;
+	if ($[33] !== detail?.executions) {
+		latest = latestExecution(detail?.executions ?? []);
+		t14 = executionFailure(latest);
+		$[33] = detail?.executions;
+		$[34] = latest;
+		$[35] = t14;
+	} else {
+		latest = $[34];
+		t14 = $[35];
+	}
+	const failure = t14;
+	const closed = Boolean(task && (task.status === "done" || task.status === "cancelled"));
+	const active = Boolean(task && !closed);
 	let t15;
+	if ($[36] !== detail?.inbox) {
+		t15 = detail?.inbox ?? [];
+		$[36] = detail?.inbox;
+		$[37] = t15;
+	} else t15 = $[37];
 	let t16;
+	if ($[38] !== t15) {
+		t16 = t15.filter(_temp2$8);
+		$[38] = t15;
+		$[39] = t16;
+	} else t16 = $[39];
+	const pendingAsks = t16;
 	let t17;
+	if ($[40] !== detail?.media) {
+		t17 = detail?.media ?? [];
+		$[40] = detail?.media;
+		$[41] = t17;
+	} else t17 = $[41];
 	let t18;
+	if ($[42] !== t17) {
+		t18 = t17.filter(_temp3$5);
+		$[42] = t17;
+		$[43] = t18;
+	} else t18 = $[43];
+	const inputImages = t18;
 	let t19;
+	if ($[44] !== detail?.media || $[45] !== detail?.prSummary?.prUrl || $[46] !== task) {
+		t19 = task && (task.status === "ready" || task.status === "done" || Boolean(task.resultSummary?.trim()) || Boolean(detail?.prSummary?.prUrl) || (detail?.media ?? []).some(_temp4$2));
+		$[44] = detail?.media;
+		$[45] = detail?.prSummary?.prUrl;
+		$[46] = task;
+		$[47] = t19;
+	} else t19 = $[47];
+	const hasResultView = Boolean(t19);
 	let t20;
-	if ($[33] !== cancel.isPending || $[34] !== channelList || $[35] !== ctx.uiWorkspace || $[36] !== detail || $[37] !== error || $[38] !== go || $[39] !== isLoading || $[40] !== markdownLabels || $[41] !== openResult || $[42] !== pause || $[43] !== returnTo || $[44] !== t || $[45] !== task || $[46] !== unavailable) {
-		const latest = latestExecution(detail?.executions ?? []);
-		const failure = executionFailure(latest);
-		const closed = Boolean(task && (task.status === "done" || task.status === "cancelled"));
-		const active = Boolean(task && !closed);
-		let t21;
-		if ($[54] !== detail?.inbox) {
-			t21 = detail?.inbox ?? [];
-			$[54] = detail?.inbox;
-			$[55] = t21;
-		} else t21 = $[55];
-		let t22;
-		if ($[56] !== t21) {
-			t22 = t21.filter(_temp2$7);
-			$[56] = t21;
-			$[57] = t22;
-		} else t22 = $[57];
-		const pendingAsks = t22;
-		const inputImages = (detail?.media ?? []).filter(_temp3$4);
-		let t23;
-		if ($[58] !== detail?.media || $[59] !== detail?.prSummary?.prUrl || $[60] !== task) {
-			t23 = task && (task.status === "ready" || task.status === "done" || Boolean(task.resultSummary?.trim()) || Boolean(detail?.prSummary?.prUrl) || (detail?.media ?? []).some(_temp4$2));
-			$[58] = detail?.media;
-			$[59] = detail?.prSummary?.prUrl;
-			$[60] = task;
-			$[61] = t23;
-		} else t23 = $[61];
-		const hasResultView = Boolean(t23);
-		let t24;
-		if ($[62] !== channelList || $[63] !== task?.channelId) {
-			t24 = channelList?.find((item_1) => item_1.id === task?.channelId);
-			$[62] = channelList;
-			$[63] = task?.channelId;
-			$[64] = t24;
-		} else t24 = $[64];
-		const channel = t24;
-		const end = task?.endedAt ?? latest?.endedAt ?? (/* @__PURE__ */ new Date()).toISOString();
-		const seconds = task?.status !== "queued" && task?.startedAt ? Math.max(0, Math.floor((new Date(end).getTime() - new Date(task.startedAt).getTime()) / 1e3)) : null;
-		t14 = "@container flex min-w-0 flex-col gap-5 pb-10";
-		if ($[65] !== t) {
-			t15 = t("ticketDetail");
-			$[65] = t;
-			$[66] = t15;
-		} else t15 = $[66];
-		let t25;
-		if ($[67] === Symbol.for("react.memo_cache_sentinel")) {
-			t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
-				width: 16,
-				height: 16
-			});
-			$[67] = t25;
-		} else t25 = $[67];
-		let t26;
-		if ($[68] !== go || $[69] !== returnTo) {
-			t26 = () => go(returnTo);
-			$[68] = go;
-			$[69] = returnTo;
-			$[70] = t26;
-		} else t26 = $[70];
-		let t27;
-		if ($[71] !== t) {
-			t27 = t("ticketBack");
-			$[71] = t;
-			$[72] = t27;
-		} else t27 = $[72];
-		if ($[73] !== t26 || $[74] !== t27) {
-			t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				variant: "ghost",
-				size: "sm",
-				icon: t25,
-				onClick: t26,
-				children: t27
-			}) });
-			$[73] = t26;
-			$[74] = t27;
-			$[75] = t16;
-		} else t16 = $[75];
-		if ($[76] !== isLoading || $[77] !== t) {
-			t17 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "status",
-				className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
-				children: t("commonLoading")
-			});
-			$[76] = isLoading;
-			$[77] = t;
-			$[78] = t17;
-		} else t17 = $[78];
-		if ($[79] !== error || $[80] !== t || $[81] !== unavailable) {
-			t18 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
-				children: error instanceof Error ? error.message : t("ticketNotFoundDescription")
-			});
-			$[79] = error;
-			$[80] = t;
-			$[81] = unavailable;
-			$[82] = t18;
-		} else t18 = $[82];
-		if ($[83] !== error || $[84] !== isLoading || $[85] !== t || $[86] !== task || $[87] !== unavailable) {
-			t19 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-				title: t("ticketNotFound"),
-				description: t("ticketNotFoundDescription"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SupermeshIcon, {
-					width: 28,
-					height: 28
+	if ($[48] !== channelList || $[49] !== task?.channelId) {
+		t20 = channelList?.find((item_1) => item_1.id === task?.channelId);
+		$[48] = channelList;
+		$[49] = task?.channelId;
+		$[50] = t20;
+	} else t20 = $[50];
+	const channel = t20;
+	const start = task?.status === "queued" ? task.createdAt : task?.startedAt;
+	const end = task?.status === "queued" ? null : task?.endedAt ?? latest?.endedAt;
+	let t21;
+	if ($[51] !== end || $[52] !== start) {
+		t21 = start ? Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1e3)) : null;
+		$[51] = end;
+		$[52] = start;
+		$[53] = t21;
+	} else t21 = $[53];
+	const seconds = t21;
+	let t22;
+	if ($[54] !== detail?.repositories) {
+		t22 = new Set(detail?.repositories.flatMap(_temp5$1));
+		$[54] = detail?.repositories;
+		$[55] = t22;
+	} else t22 = $[55];
+	let t23;
+	if ($[56] !== t22) {
+		t23 = [...t22];
+		$[56] = t22;
+		$[57] = t23;
+	} else t23 = $[57];
+	const branches = t23;
+	let t24;
+	if ($[58] !== t) {
+		t24 = t("ticketDetail");
+		$[58] = t;
+		$[59] = t24;
+	} else t24 = $[59];
+	let t25;
+	if ($[60] === Symbol.for("react.memo_cache_sentinel")) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+			width: 16,
+			height: 16
+		});
+		$[60] = t25;
+	} else t25 = $[60];
+	let t26;
+	if ($[61] !== go || $[62] !== returnTo) {
+		t26 = () => go(returnTo);
+		$[61] = go;
+		$[62] = returnTo;
+		$[63] = t26;
+	} else t26 = $[63];
+	let t27;
+	if ($[64] !== t) {
+		t27 = t("ticketBack");
+		$[64] = t;
+		$[65] = t27;
+	} else t27 = $[65];
+	let t28;
+	if ($[66] !== t26 || $[67] !== t27) {
+		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			variant: "ghost",
+			size: "sm",
+			icon: t25,
+			onClick: t26,
+			children: t27
+		}) });
+		$[66] = t26;
+		$[67] = t27;
+		$[68] = t28;
+	} else t28 = $[68];
+	let t29;
+	if ($[69] !== isLoading || $[70] !== t) {
+		t29 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+			children: t("commonLoading")
+		});
+		$[69] = isLoading;
+		$[70] = t;
+		$[71] = t29;
+	} else t29 = $[71];
+	let t30;
+	if ($[72] !== error || $[73] !== t || $[74] !== unavailable) {
+		t30 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
+			children: error instanceof Error ? error.message : t("ticketNotFoundDescription")
+		});
+		$[72] = error;
+		$[73] = t;
+		$[74] = unavailable;
+		$[75] = t30;
+	} else t30 = $[75];
+	let t31;
+	if ($[76] !== error || $[77] !== isLoading || $[78] !== t || $[79] !== task || $[80] !== unavailable) {
+		t31 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+			title: t("ticketNotFound"),
+			description: t("ticketNotFoundDescription"),
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SupermeshIcon, {
+				width: 28,
+				height: 28
+			})
+		});
+		$[76] = error;
+		$[77] = isLoading;
+		$[78] = t;
+		$[79] = task;
+		$[80] = unavailable;
+		$[81] = t31;
+	} else t31 = $[81];
+	let t32;
+	if ($[82] !== active || $[83] !== branches || $[84] !== cancel.isPending || $[85] !== channel || $[86] !== closed || $[87] !== detail || $[88] !== failure || $[89] !== hasResultView || $[90] !== inputImages || $[91] !== latest || $[92] !== markdownLabels || $[93] !== openResult || $[94] !== pause || $[95] !== pendingAsks || $[96] !== seconds || $[97] !== t || $[98] !== task) {
+		t32 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketHeader, {
+				ticketId: task.id,
+				ticket: task,
+				pr: detail.prSummary,
+				sessionId: latest?.status === "running" || latest?.startedAt ? latest.id : null,
+				actions: active ? [{
+					id: "pause",
+					label: t(task.paused ? "ticketResume" : "ticketPause"),
+					disabled: pause.isPending,
+					run: () => pause.mutate(!task.paused)
+				}, {
+					id: "cancel",
+					label: t("ticketCancel"),
+					danger: true,
+					disabled: cancel.isPending,
+					run: () => setConfirming(true)
+				}] : [],
+				badges: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [detail.needsHuman && !pendingAsks.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+					tone: "quiet",
+					children: t("ticketStageNeedsHuman")
+				}), Boolean(task.paused) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+					tone: "warning",
+					children: t("ticketStatusPaused")
+				})] }),
+				children: hasResultView && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					variant: "primary",
+					size: "sm",
+					onClick: () => openResult(task.id),
+					children: t(task.deliveryMode === "code" && !closed ? "ticketDetailViewResult" : "ticketBoardOpenResult")
 				})
-			});
-			$[83] = error;
-			$[84] = isLoading;
-			$[85] = t;
-			$[86] = task;
-			$[87] = unavailable;
-			$[88] = t19;
-		} else t19 = $[88];
-		t20 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-				className: "flex flex-wrap items-start justify-between gap-x-5 gap-y-3",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "min-w-0",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "mb-2 flex flex-wrap items-center gap-2",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
-								children: task.id
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: TICKET_STATUS_META[task.status].tone,
-								children: t(TICKET_STATUS_META[task.status].label)
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: TICKET_DELIVERY_MODE_META[task.deliveryMode].tone,
-								children: t(TICKET_DELIVERY_MODE_META[task.deliveryMode].label)
-							}),
-							detail.needsHuman && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "warning",
-								children: t("ticketStageNeedsHuman")
-							}),
-							Boolean(task.paused) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-								tone: "warning",
-								children: t("ticketStatusPaused")
-							})
-						]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-						className: "m-0 text-lg leading-7 font-medium [overflow-wrap:anywhere]",
-						children: task.title
-					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "flex min-w-0 flex-col items-end gap-1.5",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-end gap-2",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(PrStatus, { prSummary: detail.prSummary }),
-							hasResultView && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: task.status === "ready" ? "primary" : "outline",
-								size: "sm",
-								onClick: () => openResult(task.id),
-								children: t("ticketDetailViewResult")
-							}),
-							active && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "outline",
-								size: "sm",
-								disabled: pause.isPending,
-								onClick: () => pause.mutate(!task.paused),
-								children: task.paused ? t("ticketResume") : t("ticketPause")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "outline",
-								size: "sm",
-								disabled: cancel.isPending,
-								className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
-								onClick: () => setConfirming(true),
-								children: t("ticketCancel")
-							})] }),
-							latest?.id && (latest.status === "running" || latest.startedAt) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "outline",
-								size: "sm",
-								onClick: () => ctx.uiWorkspace.openSession(latest.id),
-								children: t("overviewOpenSession")
-							})
-						]
-					})
-				})]
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(PendingAskPanel, {
 				ticketId: task.id,
-				asks: pendingAsks
+				asks: pendingAsks,
+				labels: markdownLabels
 			}),
 			task.prepareError && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "alert",
@@ -89616,115 +90018,6 @@ function TicketDetail() {
 					})
 				]
 			}),
-			task.description?.trim() && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-				title: t("ticketDetailDescriptionTitle"),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "min-w-0 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
-						text: task.description,
-						labels: markdownLabels
-					})
-				})
-			}),
-			inputImages.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-				title: t("ticketDetailInputMediaTitle"),
-				meta: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "quiet",
-					children: inputImages.length
-				}),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "flex flex-wrap gap-2.5",
-					children: inputImages.map(_temp5$1)
-				})
-			}),
-			(task.resultSummary?.trim() || task.status === "ready") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-				title: t("ticketDetailResultSummaryTitle"),
-				meta: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-					size: "sm",
-					variant: "outline",
-					className: "ml-auto",
-					onClick: () => openResult(task.id),
-					children: t("ticketDetailViewResult")
-				}),
-				children: task.resultSummary?.trim() ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "min-w-0 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
-						text: task.resultSummary,
-						labels: markdownLabels
-					})
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
-					children: t("actionCenterNoSummary")
-				})
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-				title: t("ticketDetailRepositoriesTitle"),
-				meta: detail.repositories.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-					tone: "quiet",
-					children: detail.repositories.length
-				}),
-				children: detail.repositories.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
-					inline: true,
-					title: t("ticketDetailRepositoriesEmpty")
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-					className: "m-0 flex list-none flex-wrap gap-2.5 p-0",
-					children: detail.repositories.map((repo) => {
-						const statusMeta = REPO_STATUS_META[repo.status];
-						const isNoChanges = repo.status === "closed" && repo.mergeMethod === "no_changes";
-						const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
-						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-							className: "flex min-w-56 flex-1 flex-col gap-1.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3 text-xs",
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-1.5",
-									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-											width: 13,
-											height: 13,
-											className: "shrink-0 text-(--dsw-alias-label-tertiary)"
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "font-medium text-(--dsw-alias-label-primary)",
-											children: repo.repositoryName
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "neutral",
-											className: "px-1.5! py-0! text-[10px]! leading-4!",
-											children: t(REPO_SOURCE_KEYS[repo.sourceKind])
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: repo.mergeError ? "danger" : statusMeta.tone,
-											className: "px-1.5! py-0! text-[10px]! leading-4!",
-											children: t(repo.mergeError ? "ticketBoardMergeErrorBadge" : isNoChanges ? "resultPageRepoNoChanges" : statusMeta.label)
-										})
-									]
-								}),
-								repo.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)",
-									title: repo.branch,
-									children: repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch
-								}),
-								prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-									href: prUrl,
-									target: "_blank",
-									rel: "noopener noreferrer",
-									className: "inline-flex w-fit items-center gap-0.5 text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("overviewOpenPr") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 11 })]
-								}),
-								repo.mergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "break-all font-mono text-[11px] text-(--dsw-alias-state-error-primary)",
-									children: repo.mergeError
-								})
-							]
-						}, repo.repositoryId);
-					})
-				})
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(TimelinePanel, {
-				ticketId: task.id,
-				timeline: detail.timeline,
-				closed
-			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
 				className: "m-0 grid min-w-0 gap-3 @min-[460px]:grid-cols-2 @min-[820px]:grid-cols-4",
 				children: [
@@ -89736,6 +90029,7 @@ function TicketDetail() {
 						}),
 						children: detail.project ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 							className: "inline-flex min-w-0 items-center gap-1.5",
+							title: detail.project.name,
 							children: [task.channelId === "github" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitHubIcon, {
 								width: 14,
 								height: 14,
@@ -89772,7 +90066,13 @@ function TicketDetail() {
 						}),
 						children: seconds !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "tabular-nums",
-							children: seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+							children: seconds >= 3600 ? t("ticketHourMinute", {
+								hours: Math.floor(seconds / 3600),
+								minutes: Math.floor(seconds / 60) % 60
+							}) : seconds >= 60 ? t("ticketMinuteSecond", {
+								minutes: Math.floor(seconds / 60),
+								seconds: seconds % 60
+							}) : t("ticketSeconds", { seconds })
 						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 							inline: true,
 							title: t("ticketDurationUnknown"),
@@ -89785,10 +90085,14 @@ function TicketDetail() {
 							width: 17,
 							height: 17
 						}),
-						children: detail.repositories[0]?.branch ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						children: !detail.repositories.length && task.deliveryMode === "task" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+							inline: true,
+							title: t("ticketDetailRepositoriesEmpty"),
+							className: "font-normal"
+						}) : branches.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "min-w-0 truncate font-mono text-xs",
-							title: detail.repositories[0].branch,
-							children: detail.repositories[0].branch
+							title: branches.join(" · "),
+							children: branches.length === 1 ? branches[0] : t("ticketBranches", { count: branches.length })
 						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 							inline: true,
 							title: t("ticketBranchPending"),
@@ -89797,269 +90101,226 @@ function TicketDetail() {
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
-				className: "group rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("summary", {
-					className: "flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "min-w-0",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "block text-sm font-medium text-(--dsw-alias-label-primary)",
-							children: t("ticketDetailAuditDrawer")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-							className: "block text-xs text-(--dsw-alias-label-tertiary)",
-							children: t("ticketDetailAuditDrawerDesc")
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
-						size: 16,
-						className: "shrink-0 text-(--dsw-alias-label-tertiary) transition-transform group-open:rotate-180"
-					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "mt-4 flex flex-col gap-4 border-t border-(--dsw-alias-border-l3) pt-4",
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "grid min-w-0 items-start gap-4 @min-[740px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "@container flex min-w-0 flex-col gap-4",
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-							title: t("ticketDetailExecutionsTitle"),
-							meta: detail.executions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
-								children: detail.executions.length
-							}),
-							children: detail.executions.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp6$1) }),
+						task.description?.trim() && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OverviewText, {
+							title: t("ticketDetailDescriptionTitle"),
+							text: task.description,
+							labels: markdownLabels
+						}, `description:${task.id}`),
+						task.resultSummary?.trim() ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OverviewText, {
+							title: t("ticketDetailResultSummaryTitle"),
+							text: task.resultSummary,
+							labels: markdownLabels
+						}, `summary:${task.id}`) : task.status === "ready" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+							title: t("ticketDetailResultSummaryTitle"),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 								inline: true,
-								title: t("ticketDetailExecutionsEmpty")
-							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-								className: "m-0 flex list-none flex-col gap-2 p-0",
-								children: detail.executions.map((exec) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-									className: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 px-3 py-2 text-xs",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex min-w-0 flex-wrap items-center gap-2",
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: "font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
-												children: exec.id
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: exec.status === "running" ? "info" : exec.reportState === "failed" || exec.endedReason === "failed" ? "danger" : "quiet",
-												children: exec.status
-											}),
-											exec.reportState && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-												tone: exec.reportState === "ready" ? "success" : "danger",
-												children: exec.reportState
-											})
-										]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										size: "sm",
-										variant: "outline",
-										onClick: () => ctx.uiWorkspace.openSession(exec.id),
-										children: t("overviewOpenSession")
-									})]
-								}, exec.id))
+								title: t("actionCenterNoSummary")
+							})
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, {
+							contexts: detail.contexts,
+							labels: markdownLabels
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+							title: t("ticketDependencies"),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
+								links: detail.dependencies.filter(_temp7$1),
+								ticketId: task.id,
+								empty: t("ticketDependenciesEmpty"),
+								clear: true
 							})
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-							title: t("ticketFollowups"),
-							meta: detail.followups.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "text-xs font-normal text-(--dsw-alias-label-tertiary)",
-								children: detail.followups.length
-							}),
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Followups, { followups: detail.followups })
+							title: t("ticketRelatedTasks"),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
+								links: detail.dependencies.filter(_temp8$1),
+								ticketId: task.id,
+								empty: t("ticketRelatedTasksEmpty")
+							})
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "grid min-w-0 gap-4 @min-[740px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex min-w-0 flex-col gap-4",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Authorization, {
-										ticketId: task.id,
-										authorizations: detail.authorizations,
-										closed
-									}, task.id),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Issues, { issues: detail.topics.filter(_temp6$1) }),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, { contexts: detail.contexts }),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-										title: t("ticketDependencies"),
-										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-											links: detail.dependencies.filter(_temp7$1),
-											ticketId: task.id,
-											empty: t("ticketDependenciesEmpty"),
-											clear: true
-										})
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-										title: t("ticketRelatedTasks"),
-										children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Relations, {
-											links: detail.dependencies.filter(_temp8$1),
-											ticketId: task.id,
-											empty: t("ticketRelatedTasksEmpty")
-										})
-									})
-								]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-								title: t("ticketArrivals"),
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Arrivals, {
-									triggers: detail.triggers,
-									inbox: detail.inbox
-								}, task.id)
-							})]
+						inputImages.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+							title: t("ticketDetailInputMediaTitle"),
+							meta: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
+								children: inputImages.length
+							}),
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(InputImages, { images: inputImages })
+						}),
+						detail.timeline && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TimelinePanel, {
+							ticketId: task.id,
+							timeline: detail.timeline,
+							closed
 						})
+					]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+					className: "@container flex min-w-0 flex-col gap-4",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Authorization, {
+							ticketId: task.id,
+							authorizations: detail.authorizations,
+							closed
+						}, `authorization:${task.id}`),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Arrivals, {
+							triggers: detail.triggers,
+							inbox: detail.inbox,
+							followups: detail.followups,
+							labels: markdownLabels
+						}, task.id),
+						detail.repositories.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Repositories, { repositories: detail.repositories }),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Executions, { executions: detail.executions })
 					]
 				})]
 			})
 		] });
-		$[33] = cancel.isPending;
-		$[34] = channelList;
-		$[35] = ctx.uiWorkspace;
-		$[36] = detail;
-		$[37] = error;
-		$[38] = go;
-		$[39] = isLoading;
-		$[40] = markdownLabels;
-		$[41] = openResult;
-		$[42] = pause;
-		$[43] = returnTo;
-		$[44] = t;
-		$[45] = task;
-		$[46] = unavailable;
-		$[47] = t14;
-		$[48] = t15;
-		$[49] = t16;
-		$[50] = t17;
-		$[51] = t18;
-		$[52] = t19;
-		$[53] = t20;
-	} else {
-		t14 = $[47];
-		t15 = $[48];
-		t16 = $[49];
-		t17 = $[50];
-		t18 = $[51];
-		t19 = $[52];
-		t20 = $[53];
-	}
-	let t21;
-	if ($[89] === Symbol.for("react.memo_cache_sentinel")) {
-		t21 = () => setConfirming(false);
-		$[89] = t21;
-	} else t21 = $[89];
-	let t22;
-	if ($[90] !== t) {
-		t22 = t("ticketCancelTitle");
-		$[90] = t;
-		$[91] = t22;
-	} else t22 = $[91];
-	let t23;
-	if ($[92] !== t) {
-		t23 = t("ticketCancelDismiss");
-		$[92] = t;
-		$[93] = t23;
-	} else t23 = $[93];
-	let t24;
-	if ($[94] !== t) {
-		t24 = t("ticketCancelDescription");
-		$[94] = t;
-		$[95] = t24;
-	} else t24 = $[95];
-	const t25 = cancel.isPending;
-	let t26;
-	if ($[96] === Symbol.for("react.memo_cache_sentinel")) {
-		t26 = () => setConfirming(false);
-		$[96] = t26;
-	} else t26 = $[96];
-	let t27;
-	if ($[97] !== t) {
-		t27 = t("ticketCancelDismiss");
+		$[82] = active;
+		$[83] = branches;
+		$[84] = cancel.isPending;
+		$[85] = channel;
+		$[86] = closed;
+		$[87] = detail;
+		$[88] = failure;
+		$[89] = hasResultView;
+		$[90] = inputImages;
+		$[91] = latest;
+		$[92] = markdownLabels;
+		$[93] = openResult;
+		$[94] = pause;
+		$[95] = pendingAsks;
+		$[96] = seconds;
 		$[97] = t;
-		$[98] = t27;
-	} else t27 = $[98];
-	let t28;
-	if ($[99] !== cancel.isPending || $[100] !== t27) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			variant: "outline",
-			disabled: t25,
-			onClick: t26,
-			children: t27
-		});
-		$[99] = cancel.isPending;
-		$[100] = t27;
-		$[101] = t28;
-	} else t28 = $[101];
-	const t29 = cancel.isPending;
-	let t30;
-	if ($[102] !== cancel) {
-		t30 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
-		$[102] = cancel;
-		$[103] = t30;
-	} else t30 = $[103];
-	const t31 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
-	let t32;
-	if ($[104] !== t || $[105] !== t31) {
-		t32 = t(t31);
-		$[104] = t;
-		$[105] = t31;
-		$[106] = t32;
-	} else t32 = $[106];
+		$[98] = task;
+		$[99] = t32;
+	} else t32 = $[99];
 	let t33;
-	if ($[107] !== cancel.isPending || $[108] !== t30 || $[109] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[100] === Symbol.for("react.memo_cache_sentinel")) {
+		t33 = () => setConfirming(false);
+		$[100] = t33;
+	} else t33 = $[100];
+	let t34;
+	if ($[101] !== t) {
+		t34 = t("ticketCancelTitle");
+		$[101] = t;
+		$[102] = t34;
+	} else t34 = $[102];
+	let t35;
+	if ($[103] !== t) {
+		t35 = t("ticketCancelDismiss");
+		$[103] = t;
+		$[104] = t35;
+	} else t35 = $[104];
+	let t36;
+	if ($[105] !== t) {
+		t36 = t("ticketCancelDescription");
+		$[105] = t;
+		$[106] = t36;
+	} else t36 = $[106];
+	const t37 = cancel.isPending;
+	let t38;
+	if ($[107] === Symbol.for("react.memo_cache_sentinel")) {
+		t38 = () => setConfirming(false);
+		$[107] = t38;
+	} else t38 = $[107];
+	let t39;
+	if ($[108] !== t) {
+		t39 = t("ticketCancelDismiss");
+		$[108] = t;
+		$[109] = t39;
+	} else t39 = $[109];
+	let t40;
+	if ($[110] !== cancel.isPending || $[111] !== t39) {
+		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			variant: "outline",
+			disabled: t37,
+			onClick: t38,
+			children: t39
+		});
+		$[110] = cancel.isPending;
+		$[111] = t39;
+		$[112] = t40;
+	} else t40 = $[112];
+	const t41 = cancel.isPending;
+	let t42;
+	if ($[113] !== cancel) {
+		t42 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
+		$[113] = cancel;
+		$[114] = t42;
+	} else t42 = $[114];
+	const t43 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
+	let t44;
+	if ($[115] !== t || $[116] !== t43) {
+		t44 = t(t43);
+		$[115] = t;
+		$[116] = t43;
+		$[117] = t44;
+	} else t44 = $[117];
+	let t45;
+	if ($[118] !== cancel.isPending || $[119] !== t42 || $[120] !== t44) {
+		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "primary",
 			className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
-			disabled: t29,
-			onClick: t30,
-			children: t32
+			disabled: t41,
+			onClick: t42,
+			children: t44
 		});
-		$[107] = cancel.isPending;
-		$[108] = t30;
-		$[109] = t32;
-		$[110] = t33;
-	} else t33 = $[110];
-	let t34;
-	if ($[111] !== t28 || $[112] !== t33) {
-		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t28, t33] });
-		$[111] = t28;
-		$[112] = t33;
-		$[113] = t34;
-	} else t34 = $[113];
-	let t35;
-	if ($[114] !== confirming || $[115] !== t22 || $[116] !== t23 || $[117] !== t24 || $[118] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+		$[118] = cancel.isPending;
+		$[119] = t42;
+		$[120] = t44;
+		$[121] = t45;
+	} else t45 = $[121];
+	let t46;
+	if ($[122] !== t40 || $[123] !== t45) {
+		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t40, t45] });
+		$[122] = t40;
+		$[123] = t45;
+		$[124] = t46;
+	} else t46 = $[124];
+	let t47;
+	if ($[125] !== confirming || $[126] !== t34 || $[127] !== t35 || $[128] !== t36 || $[129] !== t46) {
+		t47 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open: confirming,
-			onClose: t21,
-			title: t22,
-			closeLabel: t23,
-			description: t24,
-			footer: t34
+			onClose: t33,
+			title: t34,
+			closeLabel: t35,
+			description: t36,
+			footer: t46
 		});
-		$[114] = confirming;
-		$[115] = t22;
-		$[116] = t23;
-		$[117] = t24;
-		$[118] = t34;
-		$[119] = t35;
-	} else t35 = $[119];
-	let t36;
-	if ($[120] !== t14 || $[121] !== t15 || $[122] !== t16 || $[123] !== t17 || $[124] !== t18 || $[125] !== t19 || $[126] !== t20 || $[127] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-			className: t14,
-			"aria-label": t15,
-			children: [
-				t16,
-				t17,
-				t18,
-				t19,
-				t20,
-				t35
-			]
-		});
-		$[120] = t14;
-		$[121] = t15;
-		$[122] = t16;
-		$[123] = t17;
-		$[124] = t18;
-		$[125] = t19;
-		$[126] = t20;
+		$[125] = confirming;
+		$[126] = t34;
 		$[127] = t35;
 		$[128] = t36;
-	} else t36 = $[128];
-	return t36;
+		$[129] = t46;
+		$[130] = t47;
+	} else t47 = $[130];
+	let t48;
+	if ($[131] !== t24 || $[132] !== t28 || $[133] !== t29 || $[134] !== t30 || $[135] !== t31 || $[136] !== t32 || $[137] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			className: "@container flex min-w-0 flex-col gap-5 pb-10",
+			"aria-label": t24,
+			children: [
+				t28,
+				t29,
+				t30,
+				t31,
+				t32,
+				t47
+			]
+		});
+		$[131] = t24;
+		$[132] = t28;
+		$[133] = t29;
+		$[134] = t30;
+		$[135] = t31;
+		$[136] = t32;
+		$[137] = t47;
+		$[138] = t48;
+	} else t48 = $[138];
+	return t48;
 }
 function _temp8$1(link_0) {
 	return link_0.kind === "relates";
@@ -90070,33 +90331,19 @@ function _temp7$1(link) {
 function _temp6$1(topic) {
 	return topic.kind === "issue";
 }
-function _temp5$1(media) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-		href: media.url,
-		target: "_blank",
-		rel: "noopener noreferrer",
-		className: "group flex w-36 flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 no-underline transition-colors hover:border-(--dsw-alias-state-business-primary)",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-			src: media.url,
-			alt: media.caption || media.name,
-			loading: "lazy",
-			className: "h-24 w-full object-cover"
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: "truncate border-t border-(--dsw-alias-border-l3) px-2 py-1 text-[11px] text-(--dsw-alias-label-secondary)",
-			children: media.caption || media.name
-		})]
-	}, media.id);
+function _temp5$1(repo) {
+	return repo.branch ? [repo.branch] : [];
 }
 function _temp4$2(item_0) {
 	return item_0.role === "output";
 }
-function _temp3$4(item) {
+function _temp3$5(item) {
 	return item.role === "input" && item.kind === "image" && item.url.startsWith("/api/supermesh/");
 }
-function _temp2$7(message) {
+function _temp2$8(message) {
 	return message.kind === "ask" && message.status === "pending";
 }
-function _temp$11(state) {
+function _temp$10(state) {
 	return state.navigation;
 }
 // src/client/pages/ticket/components/last-progress.tsx
@@ -90160,7 +90407,7 @@ function BoardCard(t0) {
 	const isDone = task.status === "done";
 	let t2;
 	if ($[2] !== task.repositories) {
-		t2 = task.repositories.some(_temp$10);
+		t2 = task.repositories.some(_temp$9);
 		$[2] = task.repositories;
 		$[3] = t2;
 	} else t2 = $[3];
@@ -90393,10 +90640,10 @@ function BoardCard(t0) {
 					className: "px-1.5! py-0! text-[11px]! leading-5!",
 					children: task.projectName
 				}),
-				visibleRepos.map(_temp2$6),
+				visibleRepos.map(_temp2$7),
 				hiddenRepos.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					className: "inline-flex items-center rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/55 px-1.5 py-0.5 font-mono text-[10px] leading-4 text-(--dsw-alias-label-tertiary)",
-					title: hiddenRepos.map(_temp3$3).join(", "),
+					title: hiddenRepos.map(_temp3$4).join(", "),
 					children: t("ticketBoardMoreRepos", { count: hiddenRepos.length })
 				})
 			]
@@ -90613,10 +90860,10 @@ function BoardCard(t0) {
 	} else t22 = $[135];
 	return t22;
 }
-function _temp3$3(repo_2) {
+function _temp3$4(repo_2) {
 	return repo_2.branch ? `${repo_2.repositoryName} (${repo_2.branch})` : repo_2.repositoryName;
 }
-function _temp2$6(repo_1) {
+function _temp2$7(repo_1) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 		className: "inline-flex max-w-full items-center gap-1 rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/55 px-1.5 py-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)",
 		title: repo_1.branch ? `${repo_1.repositoryName} (${repo_1.branch})` : repo_1.repositoryName,
@@ -90630,180 +90877,225 @@ function _temp2$6(repo_1) {
 		})]
 	}, repo_1.repositoryId);
 }
-function _temp$10(repo) {
+function _temp$9(repo) {
 	return Boolean(repo.mergeError);
 }
 // src/client/pages/ticket/components/board-column.tsx
-const INITIAL_LIMIT = 20;
+const PAGE_SIZE$1 = 20;
 function BoardColumn(t0) {
-	const $ = (0, import_dist.c)(41);
+	const $ = (0, import_dist.c)(54);
 	const { status, title, dotColor, count, filterParams } = t0;
 	const { t } = useTranslation();
-	const [limit, setLimit] = (0, react.useState)(INITIAL_LIMIT);
 	let t1;
-	if ($[0] !== filterParams || $[1] !== limit || $[2] !== status) {
-		t1 = keys.ticketBoard(status, {
-			...filterParams,
-			limit
-		});
+	if ($[0] !== filterParams || $[1] !== status) {
+		t1 = keys.ticketBoardPages(status, PAGE_SIZE$1, filterParams);
 		$[0] = filterParams;
-		$[1] = limit;
-		$[2] = status;
-		$[3] = t1;
-	} else t1 = $[3];
+		$[1] = status;
+		$[2] = t1;
+	} else t1 = $[2];
 	let t2;
-	if ($[4] !== filterParams || $[5] !== limit || $[6] !== status) {
-		t2 = () => getApiSupermeshTicket({
-			...filterParams,
-			status,
-			page: "1",
-			pageSize: String(limit)
-		});
-		$[4] = filterParams;
-		$[5] = limit;
-		$[6] = status;
-		$[7] = t2;
-	} else t2 = $[7];
+	if ($[3] !== filterParams || $[4] !== status) {
+		t2 = (t3) => {
+			const { pageParam, signal } = t3;
+			return getApiSupermeshTicket({
+				...filterParams,
+				status,
+				page: String(pageParam),
+				pageSize: String(PAGE_SIZE$1)
+			}, { signal });
+		};
+		$[3] = filterParams;
+		$[4] = status;
+		$[5] = t2;
+	} else t2 = $[5];
 	const t3 = status === "running" || status === "queued" || status === "ready" ? 4e3 : 3e4;
 	let t4;
-	if ($[8] !== t1 || $[9] !== t2 || $[10] !== t3) {
+	if ($[6] !== t1 || $[7] !== t2 || $[8] !== t3) {
 		t4 = {
 			queryKey: t1,
+			initialPageParam: 1,
 			queryFn: t2,
-			refetchInterval: t3,
-			placeholderData: keepPreviousData
+			getNextPageParam: _temp$8,
+			refetchInterval: t3
 		};
-		$[8] = t1;
-		$[9] = t2;
-		$[10] = t3;
-		$[11] = t4;
-	} else t4 = $[11];
-	const query = useQuery(t4);
+		$[6] = t1;
+		$[7] = t2;
+		$[8] = t3;
+		$[9] = t4;
+	} else t4 = $[9];
+	const query = useInfiniteQuery(t4);
+	let pages;
 	let t5;
-	if ($[12] !== query.data?.data) {
-		t5 = query.data?.data ?? [];
-		$[12] = query.data?.data;
-		$[13] = t5;
-	} else t5 = $[13];
+	if ($[10] !== query.data?.pages) {
+		pages = query.data?.pages ?? [];
+		t5 = [...new Map(pages.flatMap(_temp3$3)).values()];
+		$[10] = query.data?.pages;
+		$[11] = pages;
+		$[12] = t5;
+	} else {
+		pages = $[11];
+		t5 = $[12];
+	}
 	const items = t5;
-	const total = query.data?.total ?? count ?? 0;
-	const remaining = Math.max(0, total - items.length);
 	let t6;
-	if ($[14] !== query.dataUpdatedAt) {
-		t6 = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null;
-		$[14] = query.dataUpdatedAt;
+	if ($[13] !== count || $[14] !== pages) {
+		t6 = pages.at(-1)?.total ?? count;
+		$[13] = count;
+		$[14] = pages;
 		$[15] = t6;
 	} else t6 = $[15];
-	const refreshedAt = t6;
+	const total = t6;
+	const remaining = total === void 0 ? 0 : Math.max(0, total - items.length);
 	let t7;
-	if ($[16] !== dotColor) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	if ($[16] !== query.dataUpdatedAt) {
+		t7 = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null;
+		$[16] = query.dataUpdatedAt;
+		$[17] = t7;
+	} else t7 = $[17];
+	const refreshedAt = t7;
+	let t8;
+	if ($[18] !== dotColor) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "size-2 shrink-0 rounded-full",
 			style: { background: dotColor },
 			"aria-hidden": "true"
 		});
-		$[16] = dotColor;
-		$[17] = t7;
-	} else t7 = $[17];
-	let t8;
-	if ($[18] !== title) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 truncate text-xs leading-5 font-semibold text-(--dsw-alias-label-primary)",
-			children: title
-		});
-		$[18] = title;
+		$[18] = dotColor;
 		$[19] = t8;
 	} else t8 = $[19];
 	let t9;
-	if ($[20] !== t7 || $[21] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 items-center gap-2",
-			children: [t7, t8]
+	if ($[20] !== title) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: "m-0 truncate text-xs leading-5 font-semibold text-(--dsw-alias-label-primary)",
+			children: title
 		});
-		$[20] = t7;
-		$[21] = t8;
-		$[22] = t9;
-	} else t9 = $[22];
-	const t10 = status === "ready" && total > 0 ? "warning" : "quiet";
+		$[20] = title;
+		$[21] = t9;
+	} else t9 = $[21];
+	let t10;
+	if ($[22] !== t8 || $[23] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 items-center gap-2",
+			children: [t8, t9]
+		});
+		$[22] = t8;
+		$[23] = t9;
+		$[24] = t10;
+	} else t10 = $[24];
 	let t11;
-	if ($[23] !== t10 || $[24] !== total) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-			tone: t10,
+	if ($[25] !== status || $[26] !== total) {
+		t11 = total !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+			tone: status === "ready" && total > 0 ? "warning" : "quiet",
 			children: total
 		});
-		$[23] = t10;
-		$[24] = total;
-		$[25] = t11;
-	} else t11 = $[25];
+		$[25] = status;
+		$[26] = total;
+		$[27] = t11;
+	} else t11 = $[27];
 	let t12;
-	if ($[26] !== t11 || $[27] !== t9) {
+	if ($[28] !== t10 || $[29] !== t11) {
 		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex shrink-0 items-center justify-between gap-2 px-1",
-			children: [t9, t11]
+			children: [t10, t11]
 		});
-		$[26] = t11;
-		$[27] = t9;
-		$[28] = t12;
-	} else t12 = $[28];
+		$[28] = t10;
+		$[29] = t11;
+		$[30] = t12;
+	} else t12 = $[30];
 	let t13;
-	if ($[29] !== items || $[30] !== query.error || $[31] !== query.isFetching || $[32] !== query.isLoading || $[33] !== refreshedAt || $[34] !== remaining || $[35] !== t) {
-		t13 = query.error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[31] !== query.error || $[32] !== t) {
+		t13 = query.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 rounded-xl border border-(--dsw-alias-state-error-primary)/40 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)",
 			children: query.error instanceof Error ? query.error.message : t("commonError")
-		}) : query.isLoading && !items.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		});
+		$[31] = query.error;
+		$[32] = t;
+		$[33] = t13;
+	} else t13 = $[33];
+	let t14;
+	if ($[34] !== query.isLoading || $[35] !== t) {
+		t14 = query.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 px-2 py-4 text-center text-xs text-(--dsw-alias-label-tertiary)",
 			children: t("commonLoading")
-		}) : items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		});
+		$[34] = query.isLoading;
+		$[35] = t;
+		$[36] = t14;
+	} else t14 = $[36];
+	let t15;
+	if ($[37] !== items.length || $[38] !== query.isSuccess || $[39] !== t) {
+		t15 = query.isSuccess && items.length === 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: "m-0 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-3 py-6 text-center text-xs text-(--dsw-alias-label-tertiary)",
 			children: t("ticketBoardEmptyColumn")
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		});
+		$[37] = items.length;
+		$[38] = query.isSuccess;
+		$[39] = t;
+		$[40] = t15;
+	} else t15 = $[40];
+	let t16;
+	if ($[41] !== items || $[42] !== query || $[43] !== refreshedAt || $[44] !== remaining || $[45] !== t) {
+		t16 = items.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "-mr-2 flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-y-contain pr-2 [&>*]:shrink-0",
-			children: [items.map((task) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardCard, {
-				task,
+			children: [items.map((task_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardCard, {
+				task: task_0,
 				refreshedAt
-			}, task.id)), remaining > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			}, task_0.id)), query.hasNextPage && remaining > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				type: "button",
 				size: "sm",
 				variant: "ghost",
 				disabled: query.isFetching,
-				onClick: () => setLimit(_temp$9),
-				children: t("ticketBoardLoadMore", { count: remaining })
+				onClick: () => void query.fetchNextPage({ cancelRefetch: false }),
+				children: query.isFetchingNextPage ? t("commonLoading") : t("ticketBoardLoadMore", { count: remaining })
 			})]
 		});
-		$[29] = items;
-		$[30] = query.error;
-		$[31] = query.isFetching;
-		$[32] = query.isLoading;
-		$[33] = refreshedAt;
-		$[34] = remaining;
-		$[35] = t;
-		$[36] = t13;
-	} else t13 = $[36];
-	let t14;
-	if ($[37] !== t12 || $[38] !== t13 || $[39] !== title) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[41] = items;
+		$[42] = query;
+		$[43] = refreshedAt;
+		$[44] = remaining;
+		$[45] = t;
+		$[46] = t16;
+	} else t16 = $[46];
+	let t17;
+	if ($[47] !== t12 || $[48] !== t13 || $[49] !== t14 || $[50] !== t15 || $[51] !== t16 || $[52] !== title) {
+		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "flex min-h-0 w-[360px] flex-none flex-col gap-3 overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-3",
 			"aria-label": title,
-			children: [t12, t13]
+			children: [
+				t12,
+				t13,
+				t14,
+				t15,
+				t16
+			]
 		});
-		$[37] = t12;
-		$[38] = t13;
-		$[39] = title;
-		$[40] = t14;
-	} else t14 = $[40];
-	return t14;
+		$[47] = t12;
+		$[48] = t13;
+		$[49] = t14;
+		$[50] = t15;
+		$[51] = t16;
+		$[52] = title;
+		$[53] = t17;
+	} else t17 = $[53];
+	return t17;
 }
-function _temp$9(current) {
-	return Math.min(100, current + 20);
+function _temp3$3(page) {
+	return page.data.map(_temp2$6);
+}
+function _temp2$6(task) {
+	return [task.id, task];
+}
+function _temp$8(last) {
+	return last.data.length > 0 && last.page * last.pageSize < last.total ? last.page + 1 : void 0;
 }
 // src/client/pages/ticket/components/filters.tsx
 function Filters(t0) {
 	const $ = (0, import_dist.c)(56);
 	const { cancelledCount } = t0;
 	const { t } = useTranslation();
-	const { filters, openFilter } = useStore(_temp$8);
+	const { filters, openFilter } = useStore(_temp$7);
 	const { setTicketFilters, resetTicketFilters, setTicketFilterMenu } = useActions();
 	let t1;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -91012,7 +91304,7 @@ function _temp3$2(item) {
 function _temp2$5() {
 	return getApiSupermeshProject();
 }
-function _temp$8(state) {
+function _temp$7(state) {
 	return state.ticket;
 }
 // src/client/pages/ticket/components/row.tsx
@@ -91205,10 +91497,10 @@ function Row({ task, refreshedAt, className = "", queue }) {
 	});
 }
 // src/client/pages/ticket/components/list-view.tsx
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 10;
 function TicketListView(t0) {
-	const $ = (0, import_dist.c)(36);
-	const { filterParams, showCancelled } = t0;
+	const $ = (0, import_dist.c)(33);
+	const { filterParams } = t0;
 	const { t } = useTranslation();
 	const [page, setPage] = (0, react.useState)(1);
 	let t1;
@@ -91287,27 +91579,19 @@ function TicketListView(t0) {
 		$[18] = query.data?.data;
 		$[19] = t4;
 	} else t4 = $[19];
-	const rawItems = t4;
-	let t5;
-	if ($[20] !== rawItems || $[21] !== showCancelled) {
-		t5 = showCancelled ? rawItems : rawItems.filter(_temp$7);
-		$[20] = rawItems;
-		$[21] = showCancelled;
-		$[22] = t5;
-	} else t5 = $[22];
-	const items = t5;
+	const items = t4;
 	const total = query.data?.total ?? 0;
 	const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+	let t5;
+	if ($[20] !== query.dataUpdatedAt) {
+		t5 = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null;
+		$[20] = query.dataUpdatedAt;
+		$[21] = t5;
+	} else t5 = $[21];
+	const refreshedAt = t5;
 	let t6;
-	if ($[23] !== query.dataUpdatedAt) {
-		t6 = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : null;
-		$[23] = query.dataUpdatedAt;
-		$[24] = t6;
-	} else t6 = $[24];
-	const refreshedAt = t6;
-	let t7;
-	if ($[25] !== items || $[26] !== query.data?.queue || $[27] !== refreshedAt || $[28] !== t) {
-		t7 = items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+	if ($[22] !== items || $[23] !== query.data?.queue || $[24] !== refreshedAt || $[25] !== t) {
+		t6 = items.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			title: t("overviewTasksEmpty"),
 			description: t("overviewTasksEmptyDescription"),
 			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TasksIcon, {
@@ -91322,170 +91606,138 @@ function TicketListView(t0) {
 				queue: query.data?.queue
 			}, task.id))
 		});
-		$[25] = items;
-		$[26] = query.data?.queue;
-		$[27] = refreshedAt;
-		$[28] = t;
-		$[29] = t7;
-	} else t7 = $[29];
-	let t8;
-	if ($[30] !== page || $[31] !== pageCount) {
-		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Pagination, {
+		$[22] = items;
+		$[23] = query.data?.queue;
+		$[24] = refreshedAt;
+		$[25] = t;
+		$[26] = t6;
+	} else t6 = $[26];
+	let t7;
+	if ($[27] !== page || $[28] !== pageCount) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Pagination, {
 			page,
 			pageCount,
 			onChange: setPage
 		});
-		$[30] = page;
-		$[31] = pageCount;
+		$[27] = page;
+		$[28] = pageCount;
+		$[29] = t7;
+	} else t7 = $[29];
+	let t8;
+	if ($[30] !== t6 || $[31] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-3",
+			children: [t6, t7]
+		});
+		$[30] = t6;
+		$[31] = t7;
 		$[32] = t8;
 	} else t8 = $[32];
-	let t9;
-	if ($[33] !== t7 || $[34] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-3",
-			children: [t7, t8]
-		});
-		$[33] = t7;
-		$[34] = t8;
-		$[35] = t9;
-	} else t9 = $[35];
-	return t9;
-}
-function _temp$7(item) {
-	return item.status !== "cancelled";
+	return t8;
 }
 // src/client/pages/ticket/components/summary.tsx
 function TicketSummary(t0) {
-	const $ = (0, import_dist.c)(43);
-	const { filters } = t0;
+	const $ = (0, import_dist.c)(36);
+	const { counts } = t0;
 	const { t } = useTranslation();
 	const { setTicketFilters, setTicketViewMode } = useActions();
 	const selected = useStore(_temp$6);
 	let t1;
-	if ($[0] !== filters) {
-		t1 = keys.ticketCountFiltered(filters);
-		$[0] = filters;
+	if ($[0] !== t) {
+		t1 = t("ticketSummaryAll");
+		$[0] = t;
 		$[1] = t1;
 	} else t1 = $[1];
 	let t2;
-	if ($[2] !== filters) {
-		t2 = () => getApiSupermeshTicketCount(filters);
-		$[2] = filters;
-		$[3] = t2;
-	} else t2 = $[3];
-	let t3;
-	if ($[4] !== t1 || $[5] !== t2) {
-		t3 = {
-			queryKey: t1,
-			queryFn: t2,
-			refetchInterval: 3e4,
-			placeholderData: keepPreviousData
-		};
-		$[4] = t1;
-		$[5] = t2;
-		$[6] = t3;
-	} else t3 = $[6];
-	const data = useQuery(t3).data;
-	let t4;
-	if ($[7] !== t) {
-		t4 = t("ticketSummaryAll");
-		$[7] = t;
-		$[8] = t4;
-	} else t4 = $[8];
-	const t5 = data?.all ?? 0;
-	let t6;
-	if ($[9] !== t4 || $[10] !== t5) {
-		t6 = {
+	if ($[2] !== counts.all || $[3] !== t1) {
+		t2 = {
 			value: "all",
-			label: t4,
-			count: t5,
+			label: t1,
+			count: counts.all,
 			color: "var(--dsw-alias-label-primary)"
 		};
-		$[9] = t4;
-		$[10] = t5;
-		$[11] = t6;
-	} else t6 = $[11];
-	let t7;
-	if ($[12] !== t) {
-		t7 = t("overviewInProgress");
-		$[12] = t;
-		$[13] = t7;
-	} else t7 = $[13];
-	const t8 = data?.inProgress ?? 0;
-	let t9;
-	if ($[14] !== t7 || $[15] !== t8) {
-		t9 = {
+		$[2] = counts.all;
+		$[3] = t1;
+		$[4] = t2;
+	} else t2 = $[4];
+	let t3;
+	if ($[5] !== t) {
+		t3 = t("overviewInProgress");
+		$[5] = t;
+		$[6] = t3;
+	} else t3 = $[6];
+	let t4;
+	if ($[7] !== counts.inProgress || $[8] !== t3) {
+		t4 = {
 			value: "in_progress",
-			label: t7,
-			count: t8,
+			label: t3,
+			count: counts.inProgress,
 			color: "var(--dsw-alias-state-business-primary)"
 		};
-		$[14] = t7;
-		$[15] = t8;
-		$[16] = t9;
-	} else t9 = $[16];
-	let t10;
-	if ($[17] !== t) {
-		t10 = t("overviewCompleted");
-		$[17] = t;
-		$[18] = t10;
-	} else t10 = $[18];
-	const t11 = data?.completed ?? 0;
-	let t12;
-	if ($[19] !== t10 || $[20] !== t11) {
-		t12 = {
+		$[7] = counts.inProgress;
+		$[8] = t3;
+		$[9] = t4;
+	} else t4 = $[9];
+	let t5;
+	if ($[10] !== t) {
+		t5 = t("overviewCompleted");
+		$[10] = t;
+		$[11] = t5;
+	} else t5 = $[11];
+	let t6;
+	if ($[12] !== counts.completed || $[13] !== t5) {
+		t6 = {
 			value: "done",
-			label: t10,
-			count: t11,
+			label: t5,
+			count: counts.completed,
 			color: "var(--dsw-alias-state-success-primary)"
 		};
-		$[19] = t10;
-		$[20] = t11;
-		$[21] = t12;
-	} else t12 = $[21];
-	let t13;
-	if ($[22] !== t) {
-		t13 = t("overviewBlocked");
-		$[22] = t;
-		$[23] = t13;
-	} else t13 = $[23];
-	const t14 = data?.blocked ?? 0;
-	let t15;
-	if ($[24] !== t13 || $[25] !== t14) {
-		t15 = {
+		$[12] = counts.completed;
+		$[13] = t5;
+		$[14] = t6;
+	} else t6 = $[14];
+	let t7;
+	if ($[15] !== t) {
+		t7 = t("overviewBlocked");
+		$[15] = t;
+		$[16] = t7;
+	} else t7 = $[16];
+	let t8;
+	if ($[17] !== counts.blocked || $[18] !== t7) {
+		t8 = {
 			value: "blocked",
-			label: t13,
-			count: t14,
+			label: t7,
+			count: counts.blocked,
 			color: "var(--dsw-alias-state-error-primary)"
 		};
-		$[24] = t13;
-		$[25] = t14;
-		$[26] = t15;
-	} else t15 = $[26];
-	let t16;
-	if ($[27] !== t12 || $[28] !== t15 || $[29] !== t6 || $[30] !== t9) {
-		t16 = [
+		$[17] = counts.blocked;
+		$[18] = t7;
+		$[19] = t8;
+	} else t8 = $[19];
+	let t9;
+	if ($[20] !== t2 || $[21] !== t4 || $[22] !== t6 || $[23] !== t8) {
+		t9 = [
+			t2,
+			t4,
 			t6,
-			t9,
-			t12,
-			t15
+			t8
 		];
-		$[27] = t12;
-		$[28] = t15;
-		$[29] = t6;
-		$[30] = t9;
-		$[31] = t16;
-	} else t16 = $[31];
-	const cards = t16;
-	let t17;
-	if ($[32] !== t) {
-		t17 = t("ticketSummary");
-		$[32] = t;
-		$[33] = t17;
-	} else t17 = $[33];
-	let t18;
-	if ($[34] !== cards || $[35] !== selected || $[36] !== setTicketFilters || $[37] !== setTicketViewMode || $[38] !== t) {
-		t18 = cards.map((card) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+		$[20] = t2;
+		$[21] = t4;
+		$[22] = t6;
+		$[23] = t8;
+		$[24] = t9;
+	} else t9 = $[24];
+	const cards = t9;
+	let t10;
+	if ($[25] !== t) {
+		t10 = t("ticketSummary");
+		$[25] = t;
+		$[26] = t10;
+	} else t10 = $[26];
+	let t11;
+	if ($[27] !== cards || $[28] !== selected || $[29] !== setTicketFilters || $[30] !== setTicketViewMode || $[31] !== t) {
+		t11 = cards.map((card) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 			type: "button",
 			"aria-pressed": selected === card.value,
 			onClick: () => {
@@ -91507,26 +91759,26 @@ function TicketSummary(t0) {
 				})]
 			})]
 		}, card.value));
-		$[34] = cards;
-		$[35] = selected;
-		$[36] = setTicketFilters;
-		$[37] = setTicketViewMode;
-		$[38] = t;
-		$[39] = t18;
-	} else t18 = $[39];
-	let t19;
-	if ($[40] !== t17 || $[41] !== t18) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[27] = cards;
+		$[28] = selected;
+		$[29] = setTicketFilters;
+		$[30] = setTicketViewMode;
+		$[31] = t;
+		$[32] = t11;
+	} else t11 = $[32];
+	let t12;
+	if ($[33] !== t10 || $[34] !== t11) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "grid grid-cols-2 gap-3 @min-[740px]:grid-cols-4",
 			role: "group",
-			"aria-label": t17,
-			children: t18
+			"aria-label": t10,
+			children: t11
 		});
-		$[40] = t17;
-		$[41] = t18;
-		$[42] = t19;
-	} else t19 = $[42];
-	return t19;
+		$[33] = t10;
+		$[34] = t11;
+		$[35] = t12;
+	} else t12 = $[35];
+	return t12;
 }
 function _temp$6(state) {
 	return state.ticket.filters.status;
@@ -91555,7 +91807,7 @@ const BOARD_COLUMNS = [
 	}
 ];
 function TicketWorkspace() {
-	const $ = (0, import_dist.c)(102);
+	const $ = (0, import_dist.c)(82);
 	const { t } = useTranslation();
 	const { filters, viewMode: storedViewMode, fullscreen } = useStore(_temp$5);
 	const viewMode = storedViewMode === "list" ? "list" : "board";
@@ -91646,281 +91898,245 @@ function TicketWorkspace() {
 		t13 = $[22];
 	}
 	(0, react.useEffect)(t12, t13);
-	let filterParams;
-	let listFilterKey;
-	let listFilterParams;
-	let t14;
-	let t15;
-	let t16;
-	if ($[23] !== debouncedQuery || $[24] !== filters.channel || $[25] !== filters.projectId || $[26] !== filters.status) {
-		filterParams = Object.fromEntries(Object.entries({
-			query: debouncedQuery || void 0,
-			channel: filters.channel === "all" ? void 0 : filters.channel,
-			projectId: filters.projectId === "all" ? void 0 : filters.projectId
-		}).filter(_temp2$4));
-		listFilterParams = {
-			...filterParams,
-			...filters.status === "all" ? {} : { status: filters.status }
-		};
-		listFilterKey = JSON.stringify(listFilterParams);
-		t15 = useQuery;
-		t14 = keys.ticketCountFiltered(filterParams);
-		t16 = () => getApiSupermeshTicketCount(filterParams);
-		$[23] = debouncedQuery;
-		$[24] = filters.channel;
-		$[25] = filters.projectId;
-		$[26] = filters.status;
-		$[27] = filterParams;
-		$[28] = listFilterKey;
-		$[29] = listFilterParams;
-		$[30] = t14;
-		$[31] = t15;
-		$[32] = t16;
-	} else {
-		filterParams = $[27];
-		listFilterKey = $[28];
-		listFilterParams = $[29];
-		t14 = $[30];
-		t15 = $[31];
-		t16 = $[32];
-	}
-	let t17;
-	if ($[33] !== t14 || $[34] !== t16) {
-		t17 = {
-			queryKey: t14,
-			queryFn: t16,
-			refetchInterval: 4e3,
-			placeholderData: keepPreviousData
-		};
-		$[33] = t14;
-		$[34] = t16;
-		$[35] = t17;
-	} else t17 = $[35];
-	const counts = t15(t17);
+	const filterParams = Object.fromEntries(Object.entries({
+		query: debouncedQuery || void 0,
+		channel: filters.channel === "all" ? void 0 : filters.channel,
+		projectId: filters.projectId === "all" ? void 0 : filters.projectId
+	}).filter(_temp2$4));
+	const listFilterParams = {
+		...filterParams,
+		...!filters.showCancelled ? { excludeCancelled: "true" } : {},
+		...filters.status === "all" ? {} : { status: filters.status }
+	};
+	const listFilterKey = JSON.stringify(listFilterParams);
+	const counts = useQuery({
+		queryKey: keys.ticketCountFiltered(filterParams),
+		queryFn: (t14) => {
+			const { signal } = t14;
+			return getApiSupermeshTicketCount(filterParams, { signal });
+		},
+		refetchInterval: 4e3
+	});
 	const sectionClass = fullscreen ? "@container supermesh-fullscreen-enter absolute inset-0 z-20 flex min-h-0 flex-col gap-4 overflow-hidden bg-(--dsw-alias-bg-layer-1) px-6 py-5" : viewMode === "board" ? "@container flex min-h-0 min-w-0 flex-1 flex-col gap-4" : "@container flex min-w-0 flex-col gap-4 pb-10";
-	const t18 = `${viewTabsId}-${viewMode}-panel`;
-	const t19 = `${viewTabsId}-${viewMode}`;
-	const t20 = viewMode === "board" ? "min-h-0 min-w-0 flex-1" : fullscreen ? "min-h-0 min-w-0 flex-1 overflow-y-auto pr-1" : "min-w-0";
-	const t21 = `${fullscreen ? "" : "supermesh-view-enter"} ${viewMode === "board" ? "h-full" : ""} min-w-0`;
-	let t22;
-	if ($[36] !== counts.data || $[37] !== filterParams || $[38] !== filters.showCancelled || $[39] !== listFilterKey || $[40] !== listFilterParams || $[41] !== t || $[42] !== viewMode) {
-		t22 = viewMode === "list" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketListView, {
-			filterParams: listFilterParams,
-			showCancelled: filters.showCancelled
-		}, listFilterKey) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex h-full gap-3.5 overflow-x-auto overflow-y-hidden pb-2",
-			children: [BOARD_COLUMNS.map((column) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardColumn, {
-				status: column.status,
-				title: t(column.label),
-				dotColor: column.color,
-				count: counts.data?.[column.status],
-				filterParams
-			}, column.status)), filters.showCancelled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardColumn, {
-				status: "cancelled",
-				title: t("ticketBoardColCancelled"),
-				dotColor: "var(--dsw-alias-label-dimmed)",
-				count: counts.data?.cancelled,
-				filterParams
-			})]
-		});
-		$[36] = counts.data;
-		$[37] = filterParams;
-		$[38] = filters.showCancelled;
-		$[39] = listFilterKey;
-		$[40] = listFilterParams;
-		$[41] = t;
-		$[42] = viewMode;
-		$[43] = t22;
-	} else t22 = $[43];
-	let t23;
-	if ($[44] !== t21 || $[45] !== t22 || $[46] !== viewMode) {
-		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: t21,
-			children: t22
+	const t15 = `${viewTabsId}-${viewMode}-panel`;
+	const t16 = "tabpanel";
+	const t17 = `${viewTabsId}-${viewMode}`;
+	const t18 = viewMode === "board" ? "min-h-0 min-w-0 flex-1" : fullscreen ? "min-h-0 min-w-0 flex-1 overflow-y-auto pr-1" : "min-w-0";
+	const t19 = `${fullscreen ? "" : "supermesh-view-enter"} ${viewMode === "board" ? "h-full" : ""} min-w-0`;
+	const t20 = viewMode === "list" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketListView, { filterParams: listFilterParams }, listFilterKey) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "flex h-full gap-3.5 overflow-x-auto overflow-y-hidden pb-2",
+		children: [BOARD_COLUMNS.map((column) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardColumn, {
+			status: column.status,
+			title: t(column.label),
+			dotColor: column.color,
+			count: counts.data?.[column.status],
+			filterParams
+		}, column.status)), filters.showCancelled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardColumn, {
+			status: "cancelled",
+			title: t("ticketBoardColCancelled"),
+			dotColor: "var(--dsw-alias-label-dimmed)",
+			count: counts.data?.cancelled,
+			filterParams
+		})]
+	}, JSON.stringify(filterParams));
+	let t21;
+	if ($[23] !== t19 || $[24] !== t20 || $[25] !== viewMode) {
+		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: t19,
+			children: t20
 		}, viewMode);
-		$[44] = t21;
-		$[45] = t22;
-		$[46] = viewMode;
-		$[47] = t23;
-	} else t23 = $[47];
-	let t24;
-	if ($[48] !== t18 || $[49] !== t19 || $[50] !== t20 || $[51] !== t23) {
-		t24 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			id: t18,
-			role: "tabpanel",
-			"aria-labelledby": t19,
-			className: t20,
-			children: t23
+		$[23] = t19;
+		$[24] = t20;
+		$[25] = viewMode;
+		$[26] = t21;
+	} else t21 = $[26];
+	let t22;
+	if ($[27] !== t15 || $[28] !== t17 || $[29] !== t18 || $[30] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			id: t15,
+			role: t16,
+			"aria-labelledby": t17,
+			className: t18,
+			children: t21
 		});
-		$[48] = t18;
-		$[49] = t19;
-		$[50] = t20;
-		$[51] = t23;
-		$[52] = t24;
-	} else t24 = $[52];
-	const content = t24;
+		$[27] = t15;
+		$[28] = t17;
+		$[29] = t18;
+		$[30] = t21;
+		$[31] = t22;
+	} else t22 = $[31];
+	const content = t22;
+	let t23;
+	if ($[32] !== t) {
+		t23 = t("tabTickets");
+		$[32] = t;
+		$[33] = t23;
+	} else t23 = $[33];
+	let t24;
+	if ($[34] !== t) {
+		t24 = t("ticketViewModeLabel");
+		$[34] = t;
+		$[35] = t24;
+	} else t24 = $[35];
 	let t25;
-	if ($[53] !== t) {
-		t25 = t("tabTickets");
-		$[53] = t;
-		$[54] = t25;
-	} else t25 = $[54];
-	let t26;
-	if ($[55] !== t) {
-		t26 = t("ticketViewModeLabel");
-		$[55] = t;
-		$[56] = t26;
-	} else t26 = $[56];
-	let t27;
-	if ($[57] !== setTicketViewMode || $[58] !== t26 || $[59] !== viewMode || $[60] !== viewTabs) {
-		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
+	if ($[36] !== setTicketViewMode || $[37] !== t24 || $[38] !== viewMode || $[39] !== viewTabs) {
+		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
 			size: "sm",
 			value: viewMode,
 			onChange: setTicketViewMode,
 			items: viewTabs,
-			label: t26,
+			label: t24,
 			className: "w-fit shrink-0"
 		});
-		$[57] = setTicketViewMode;
-		$[58] = t26;
-		$[59] = viewMode;
-		$[60] = viewTabs;
-		$[61] = t27;
-	} else t27 = $[61];
+		$[36] = setTicketViewMode;
+		$[37] = t24;
+		$[38] = viewMode;
+		$[39] = viewTabs;
+		$[40] = t25;
+	} else t25 = $[40];
+	let t26;
+	if ($[41] === Symbol.for("react.memo_cache_sentinel")) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StatusTag, {});
+		$[41] = t26;
+	} else t26 = $[41];
+	const t27 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
 	let t28;
-	if ($[62] === Symbol.for("react.memo_cache_sentinel")) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StatusTag, {});
-		$[62] = t28;
-	} else t28 = $[62];
+	if ($[42] !== t || $[43] !== t27) {
+		t28 = t(t27);
+		$[42] = t;
+		$[43] = t27;
+		$[44] = t28;
+	} else t28 = $[44];
 	const t29 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
 	let t30;
-	if ($[63] !== t || $[64] !== t29) {
+	if ($[45] !== t || $[46] !== t29) {
 		t30 = t(t29);
-		$[63] = t;
-		$[64] = t29;
-		$[65] = t30;
-	} else t30 = $[65];
-	const t31 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
+		$[45] = t;
+		$[46] = t29;
+		$[47] = t30;
+	} else t30 = $[47];
+	let t31;
+	if ($[48] !== fullscreen || $[49] !== setTicketFullscreen) {
+		t31 = () => setTicketFullscreen(!fullscreen);
+		$[48] = fullscreen;
+		$[49] = setTicketFullscreen;
+		$[50] = t31;
+	} else t31 = $[50];
 	let t32;
-	if ($[66] !== t || $[67] !== t31) {
-		t32 = t(t31);
-		$[66] = t;
-		$[67] = t31;
-		$[68] = t32;
-	} else t32 = $[68];
-	let t33;
-	if ($[69] !== fullscreen || $[70] !== setTicketFullscreen) {
-		t33 = () => setTicketFullscreen(!fullscreen);
-		$[69] = fullscreen;
-		$[70] = setTicketFullscreen;
-		$[71] = t33;
-	} else t33 = $[71];
-	let t34;
-	if ($[72] !== fullscreen) {
-		t34 = fullscreen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MinimizeIcon, {
+	if ($[51] !== fullscreen) {
+		t32 = fullscreen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MinimizeIcon, {
 			width: 15,
 			height: 15
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MaximizeIcon, {
 			width: 15,
 			height: 15
 		});
-		$[72] = fullscreen;
-		$[73] = t34;
-	} else t34 = $[73];
-	let t35;
-	if ($[74] !== fullscreen || $[75] !== t30 || $[76] !== t32 || $[77] !== t33 || $[78] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[51] = fullscreen;
+		$[52] = t32;
+	} else t32 = $[52];
+	let t33;
+	if ($[53] !== fullscreen || $[54] !== t28 || $[55] !== t30 || $[56] !== t31 || $[57] !== t32) {
+		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex items-center gap-2",
-			children: [t28, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			children: [t26, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				className: "supermesh-icon-button",
 				size: "sm",
 				variant: "outline",
-				title: t30,
-				"aria-label": t32,
+				title: t28,
+				"aria-label": t30,
 				"aria-pressed": fullscreen,
-				onClick: t33,
-				icon: t34
+				onClick: t31,
+				icon: t32
 			})]
 		});
-		$[74] = fullscreen;
-		$[75] = t30;
-		$[76] = t32;
-		$[77] = t33;
-		$[78] = t34;
-		$[79] = t35;
-	} else t35 = $[79];
-	let t36;
-	if ($[80] !== t27 || $[81] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		$[53] = fullscreen;
+		$[54] = t28;
+		$[55] = t30;
+		$[56] = t31;
+		$[57] = t32;
+		$[58] = t33;
+	} else t33 = $[58];
+	let t34;
+	if ($[59] !== t25 || $[60] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
 			className: "flex flex-none flex-wrap items-center justify-between gap-3",
-			children: [t27, t35]
+			children: [t25, t33]
 		});
-		$[80] = t27;
-		$[81] = t35;
-		$[82] = t36;
-	} else t36 = $[82];
-	let t37;
-	if ($[83] !== filterParams || $[84] !== fullscreen || $[85] !== t || $[86] !== viewMode) {
-		t37 = !fullscreen && viewMode === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[59] = t25;
+		$[60] = t33;
+		$[61] = t34;
+	} else t34 = $[61];
+	let t35;
+	if ($[62] !== counts.data || $[63] !== counts.isLoading || $[64] !== fullscreen || $[65] !== t || $[66] !== viewMode) {
+		t35 = !fullscreen && viewMode === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex flex-col gap-5",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: "m-0 text-base leading-6 font-medium",
-				children: t("ticketTitle")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-				children: t("ticketListDescription")
-			})] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { filters: filterParams })]
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+					className: "m-0 text-base leading-6 font-medium",
+					children: t("ticketTitle")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+					children: t("ticketListDescription")
+				})] }),
+				counts.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "status",
+					className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
+					children: t("commonLoading")
+				}),
+				counts.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { counts: counts.data })
+			]
 		});
-		$[83] = filterParams;
-		$[84] = fullscreen;
-		$[85] = t;
-		$[86] = viewMode;
-		$[87] = t37;
-	} else t37 = $[87];
-	let t38;
-	if ($[88] !== counts.data?.cancelled || $[89] !== fullscreen) {
-		t38 = !fullscreen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		$[62] = counts.data;
+		$[63] = counts.isLoading;
+		$[64] = fullscreen;
+		$[65] = t;
+		$[66] = viewMode;
+		$[67] = t35;
+	} else t35 = $[67];
+	let t36;
+	if ($[68] !== counts.data?.cancelled || $[69] !== fullscreen) {
+		t36 = !fullscreen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "flex-none",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Filters, { cancelledCount: counts.data?.cancelled })
 		});
-		$[88] = counts.data?.cancelled;
-		$[89] = fullscreen;
-		$[90] = t38;
-	} else t38 = $[90];
-	let t39;
-	if ($[91] !== counts.error || $[92] !== t) {
-		t39 = counts.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[68] = counts.data?.cancelled;
+		$[69] = fullscreen;
+		$[70] = t36;
+	} else t36 = $[70];
+	let t37;
+	if ($[71] !== counts.error || $[72] !== t) {
+		t37 = counts.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 flex-none text-xs text-(--dsw-alias-state-error-primary)",
 			children: counts.error instanceof Error ? counts.error.message : t("commonError")
 		});
-		$[91] = counts.error;
-		$[92] = t;
-		$[93] = t39;
-	} else t39 = $[93];
-	let t40;
-	if ($[94] !== content || $[95] !== sectionClass || $[96] !== t25 || $[97] !== t36 || $[98] !== t37 || $[99] !== t38 || $[100] !== t39) {
-		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[71] = counts.error;
+		$[72] = t;
+		$[73] = t37;
+	} else t37 = $[73];
+	let t38;
+	if ($[74] !== content || $[75] !== sectionClass || $[76] !== t23 || $[77] !== t34 || $[78] !== t35 || $[79] !== t36 || $[80] !== t37) {
+		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: sectionClass,
-			"aria-label": t25,
+			"aria-label": t23,
 			children: [
+				t34,
+				t35,
 				t36,
 				t37,
-				t38,
-				t39,
 				content
 			]
 		});
-		$[94] = content;
-		$[95] = sectionClass;
-		$[96] = t25;
-		$[97] = t36;
-		$[98] = t37;
-		$[99] = t38;
-		$[100] = t39;
-		$[101] = t40;
-	} else t40 = $[101];
-	return t40;
+		$[74] = content;
+		$[75] = sectionClass;
+		$[76] = t23;
+		$[77] = t34;
+		$[78] = t35;
+		$[79] = t36;
+		$[80] = t37;
+		$[81] = t38;
+	} else t38 = $[81];
+	return t38;
 }
 function _temp2$4(entry) {
 	return Boolean(entry[1]);

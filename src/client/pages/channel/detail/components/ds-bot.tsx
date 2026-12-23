@@ -22,7 +22,6 @@ import { DeleteConfirmation } from '@/client/pages/channel/detail/components/del
 import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { MeshBotCreate } from '@/client/pages/channel/detail/components/mesh-bot-create'
 import { Section } from '@/client/pages/channel/detail/components/section'
-import { middleEllipsis } from '@/utils/display'
 
 type Channel = GetApiSupermeshChannelResponse[number]
 type RoomProjectStatus = NonNullable<Channel['meshRooms']>[number]['projectStatus']
@@ -33,7 +32,6 @@ interface RoomDraft {
   enabled: boolean
   defaultProjectId: string
   joined: boolean
-  projectSource: 'override' | 'workspace' | 'none'
   projectStatus: RoomProjectStatus
   directories: string[]
 }
@@ -56,7 +54,6 @@ function roomDrafts(channel: Channel | undefined): RoomDraft[] {
     enabled: saved.get(room.chatId)?.enabled !== false,
     defaultProjectId: saved.get(room.chatId)?.defaultProjectId ?? '',
     joined: true,
-    projectSource: room.projectSource,
     projectStatus: room.projectStatus,
     directories: [...room.directories],
   }))
@@ -70,7 +67,6 @@ function roomDrafts(channel: Channel | undefined): RoomDraft[] {
       enabled: group.enabled !== false,
       defaultProjectId: group.defaultProjectId ?? '',
       joined: false,
-      projectSource: 'none',
       projectStatus: 'unmatched',
       directories: [],
     })
@@ -260,9 +256,7 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
     })
   }
 
-  const statusLabel = draft.rooms.length === 0
-    ? t('channelDsBotNoJoinedRooms')
-    : t('channelDsBotRoomCount', { count: draft.rooms.length })
+  const joinedCount = draft.rooms.filter(room => room.joined).length
 
   return (
     <>
@@ -371,10 +365,10 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
                 </div>
               </Section>
 
-              <Section title={t('channelDsBotRoomsTitle')} description={t('channelDsBotRoomsHelp')}>
-                <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{statusLabel}</p>
+              <Section title={t('channelDsBotRoomsTitle')} description={joinedCount ? `${t('channelDsBotRoomCount', { count: joinedCount })} · ${t('channelDsBotRoomsHelp')}` : t('channelDsBotRoomsHelp')}>
+                {!joinedCount && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotNoJoinedRooms')}</p>}
                 {draft.rooms.length > 0 && (
-                  <ul className="m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) border-t border-(--dsw-alias-border-l3) p-0">
+                  <ul className="@container m-0 min-w-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0">
                     {draft.rooms.map((room) => {
                       const selected = room.defaultProjectId.trim()
                       const options = [
@@ -384,7 +378,7 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
                           ? [{ id: selected, label: t('channelDsBotProjectUnavailable') }]
                           : []),
                       ]
-                      const statusText = {
+                      const projectStatus = {
                         matched: t('channelDsBotProjectMatched'),
                         ambiguous: t('channelDsBotProjectAmbiguous'),
                         disabled: t('channelDsBotProjectDisabled'),
@@ -392,49 +386,41 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
                         unmatched: t('channelDsBotProjectUnmatched'),
                         none: t('channelDsBotProjectNoDirectory'),
                       }[room.projectStatus]
+                      const directory = room.directories[0]
+                      const disabled = busy || !room.joined
+                      const statusText = !room.joined
+                        ? t('channelDsBotGroupUnavailable')
+                        : !room.enabled
+                            ? t('channelDsBotGroupDisabled')
+                            : room.projectStatus === 'none' && !directory ? null : projectStatus
                       return (
-                        <li key={room.chatId} className="flex flex-col gap-3 py-3.5 first:pt-3.5 last:pb-0">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-col gap-0.5">
-                              <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
-                              <span className="truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{middleEllipsis(room.chatId, { head: 16, tail: 8 })}</span>
+                        <li key={room.chatId} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 @min-[480px]:grid-cols-[minmax(0,1fr)_clamp(9rem,28%,13rem)_auto]">
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="max-w-full truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)" title={`${room.name}\n${room.chatId}`}>{room.name}</span>
+                              {statusText && <Tag tone={room.joined && room.enabled ? statusTone[room.projectStatus] : 'quiet'}>{statusText}</Tag>}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              {!room.joined && <Tag tone="quiet">{t('channelDsBotGroupUnavailable')}</Tag>}
-                              <Tag tone={room.enabled ? statusTone[room.projectStatus] : 'quiet'}>
-                                {room.enabled ? statusText : t('channelDsBotGroupDisabled')}
-                              </Tag>
-                              <Switch
-                                checked={room.enabled}
-                                disabled={busy || !room.joined}
-                                label={`${room.name} · ${t('channelChatGroupEnabled')}`}
-                                onChange={enabled => editRoom(room.chatId, { enabled })}
-                              />
-                            </div>
+                            <p className="m-0 mt-0.5 truncate text-xs leading-5 text-(--dsw-alias-label-secondary)" title={room.directories.join('\n') || undefined}>
+                              {directory ?? t('channelDsBotProjectNoDirectory')}
+                            </p>
                           </div>
-
-                          <div className="grid gap-2.5 @min-[620px]:grid-cols-2">
-                            <div className="flex flex-col gap-1">
-                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomProject')}</span>
-                              <InlineChoiceMenu
-                                label={t('channelDsBotRoomProject')}
-                                value={selected}
-                                placeholder={t('channelDsBotProjectAuto')}
-                                options={options}
-                                disabled={busy || !room.joined}
-                                onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
-                              />
-                              {room.projectSource === 'override' && selected && (
-                                <span className="text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('channelDsBotProjectManual')}</span>
-                              )}
-                            </div>
-                            <div className="flex flex-col gap-1">
-                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelDsBotRoomWorkspace')}</span>
-                              <span title={room.directories[0]} className="truncate text-xs leading-5 text-(--dsw-alias-label-primary)">
-                                {room.directories[0] ?? t('channelDsBotProjectNoDirectory')}
-                              </span>
-                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{statusText}</span>
-                            </div>
+                          <div className="col-span-full row-start-2 flex min-w-0 flex-col @min-[480px]:col-span-1 @min-[480px]:col-start-2 @min-[480px]:row-start-1" title={selected ? `${t('channelDsBotProjectManual')} · ${options.find(option => option.id === selected)?.label}` : undefined}>
+                            <InlineChoiceMenu
+                              label={`${room.name} · ${t('channelDsBotRoomProject')}`}
+                              value={selected}
+                              placeholder={t('channelDsBotProjectAuto')}
+                              options={options}
+                              disabled={disabled}
+                              onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
+                            />
+                          </div>
+                          <div className="col-start-2 row-start-1 flex items-center @min-[480px]:col-start-3">
+                            <Switch
+                              checked={room.enabled}
+                              disabled={disabled}
+                              label={`${room.name} · ${t('channelChatGroupEnabled')}`}
+                              onChange={enabled => editRoom(room.chatId, { enabled })}
+                            />
                           </div>
                         </li>
                       )

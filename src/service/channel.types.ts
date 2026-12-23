@@ -60,6 +60,12 @@ export interface ChannelMeshRoom {
   projectStatus: ChannelMeshProjectStatus
 }
 
+export interface ChannelCredentialLocation {
+  ref: string
+  source: 'file' | 'env' | 'project-env' | 'user-env' | 'other' | 'unset'
+  path?: string
+}
+
 export interface ChannelView {
   id: string
   kind: ChannelKind
@@ -72,6 +78,7 @@ export interface ChannelView {
   configured: boolean
   supported: boolean
   hasCredential: boolean
+  credentialLocations?: ChannelCredentialLocation[]
   status: 'unsupported' | 'unconfigured' | 'disabled' | 'offline' | 'online'
   commitName: string
   commitEmail: string
