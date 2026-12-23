@@ -1,6 +1,7 @@
+import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketidResponse, PostApiSupermeshAskidAnswerBody } from '@/client/apis/index.type'
-import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { postApiSupermeshAskIdAnswer } from '@/client/apis'
@@ -12,9 +13,11 @@ type InboxMessage = GetApiSupermeshTicketidResponse['inbox'][number]
 export function PendingAskPanel({
   ticketId,
   asks,
+  labels,
 }: {
   ticketId: string
   asks: readonly InboxMessage[]
+  labels: MarkdownLabels
 }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -63,10 +66,10 @@ export function PendingAskPanel({
   }
 
   return (
-    <section className="flex flex-col gap-3 rounded-2xl border border-(--dsw-alias-state-warn-primary)/60 bg-(--dsw-alias-state-warn-primary)/5 p-4" aria-label={t('ticketDetailPendingAskTitle')}>
+    <section className="flex flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4" aria-label={t('ticketDetailPendingAskTitle')}>
       <div className="flex items-center gap-2">
-        <h3 className="m-0 text-sm font-semibold text-(--dsw-alias-state-warn-primary)">{t('ticketDetailPendingAskTitle')}</h3>
-        <Tag tone="warning">{asks.length}</Tag>
+        <h3 className="m-0 text-sm font-semibold">{t('ticketDetailPendingAskTitle')}</h3>
+        {asks.length > 1 && <Tag tone="quiet">{asks.length}</Tag>}
       </div>
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
         {asks.map((ask) => {
@@ -75,19 +78,17 @@ export function PendingAskPanel({
           const failure = failures[ask.id]
 
           return (
-            <li key={ask.id} className="flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+            <li key={ask.id} className="flex flex-col gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 first:border-0 first:pt-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0 flex-[1_1_16rem] text-[13px] leading-5 [overflow-wrap:anywhere]">
                   {isRepoAdd && <Tag tone="info">{t('repoAddBadge')}</Tag>}
-                  {ask.title && <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{ask.title}</span>}
+                  {ask.title && <span className="block font-medium">{ask.title}</span>}
+                  <MarkdownText text={ask.message} labels={labels} />
                 </div>
                 <time dateTime={ask.createdAt} className="text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
                   {new Date(ask.createdAt).toLocaleString()}
                 </time>
               </div>
-              <p className="m-0 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                {ask.message}
-              </p>
 
               {isRepoAdd
                 ? (

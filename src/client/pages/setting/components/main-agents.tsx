@@ -3,17 +3,19 @@ import type { ModelSelectionValue } from 'dsh-unified-model'
 import type { ReactNode } from 'react'
 import type {
   GetApiSupermeshAgentModelCatalogResponse,
+  GetApiSupermeshMainAgentidMemoryResponse,
   GetApiSupermeshMainAgentResponse,
   PatchApiSupermeshMainAgentidBody,
 } from '@/client/apis/index.type'
 import { Button, IconPlusOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ModelSelect } from 'dsh-unified-model'
 import { useId, useState } from 'react'
 import {
   deleteApiSupermeshMainAgentId,
   getApiSupermeshAgentModelCatalog,
   getApiSupermeshMainAgent,
+  getApiSupermeshMainAgentIdMemory,
   patchApiSupermeshMainAgentId,
   postApiSupermeshMainAgent,
   putApiSupermeshSessionOrchestrator,
@@ -21,7 +23,7 @@ import {
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { MainAgentMemorySummary } from '@/client/pages/setting/components/main-agent-memory'
+import { MainAgentMemory } from '@/client/pages/setting/components/main-agent-memory'
 
 type MainAgentItem = GetApiSupermeshMainAgentResponse[number]
 
@@ -76,6 +78,8 @@ function MainAgentBasicFields({
 
 function MainAgentCard({
   agent,
+  memory,
+  memoryError,
   catalogue,
   catalogueFetching,
   catalogueError,
@@ -83,6 +87,8 @@ function MainAgentCard({
   onSaved,
 }: {
   agent: MainAgentItem
+  memory?: GetApiSupermeshMainAgentidMemoryResponse
+  memoryError?: string
   catalogue?: GetApiSupermeshAgentModelCatalogResponse
   catalogueFetching: boolean
   catalogueError: string | null
@@ -91,6 +97,7 @@ function MainAgentCard({
 }): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const client = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -169,12 +176,6 @@ function MainAgentCard({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('reception')}>
-            {t('openReceptionSession')}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('orchestrator')}>
-            {t('openOrchestratorSession')}
-          </Button>
           <Button
             type="button"
             size="sm"
@@ -190,6 +191,12 @@ function MainAgentCard({
             }}
           >
             {t(editing ? 'settingCancel' : 'settingMainAgentEdit')}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('reception')}>
+            {t('openReceptionSession')}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('orchestrator')}>
+            {t('openOrchestratorSession')}
           </Button>
           {!agent.isDefault && (
             <Switch
@@ -307,7 +314,37 @@ function MainAgentCard({
         </div>
       )}
 
-      <MainAgentMemorySummary mainAgentId={agent.id} agentName={agent.name} />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--dsw-alias-border-l3) pt-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-(--dsw-alias-label-secondary)">{t('settingMainAgentMemoryTitle')}</span>
+          <Tag tone="info">{t('settingAgentMaintainedBadge')}</Tag>
+          {memory && (
+            <span className="text-[11px] text-(--dsw-alias-label-tertiary) tabular-nums">
+              {t('settingMainAgentMemoryQuota', {
+                entries: memory.quota.entries,
+                maxEntries: memory.quota.maxEntries,
+                chars: memory.quota.totalChars,
+                maxChars: memory.quota.maxTotalChars,
+              })}
+            </span>
+          )}
+          {memory?.limitsSource === 'override' && <Tag tone="quiet">{t('settingMainAgentMemoryLimitsOverride')}</Tag>}
+          {memoryError && <span role="alert" className="text-xs text-(--dsw-alias-state-error-primary)">{memoryError}</span>}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setMemoryOpen(true)
+            void client.invalidateQueries({ queryKey: keys.mainAgentMemory(agent.id) })
+          }}
+        >
+          {t('settingMainAgentMemoryManage')}
+        </Button>
+      </div>
+      <MainAgentMemory open={memoryOpen} onClose={() => setMemoryOpen(false)} mainAgentId={agent.id} agentName={agent.name} memory={memory} memoryError={memoryError} />
     </li>
   )
 }
@@ -317,6 +354,12 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
   const client = useQueryClient()
   const id = useId()
   const agents = useQuery({ queryKey: keys.mainAgent, queryFn: () => getApiSupermeshMainAgent() })
+  const memories = useQueries({
+    queries: (agents.data ?? []).map(agent => ({
+      queryKey: keys.mainAgentMemory(agent.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => getApiSupermeshMainAgentIdMemory({ id: encodeURIComponent(agent.id) }, { signal }),
+    })),
+  })
   const catalog = useQuery({ queryKey: keys.agentModelCatalog, queryFn: () => getApiSupermeshAgentModelCatalog() })
   const createMutation = useMutation({
     mutationFn: (body: { name: string, description?: string, persona?: string }) => postApiSupermeshMainAgent(body),
@@ -394,10 +437,12 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
       )}
       {agents.data && (
         <ul className="m-0 list-none p-0">
-          {agents.data.map(agent => (
+          {agents.data.map((agent, index) => (
             <MainAgentCard
               key={agent.id}
               agent={agent}
+              memory={memories[index]?.data}
+              memoryError={memories[index]?.error?.message}
               catalogue={catalog.data}
               catalogueFetching={catalog.isFetching}
               catalogueError={catalog.error?.message ?? null}

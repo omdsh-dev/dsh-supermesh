@@ -1,7 +1,7 @@
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { MergeMethod, RepoConflictState } from '@/client/pages/result/components/repo-delivery-card'
-import { Button, Modal, SegmentedControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import {
@@ -14,14 +14,19 @@ import {
 } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon, SupermeshIcon } from '@/client/components/icons'
+import { TicketHeader } from '@/client/components/ticket-header'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { DeliverableShowcase } from '@/client/pages/result/components/deliverable-showcase'
-import { RepoDeliveryCard } from '@/client/pages/result/components/repo-delivery-card'
-import { TimelineSummary } from '@/client/pages/result/components/timeline-summary'
-import { TICKET_DELIVERY_MODE_META, TICKET_STATUS_META } from '@/client/pages/ticket/model'
+import { ArtifactList, DeliverableShowcase, ExportActions, getAttachments } from '@/client/pages/result/components/deliverable-showcase'
+import { DeliveryOverview } from '@/client/pages/result/components/delivery-overview'
+import { MergeMethodSelect } from '@/client/pages/result/components/merge-method-select'
+import { isNoChangeRepo, RepoDeliveryCard } from '@/client/pages/result/components/repo-delivery-card'
+import { RepositoryChecks } from '@/client/pages/result/components/repository-checks'
+import { TimelinePanel } from '@/client/pages/ticket/detail/components/timeline-panel'
+
+type ResultView = 'overview' | 'attachments' | 'process'
 
 export function ResultPage(): ReactNode {
   const { t } = useTranslation()
@@ -39,6 +44,7 @@ export function ResultPage(): ReactNode {
     refetchOnMount: 'always',
   })
 
+  const [active, setView] = useState<ResultView>('overview')
   const [bulkMethod, setBulkMethod] = useState<'squash' | 'merge'>('squash')
   const [conflictsByRepo, setConflictsByRepo] = useState<Record<string, RepoConflictState>>({})
   const [banner, setBanner] = useState<{ tone: 'success' | 'error', text: string } | null>(null)
@@ -48,13 +54,13 @@ export function ResultPage(): ReactNode {
   const [mergingRepoId, setMergingRepoId] = useState<string | null>(null)
   const [resolvingRepoId, setResolvingRepoId] = useState<string | null>(null)
 
-  const invalidateAll = (): void => {
+  const invalidateAll = () => {
     void client.invalidateQueries({ queryKey: keys.pending })
     void client.invalidateQueries({ queryKey: keys.ticket })
     void client.invalidateQueries({ queryKey: keys.ticketCount })
     if (ticketId) {
-      void client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
       void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
+      return client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
     }
   }
 
@@ -101,10 +107,18 @@ export function ResultPage(): ReactNode {
   const canReject = Boolean(data && (!ticketClosed || canContinueTask))
   const unmergedRepos = isTask
     ? []
-    : (data?.repositories ?? []).filter(repo => repo.status !== 'merged' && repo.status !== 'closed')
+    : (data?.repositories ?? []).filter(repo => repo.status !== 'merged' && repo.status !== 'closed' && !isNoChangeRepo(repo))
   const hasLocalMergeableRepo = unmergedRepos.some(repo => repo.availableMergeMethods.includes('merge') || repo.availableMergeMethods.includes('squash'))
-  const inputImages = (data?.media ?? []).filter(item => item.role === 'input' && item.kind === 'image' && item.url.startsWith('/api/supermesh/'))
   const anyBusy = mergeMutation.isPending || rejectMutation.isPending || acceptMutation.isPending || dismissMutation.isPending
+
+  const { visuals, artifacts } = getAttachments(data ?? null)
+  const hasIssue = unmergedRepos.some(repo => conflictsByRepo[repo.repositoryId] || repo.mergeError)
+  const attachmentCount = visuals.length
+  const views: { id: ResultView, label: string, count?: number }[] = [
+    { id: 'overview', label: t('resultOverviewTab') },
+    { id: 'attachments', label: t('resultAttachmentsTab'), count: attachmentCount || undefined },
+    { id: 'process', label: t('resultProcessTab') },
+  ]
 
   const applyMergeOutcome = (outcome: Awaited<ReturnType<typeof postApiSupermeshTicketIdMerge>>): void => {
     const nextConflicts: Record<string, RepoConflictState> = {}
@@ -126,40 +140,26 @@ export function ResultPage(): ReactNode {
       const firstError = outcome.results.find(item => !item.ok)?.error
       setBanner({
         tone: 'error',
-        text: hasConflict ? t('actionCenterMergeConflictNotice') : (firstError ?? t('commonError')),
+        text: hasConflict ? t('resultPageConflictTitle') : (firstError ?? t('commonError')),
       })
     }
   }
 
-  const handleMergeAll = async (): Promise<void> => {
+  const handleMerge = async (repositoryId?: string, method?: MergeMethod): Promise<void> => {
     if (!ticketId)
       return
     setBanner(null)
-    setMergingRepoId('__all__')
-    try {
-      const outcome = await mergeMutation.mutateAsync(hasLocalMergeableRepo ? { method: bulkMethod } : {})
-      applyMergeOutcome(outcome)
-    }
-    catch (reason) {
-      setBanner({ tone: 'error', text: reason instanceof Error ? reason.message : t('commonError') })
-    }
-    finally {
-      setMergingRepoId(null)
-    }
-  }
-
-  const handleMergeSingle = async (repositoryId: string, method: MergeMethod): Promise<void> => {
-    if (!ticketId)
-      return
-    setBanner(null)
-    setMergingRepoId(repositoryId)
+    setMergingRepoId(repositoryId ?? '__all__')
     setConflictsByRepo((current) => {
+      if (!repositoryId)
+        return {}
       const next = { ...current }
       delete next[repositoryId]
       return next
     })
     try {
-      const outcome = await mergeMutation.mutateAsync({ repositoryId, method })
+      const input = repositoryId ? { repositoryId, method } : hasLocalMergeableRepo ? { method: bulkMethod } : {}
+      const outcome = await mergeMutation.mutateAsync(input)
       applyMergeOutcome(outcome)
     }
     catch (reason) {
@@ -186,6 +186,7 @@ export function ResultPage(): ReactNode {
         repositoryIds: [repositoryId],
         feedback: feedbackLines.join('\n'),
       })
+      setBanner({ tone: 'success', text: t('resultPageFeedbackSent') })
       setConflictsByRepo((current) => {
         const next = { ...current }
         delete next[repositoryId]
@@ -207,6 +208,8 @@ export function ResultPage(): ReactNode {
     setBanner(null)
     try {
       await rejectMutation.mutateAsync({ feedback: trimmed })
+      setBanner({ tone: 'success', text: t('resultPageFeedbackSent') })
+      setConflictsByRepo({})
       setRejectFeedback('')
       setRejectOpen(false)
     }
@@ -253,19 +256,12 @@ export function ResultPage(): ReactNode {
     }
   }
 
-  const summaryMarkdown = data?.resultSummary?.trim() || data?.latestWorkerReport?.trim() || ''
-
   return (
     <section className="@container flex min-w-0 flex-col gap-5 pb-10" aria-label={t('resultPageTitle')}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
         <Button variant="ghost" size="sm" icon={<ArrowLeftIcon width={16} height={16} />} onClick={() => go(returnTo)}>
           {t('resultPageBack')}
         </Button>
-        {ticketId && (
-          <Button variant="outline" size="sm" onClick={() => openTicket(ticketId)}>
-            {t('resultPageOpenDetail')}
-          </Button>
-        )}
       </div>
 
       {resultQuery.isLoading && <p role="status" className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>}
@@ -280,52 +276,31 @@ export function ResultPage(): ReactNode {
 
       {data && (
         <>
-          <header className="flex flex-col gap-4 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{data.ticketId}</span>
-                  <Tag tone="outline">{data.projectName}</Tag>
-                  <Tag tone={TICKET_STATUS_META[data.status].tone}>{t(TICKET_STATUS_META[data.status].label)}</Tag>
-                  <Tag tone={TICKET_DELIVERY_MODE_META[data.deliveryMode].tone}>{t(TICKET_DELIVERY_MODE_META[data.deliveryMode].label)}</Tag>
-                </div>
-                <h2 className="m-0 text-lg leading-7 font-semibold text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                  {data.title}
-                </h2>
-              </div>
-
-              {(!ticketClosed || canContinueTask) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {!ticketClosed && !isTask && unmergedRepos.length > 0 && (
-                    <>
-                      {hasLocalMergeableRepo && (
-                        <SegmentedControl
-                          id={`${controlId}-bulk-method`}
-                          label={t('resultPageMergeAll')}
-                          value={bulkMethod}
-                          onChange={value => setBulkMethod(value as 'squash' | 'merge')}
-                          options={[
-                            { value: 'squash', label: t('resultPageMergeMethodSquash') },
-                            { value: 'merge', label: t('resultPageMergeMethodMerge') },
-                          ]}
-                        />
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        disabled={anyBusy}
-                        onClick={() => void handleMergeAll()}
-                      >
-                        {t(mergingRepoId === '__all__' ? 'resultPageMerging' : 'resultPageMergeAll')}
-                      </Button>
-                    </>
-                  )}
-                  {!ticketClosed && (
+          <div className="flex min-w-0 flex-col gap-3">
+            <TicketHeader
+              ticketId={data.ticketId}
+              ticket={data}
+              pr={data.prUrl ? data : data.repositories.find(repo => repo.prUrl) ?? data}
+              sessionId={data.latestWorkerId}
+              actions={ticketClosed || rejectOpen
+                ? []
+                : [
+                    ...(unmergedRepos.length > 0 && active !== 'overview' ? [{ id: 'review', label: t(hasIssue ? 'resultReviewConflict' : 'resultReviewRepos'), run: () => setView('overview') }] : []),
+                    ...(unmergedRepos.length > 0 ? [{ id: 'accept', label: t(acceptMutation.isPending ? 'resultPageAccepting' : 'resultPageAcceptComplete'), disabled: anyBusy, run: handleAccept }] : []),
+                    { id: 'cancel', label: t('resultPageDismissButton'), disabled: anyBusy, danger: true, run: () => setDismissModalOpen(true) },
+                  ]}
+            >
+              {data.ciState && !data.repositories.some(repo => repo.ciState) && <RepositoryChecks checks={{ prUrl: null, prState: null, ciState: data.ciState }} />}
+              <Button variant={ticketClosed && !canContinueTask ? 'primary' : 'outline'} size="sm" onClick={() => openTicket(data.ticketId)}>
+                {t('resultPageOpenDetail')}
+              </Button>
+              {canReject && !rejectOpen && (
+                <>
+                  {!ticketClosed && unmergedRepos.length === 0 && (
                     <Button
                       type="button"
                       size="sm"
-                      variant={unmergedRepos.length === 0 ? 'primary' : 'outline'}
+                      variant="primary"
                       disabled={anyBusy}
                       onClick={() => void handleAccept()}
                     >
@@ -335,161 +310,140 @@ export function ResultPage(): ReactNode {
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant={canContinueTask ? 'primary' : 'outline'}
+                    aria-expanded={rejectOpen}
                     disabled={anyBusy}
-                    onClick={() => setRejectOpen(open => !open)}
+                    onClick={() => {
+                      setBanner(null)
+                      setRejectOpen(true)
+                    }}
                   >
                     {t(isTask ? 'resultPageContinueWorkButton' : 'resultPageRejectButton')}
                   </Button>
-                  {!ticketClosed && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={anyBusy}
-                      className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)"
-                      onClick={() => setDismissModalOpen(true)}
-                    >
-                      {t('resultPageDismissButton')}
-                    </Button>
-                  )}
-                </div>
+                </>
               )}
-            </div>
-
-            {data.status === 'done' && (
-              <p role="status" className="m-0 rounded-xl border border-(--dsw-alias-state-success-primary)/40 bg-(--dsw-alias-state-success-primary)/8 px-3.5 py-2 text-xs text-(--dsw-alias-state-success-primary)">
-                {t(isTask ? 'resultPageTaskDoneBanner' : 'resultPageTicketDoneBanner')}
-              </p>
-            )}
-            {data.status === 'cancelled' && (
-              <p role="status" className="m-0 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/50 px-3.5 py-2 text-xs text-(--dsw-alias-label-secondary)">
-                {t('resultPageTicketCancelledBanner')}
-              </p>
-            )}
-
+            </TicketHeader>
+            {canContinueTask && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('resultPageTaskDoneBanner')}</p>}
             {banner && (
-              <p
-                role={banner.tone === 'error' ? 'alert' : 'status'}
-                className={`m-0 rounded-xl border px-3.5 py-2 text-xs ${
-                  banner.tone === 'error'
-                    ? 'border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 text-(--dsw-alias-state-error-primary)'
-                    : 'border-(--dsw-alias-state-success-primary)/40 bg-(--dsw-alias-state-success-primary)/8 text-(--dsw-alias-state-success-primary)'
-                }`}
-              >
+              <p role={banner.tone === 'error' ? 'alert' : 'status'} className={`m-0 text-[13px] [overflow-wrap:anywhere] ${banner.tone === 'error' ? 'text-(--dsw-alias-state-error-primary)' : 'text-(--dsw-alias-label-primary)'}`}>
                 {banner.text}
               </p>
             )}
 
             {rejectOpen && canReject && (
               <form
-                className="flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/50 p-3.5"
+                className="flex min-w-0 flex-col gap-3 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4"
                 onSubmit={(event) => {
                   event.preventDefault()
                   void handleRejectSubmit()
                 }}
               >
-                <label className="text-xs font-medium text-(--dsw-alias-label-primary)">{t(isTask ? 'resultPageContinueWorkTitle' : 'resultPageRejectTitle')}</label>
+                <label htmlFor={`${controlId}-feedback`} className="text-sm font-medium text-(--dsw-alias-label-primary)">{t(isTask ? 'resultPageContinueWorkTitle' : 'resultPageRejectTitle')}</label>
                 <textarea
-                  rows={3}
+                  id={`${controlId}-feedback`}
+                  rows={4}
+                  autoFocus
                   required
                   value={rejectFeedback}
-                  disabled={rejectMutation.isPending}
+                  disabled={anyBusy}
                   placeholder={t(isTask ? 'resultPageContinueWorkPlaceholder' : 'resultPageRejectPlaceholder')}
                   onChange={event => setRejectFeedback(event.currentTarget.value)}
-                  className="w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2 font-[inherit] text-xs leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
+                  className="box-border w-full resize-y rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2 font-[inherit] text-[13px] leading-5 text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
                 />
                 <div className="flex items-center justify-end gap-2">
-                  <Button type="button" size="sm" variant="ghost" disabled={rejectMutation.isPending} onClick={() => setRejectOpen(false)}>
-                    {t('commonCancel')}
+                  <Button type="button" size="sm" variant="ghost" disabled={anyBusy} onClick={() => setRejectOpen(false)}>
+                    {t('commonCollapse')}
                   </Button>
-                  <Button type="submit" size="sm" variant="primary" disabled={rejectMutation.isPending || !rejectFeedback.trim()}>
-                    {t(rejectMutation.isPending ? 'resultPageRejecting' : isTask ? 'resultPageContinueWorkButton' : 'resultPageRejectSubmit')}
+                  <Button type="submit" size="sm" variant="primary" disabled={anyBusy || !rejectFeedback.trim()}>
+                    {t(rejectMutation.isPending ? 'resultPageRejecting' : isTask ? 'resultPageContinueSubmit' : 'resultPageRejectSubmit')}
                   </Button>
                 </div>
               </form>
             )}
-          </header>
-
-          {inputImages.length > 0 && (
-            <section className="flex flex-col gap-2.5 rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4" aria-label={t('resultPageInputMediaTitle')}>
-              <div className="flex items-center gap-2">
-                <h3 className="m-0 text-xs font-semibold text-(--dsw-alias-label-secondary)">
-                  {t('resultPageInputMediaTitle')}
-                </h3>
-                <Tag tone="quiet" className="px-1.5! py-0! text-[10px]! leading-4!">
-                  {inputImages.length}
-                </Tag>
-              </div>
-              <div className="flex flex-wrap gap-2.5">
-                {inputImages.map(media => (
-                  <a
-                    key={media.id}
-                    href={media.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group flex w-40 flex-col overflow-hidden rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 no-underline transition-colors hover:border-(--dsw-alias-state-business-primary)"
-                  >
-                    <img
-                      src={media.url}
-                      alt={media.caption || media.name}
-                      loading="lazy"
-                      className="h-24 w-full object-cover"
-                    />
-                    <span className="truncate border-t border-(--dsw-alias-border-l3) px-2 py-1 text-[11px] text-(--dsw-alias-label-secondary)">
-                      {media.caption || media.name}
-                    </span>
-                  </a>
-                ))}
-              </div>
-            </section>
-          )}
-
-          <DeliverableShowcase
-            deliverables={data.deliverables}
-            summaryMarkdown={summaryMarkdown}
-            markdownLabels={markdownLabels}
-            exporting={exportMutation.isPending}
-            onExport={() => void handleExport()}
-          />
-
-          {data.repositories.length === 0
-            ? (
-                <section className="rounded-xl border border-dashed border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3 text-xs text-(--dsw-alias-label-secondary)">
-                  <span className="font-medium text-(--dsw-alias-label-primary)">{t('resultPageNoReposTitle')}</span>
-                  <span className="mx-1.5 text-(--dsw-alias-label-tertiary)">·</span>
-                  <span>{t('resultPageNoReposDesc')}</span>
-                </section>
-              )
-            : (
-                <section className="flex flex-col gap-2" aria-label={t('resultPageReposTitle')}>
-                  <div className="flex items-center gap-2 px-0.5">
-                    <h3 className="m-0 text-xs font-semibold text-(--dsw-alias-label-secondary)">
-                      {t('resultPageReposTitle')}
-                    </h3>
-                    <Tag tone="quiet" className="px-1.5! py-0! text-[10px]! leading-4!">
-                      {data.repositories.length}
-                    </Tag>
-                  </div>
-                  <div className="flex flex-col gap-2">
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-(--dsw-alias-border-l3)">
+            <div role="tablist" aria-label={t('resultPageTitle')} className="flex min-w-0 flex-wrap gap-x-5">
+              {views.map((item, index) => (
+                <button
+                  key={item.id}
+                  id={`${controlId}-${item.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={item.id === active}
+                  aria-controls={`${controlId}-panel`}
+                  tabIndex={item.id === active ? 0 : -1}
+                  onClick={() => setView(item.id)}
+                  onKeyDown={(event) => {
+                    const targets: Record<string, number> = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: views.length - 1 }
+                    const next = targets[event.key]
+                    if (next === undefined)
+                      return
+                    event.preventDefault()
+                    const target = views[(next + views.length) % views.length]!
+                    setView(target.id)
+                    event.currentTarget.ownerDocument.getElementById(`${controlId}-${target.id}`)?.focus()
+                  }}
+                  className="flex cursor-pointer items-center gap-1.5 border-0 border-b-2 border-transparent bg-transparent px-0 py-2.5 text-[13px] text-(--dsw-alias-label-secondary) hover:text-(--dsw-alias-label-primary) aria-selected:border-(--dsw-alias-label-primary) aria-selected:font-semibold aria-selected:text-(--dsw-alias-label-primary)"
+                >
+                  {item.label}
+                  {item.count && <span className="text-xs font-normal text-(--dsw-alias-label-secondary)">{item.count}</span>}
+                  {item.id === 'overview' && active !== 'overview' && hasIssue && <span className="text-xs text-(--dsw-alias-state-error-primary)">{t('resultPageMergeErrorTitle')}</span>}
+                </button>
+              ))}
+            </div>
+            <ExportActions deliverables={data.deliverables} exporting={exportMutation.isPending} onExport={() => void handleExport()} />
+          </div>
+          <div role="tabpanel" id={`${controlId}-panel`} aria-labelledby={`${controlId}-${active}`} className="min-w-0">
+            {active === 'overview' && (
+              <DeliveryOverview data={data} labels={markdownLabels} reports={artifacts.length > 0 && <ArtifactList artifacts={artifacts} markdownLabels={markdownLabels} />}>
+                {data.repositories.length > 0 && (
+                  <section className="@container min-w-0 divide-y divide-(--dsw-alias-border-l3) rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-label={t('resultPageReposTitle')}>
                     {data.repositories.map(repo => (
                       <RepoDeliveryCard
                         key={repo.repositoryId}
                         repo={repo}
                         isTask={isTask}
                         ticketClosed={ticketClosed}
+                        busy={anyBusy}
+                        primary={!hasIssue && unmergedRepos.length === 1}
                         merging={mergeMutation.isPending && (mergingRepoId === repo.repositoryId || mergingRepoId === '__all__')}
                         resolving={rejectMutation.isPending && resolvingRepoId === repo.repositoryId}
                         conflictState={conflictsByRepo[repo.repositoryId]}
-                        onMerge={(repositoryId, method) => void handleMergeSingle(repositoryId, method)}
+                        onMerge={(repositoryId, method) => void handleMerge(repositoryId, method)}
                         onResolveConflict={(repositoryId, files, err) => void handleResolveConflict(repositoryId, files, err)}
                       />
                     ))}
-                  </div>
-                </section>
-              )}
-
-          <TimelineSummary timeline={data.timeline} />
+                    {!ticketClosed && unmergedRepos.length > 1 && (
+                      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 px-4 py-3">
+                        {hasLocalMergeableRepo && (
+                          <MergeMethodSelect
+                            scope={t('resultPageMergeAll')}
+                            methods={['squash', 'merge']}
+                            value={bulkMethod}
+                            disabled={anyBusy}
+                            onChange={setBulkMethod}
+                          />
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={hasIssue ? 'outline' : 'primary'}
+                          disabled={anyBusy}
+                          onClick={() => void handleMerge()}
+                        >
+                          {t(mergingRepoId === '__all__' ? 'resultPageMerging' : 'resultPageMergeAll')}
+                        </Button>
+                      </div>
+                    )}
+                  </section>
+                )}
+              </DeliveryOverview>
+            )}
+            {active === 'attachments' && (attachmentCount > 0
+              ? <DeliverableShowcase visuals={visuals} />
+              : <Empty inline title={t('resultAttachmentsEmpty')} />)}
+            {active === 'process' && <TimelinePanel ticketId={data.ticketId} timeline={data.timeline} closed />}
+          </div>
         </>
       )}
 

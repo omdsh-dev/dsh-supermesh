@@ -47,6 +47,7 @@ import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
 import { shell } from '@/service/shell'
+import { credentialLocation } from '@/utils/credential-location'
 import { removeTree } from '@/utils/remove-tree'
 import { defineService } from '@/utils/service'
 
@@ -109,6 +110,20 @@ function getOrCreateChannel(id: GitPlatformId): GitChannelInstance {
 
 function credentials() {
   return getServerContext<Context>(server).credentials
+}
+
+async function resolveGitCredential(provider: GitProvider) {
+  const ref = credentialRef(provider.credentialRef)
+  const stored = await credentials().resolve(ref)
+  if (stored?.value.trim())
+    return { ref, stored }
+  if (provider.legacyCredentialRef) {
+    const legacy = credentialRef(provider.legacyCredentialRef)
+    const fallback = await credentials().resolve(legacy)
+    if (fallback)
+      return { ref: legacy, stored: fallback }
+  }
+  return { ref, stored: undefined }
 }
 
 function readMetadata(raw: string | undefined): { commitName: string, commitEmail: string, providerId: string } {
@@ -219,13 +234,7 @@ export const git = defineService({
     })
   },
   async resolveCredential(id: GitPlatformId): Promise<string | undefined> {
-    const provider = requireProvider(id)
-    const stored = await credentials().resolve(credentialRef(provider.credentialRef))
-    if (stored?.value?.trim())
-      return stored.value
-    if (provider.legacyCredentialRef)
-      return (await credentials().resolve(credentialRef(provider.legacyCredentialRef)))?.value
-    return undefined
+    return (await resolveGitCredential(requireProvider(id))).stored?.value
   },
   async storeCredential(id: GitPlatformId, token: string): Promise<string | undefined> {
     const provider = requireProvider(id)
@@ -263,12 +272,12 @@ export const git = defineService({
         createdAt,
       }))
     const [credential, stored, rejected, scopeState] = await Promise.all([
-      git.resolveCredential(id),
+      resolveGitCredential(provider),
       db.sourceState.find(id, 'configuration'),
       db.triggerDisposition.latestRejected(id),
       id === 'github' ? db.sourceState.find(id, 'token_scopes') : Promise.resolve(undefined),
     ])
-    const hasCredential = Boolean(credential?.trim())
+    const hasCredential = Boolean(credential.stored?.value.trim())
     const enabled = Boolean(row?.enabled)
     const configured = hasCredential || members.length > 0 || Boolean(stored)
     const metadata = readMetadata(stored?.value)
@@ -292,6 +301,7 @@ export const git = defineService({
       configured,
       supported: true,
       hasCredential,
+      credentialLocations: [credentialLocation(credential.ref, credential.stored?.source)],
       status: !configured
         ? 'unconfigured'
         : !enabled

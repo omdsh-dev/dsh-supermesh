@@ -6,6 +6,7 @@ import type {
   ChatManualObserverResult,
   ChatObserverEvaluatingState,
 } from '@/channel/chat'
+import type { ChannelCredentialLocation } from '@/service/channel.types'
 import type {
   ChatAccessPolicy,
   ChatChannelConfig,
@@ -27,6 +28,7 @@ import type {
 export interface ChatCredentialsSummary {
   hasCredential: boolean
   appId: string
+  credentialLocations?: ChannelCredentialLocation[]
 }
 
 export interface ChatConfigSavePatch {

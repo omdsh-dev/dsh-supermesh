@@ -3,7 +3,7 @@ export const keys = {
   repository: ['repository'] as const,
   ticket: ['ticket'] as const,
   ticketPage: (page: number, pageSize: number, filters?: unknown) => filters ? ['ticket', 'page', page, pageSize, filters] as const : ['ticket', 'page', page, pageSize] as const,
-  ticketBoard: (status: string, filters?: unknown) => filters ? ['ticket', 'board', status, filters] as const : ['ticket', 'board', status] as const,
+  ticketBoardPages: (status: string, pageSize: number, filters: unknown) => ['ticket', 'board', status, 'infinite', pageSize, filters] as const,
   ticketCount: ['ticket', 'count'] as const,
   ticketCountFiltered: (filters: unknown) => ['ticket', 'count', filters] as const,
   ticketCurrent: ['ticket', 'current'] as const,

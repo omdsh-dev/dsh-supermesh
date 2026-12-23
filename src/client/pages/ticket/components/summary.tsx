@@ -1,27 +1,18 @@
 import type { ReactNode } from 'react'
+import type { GetApiSupermeshTicketCountResponse } from '@/client/apis/index.type'
 import type { TicketStatusFilter } from '@/client/pages/ticket/model'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { getApiSupermeshTicketCount } from '@/client/apis'
-import { keys } from '@/client/config/query-keys'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
-export function TicketSummary({ filters }: { filters: Record<string, string> }): ReactNode {
+export function TicketSummary({ counts }: { counts: GetApiSupermeshTicketCountResponse }): ReactNode {
   const { t } = useTranslation()
   const { setTicketFilters, setTicketViewMode } = useActions()
   const selected = useStore(state => state.ticket.filters.status)
-  const counts = useQuery({
-    queryKey: keys.ticketCountFiltered(filters),
-    queryFn: () => getApiSupermeshTicketCount(filters),
-    refetchInterval: 30_000,
-    placeholderData: keepPreviousData,
-  })
-  const data = counts.data
   const cards: { value: TicketStatusFilter, label: string, count: number, color: string }[] = [
-    { value: 'all', label: t('ticketSummaryAll'), count: data?.all ?? 0, color: 'var(--dsw-alias-label-primary)' },
-    { value: 'in_progress', label: t('overviewInProgress'), count: data?.inProgress ?? 0, color: 'var(--dsw-alias-state-business-primary)' },
-    { value: 'done', label: t('overviewCompleted'), count: data?.completed ?? 0, color: 'var(--dsw-alias-state-success-primary)' },
-    { value: 'blocked', label: t('overviewBlocked'), count: data?.blocked ?? 0, color: 'var(--dsw-alias-state-error-primary)' },
+    { value: 'all', label: t('ticketSummaryAll'), count: counts.all, color: 'var(--dsw-alias-label-primary)' },
+    { value: 'in_progress', label: t('overviewInProgress'), count: counts.inProgress, color: 'var(--dsw-alias-state-business-primary)' },
+    { value: 'done', label: t('overviewCompleted'), count: counts.completed, color: 'var(--dsw-alias-state-success-primary)' },
+    { value: 'blocked', label: t('overviewBlocked'), count: counts.blocked, color: 'var(--dsw-alias-state-error-primary)' },
   ]
 
   return (

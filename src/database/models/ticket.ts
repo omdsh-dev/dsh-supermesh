@@ -1,4 +1,4 @@
-import type { Insertable, Kysely, Selectable, SelectQueryBuilder, Updateable } from 'kysely'
+import type { ExpressionBuilder, Insertable, Kysely, Selectable, SelectQueryBuilder, Updateable } from 'kysely'
 import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
 import type { DB, TicketDeliveryMode, TicketStatus } from '@/database/types'
 import { sql } from 'kysely'
@@ -31,6 +31,7 @@ export interface TicketListFilters {
   mainAgentId?: string
   status?: TicketStatusFilter
   hasPrOnly?: boolean
+  excludeCancelled?: boolean
 }
 
 export interface TicketListItem extends Selectable<DB['ticket']> {
@@ -74,6 +75,32 @@ export interface TicketCounts {
   inProgress: number
   completed: number
   blocked: number
+}
+
+function inProgress(eb: ExpressionBuilder<DB, 'ticket'>) {
+  return eb.and([eb('ticket.paused', '=', 0), eb('ticket.status', 'in', ['queued', 'running', 'ready'])])
+}
+
+function blocked(eb: ExpressionBuilder<DB, 'ticket'>) {
+  const pendingAsk = eb.exists(eb.selectFrom('inbox')
+    .select('inbox.id')
+    .whereRef('inbox.ticketId', '=', 'ticket.id')
+    .where('inbox.kind', '=', 'ask')
+    .where('inbox.status', '=', 'pending')
+    .where(inner => inner.or([inner('inbox.deliveryState', '!=', 'failed'), inner('inbox.nextRetryAt', 'is not', null)])))
+  const latestFailed = eb.selectFrom('worker')
+    .select(inner => inner.or([
+      inner('worker.reportState', '=', 'failed'),
+      inner.and([inner('worker.status', '=', 'ended'), inner('worker.endedReason', '=', 'failed')]),
+    ]).as('failed'))
+    .whereRef('worker.ticketId', '=', 'ticket.id')
+    .orderBy('worker.createdAt', 'desc')
+    .orderBy('worker.id', 'desc')
+    .limit(1)
+  return eb.and([
+    eb('ticket.status', 'not in', CLOSED_STATUS),
+    eb.or([eb('ticket.paused', '!=', 0), pendingAsk, eb(latestFailed, '=', 1)]),
+  ])
 }
 
 export class Ticket extends Model<DB, 'ticket'> {
@@ -406,6 +433,8 @@ export class Ticket extends Model<DB, 'ticket'> {
 
   private filteredQuery(filters: TicketListFilters = {}) {
     let query = this.db.selectFrom('ticket')
+    if (filters.excludeCancelled)
+      query = query.where('ticket.status', '!=', 'cancelled')
     if (filters.channel && filters.channel !== 'all')
       query = query.where('ticket.channelId', '=', filters.channel)
     if (filters.projectId && filters.projectId !== 'all')
@@ -450,22 +479,20 @@ export class Ticket extends Model<DB, 'ticket'> {
   }
 
   async findManyPage(page = 1, pageSize = 8, filters: TicketListFilters = {}): Promise<{ data: TicketListItem[], total: number }> {
-    const size = Math.max(1, Math.min(100, pageSize))
-    const offset = (Math.max(1, page) - 1) * size
-    const candidates = await this.filteredQuery(filters).selectAll('ticket').orderBy('ticket.createdAt', 'desc').orderBy('ticket.id').execute()
-    const candidateFacts = await this.loadFacts(candidates.map(row => row.id))
-    const matching = candidates.filter((row) => {
-      if (!filters.status || filters.status === 'all')
-        return true
-      const state = this.derivedState(row, candidateFacts)
-      if (filters.status === 'in_progress')
-        return !row.paused && ['queued', 'running', 'ready'].includes(row.status)
-      if (filters.status === 'blocked')
-        return !CLOSED_STATUS.includes(row.status) && (row.paused !== 0 || state.needsHuman)
-      return row.status === filters.status
-    })
-    const total = matching.length
-    const rows = matching.slice(offset, offset + size)
+    const size = Math.max(1, Math.min(100, Math.trunc(pageSize)))
+    const offset = Math.min(Number.MAX_SAFE_INTEGER, (Math.max(1, Math.trunc(page)) - 1) * size)
+    let query = this.filteredQuery(filters)
+    if (filters.status === 'in_progress')
+      query = query.where(inProgress)
+    else if (filters.status === 'blocked')
+      query = query.where(blocked)
+    else if (filters.status && filters.status !== 'all')
+      query = query.where('ticket.status', '=', filters.status)
+    const [count, rows] = await Promise.all([
+      query.select(eb => eb.fn.countAll<number>().as('total')).executeTakeFirstOrThrow(),
+      query.selectAll('ticket').orderBy('ticket.createdAt', 'desc').orderBy('ticket.id').limit(size).offset(offset).execute(),
+    ])
+    const total = Number(count.total)
     if (!rows.length)
       return { data: [], total }
     const ticketIds = rows.map(row => row.id)
@@ -610,32 +637,28 @@ export class Ticket extends Model<DB, 'ticket'> {
     return { data, total }
   }
 
-  async countFiltered(filters: TicketListFilters = {}): Promise<TicketCounts> {
+  async countByStatus(filters: TicketListFilters = {}): Promise<TicketCounts & Record<TicketStatus, number>> {
     const since = new Date(Date.now() - 86_400_000).toISOString()
-    const rows = await this.filteredQuery(filters).selectAll('ticket').execute()
-    const facts = await this.loadFacts(rows.map(row => row.id))
-    let added = 0
-    let inProgress = 0
-    let completed = 0
-    let blocked = 0
-    for (const row of rows) {
-      const state = this.derivedState(row, facts)
-      if (row.createdAt >= since)
-        added++
-      if (!row.paused && ['queued', 'running', 'ready'].includes(row.status))
-        inProgress++
-      if (row.status === 'done')
-        completed++
-      if (!CLOSED_STATUS.includes(row.status) && (row.paused !== 0 || state.needsHuman))
-        blocked++
-    }
-    return {
-      all: rows.length,
-      added,
-      inProgress,
-      completed,
-      blocked,
-    }
+    const counts = await this.filteredQuery(filters).select((eb) => {
+      const count = eb.fn.countAll<number>()
+      return [
+        count.as('all'),
+        count.filterWhere('ticket.createdAt', '>=', since).as('added'),
+        count.filterWhere(inProgress).as('inProgress'),
+        count.filterWhere(blocked).as('blocked'),
+        count.filterWhere('ticket.status', '=', 'queued').as('queued'),
+        count.filterWhere('ticket.status', '=', 'running').as('running'),
+        count.filterWhere('ticket.status', '=', 'ready').as('ready'),
+        count.filterWhere('ticket.status', '=', 'done').as('done'),
+        count.filterWhere('ticket.status', '=', 'cancelled').as('cancelled'),
+      ]
+    }).executeTakeFirstOrThrow()
+    return { ...counts, completed: counts.done }
+  }
+
+  async countFiltered(filters: TicketListFilters = {}): Promise<TicketCounts> {
+    const { all, added, inProgress, completed, blocked } = await this.countByStatus(filters)
+    return { all, added, inProgress, completed, blocked }
   }
 
   async listAll(): Promise<Selectable<DB['ticket']>[]> {

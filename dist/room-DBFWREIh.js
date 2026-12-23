@@ -4389,6 +4389,22 @@ function queuedPositions(queuedInput) {
 const CLOSED_STATUS$3 = ["done", "cancelled"];
 const closedName = (threadId) => `thread_closed:${threadId}`;
 let creation$1 = Promise.resolve();
+function inProgress(eb) {
+	return eb.and([eb("ticket.paused", "=", 0), eb("ticket.status", "in", [
+		"queued",
+		"running",
+		"ready"
+	])]);
+}
+function blocked(eb) {
+	const pendingAsk = eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.ticketId", "=", "ticket.id").where("inbox.kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)])));
+	const latestFailed = eb.selectFrom("worker").select((inner) => inner.or([inner("worker.reportState", "=", "failed"), inner.and([inner("worker.status", "=", "ended"), inner("worker.endedReason", "=", "failed")])]).as("failed")).whereRef("worker.ticketId", "=", "ticket.id").orderBy("worker.createdAt", "desc").orderBy("worker.id", "desc").limit(1);
+	return eb.and([eb("ticket.status", "not in", CLOSED_STATUS$3), eb.or([
+		eb("ticket.paused", "!=", 0),
+		pendingAsk,
+		eb(latestFailed, "=", 1)
+	])]);
+}
 var Ticket = class Ticket extends Model {
 	constructor(db) {
 		super(db, "ticket", "id");
@@ -4586,6 +4602,7 @@ var Ticket = class Ticket extends Model {
 	}
 	filteredQuery(filters = {}) {
 		let query = this.db.selectFrom("ticket");
+		if (filters.excludeCancelled) query = query.where("ticket.status", "!=", "cancelled");
 		if (filters.channel && filters.channel !== "all") query = query.where("ticket.channelId", "=", filters.channel);
 		if (filters.projectId && filters.projectId !== "all") query = query.where("ticket.projectId", "=", filters.projectId);
 		if (filters.mainAgentId && filters.mainAgentId !== "all") {
@@ -4607,23 +4624,14 @@ var Ticket = class Ticket extends Model {
 		return query;
 	}
 	async findManyPage(page = 1, pageSize = 8, filters = {}) {
-		const size = Math.max(1, Math.min(100, pageSize));
-		const offset = (Math.max(1, page) - 1) * size;
-		const candidates = await this.filteredQuery(filters).selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").execute();
-		const candidateFacts = await this.loadFacts(candidates.map((row) => row.id));
-		const matching = candidates.filter((row) => {
-			if (!filters.status || filters.status === "all") return true;
-			const state = this.derivedState(row, candidateFacts);
-			if (filters.status === "in_progress") return !row.paused && [
-				"queued",
-				"running",
-				"ready"
-			].includes(row.status);
-			if (filters.status === "blocked") return !CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.needsHuman);
-			return row.status === filters.status;
-		});
-		const total = matching.length;
-		const rows = matching.slice(offset, offset + size);
+		const size = Math.max(1, Math.min(100, Math.trunc(pageSize)));
+		const offset = Math.min(Number.MAX_SAFE_INTEGER, (Math.max(1, Math.trunc(page)) - 1) * size);
+		let query = this.filteredQuery(filters);
+		if (filters.status === "in_progress") query = query.where(inProgress);
+		else if (filters.status === "blocked") query = query.where(blocked);
+		else if (filters.status && filters.status !== "all") query = query.where("ticket.status", "=", filters.status);
+		const [count, rows] = await Promise.all([query.select((eb) => eb.fn.countAll().as("total")).executeTakeFirstOrThrow(), query.selectAll("ticket").orderBy("ticket.createdAt", "desc").orderBy("ticket.id").limit(size).offset(offset).execute()]);
+		const total = Number(count.total);
 		if (!rows.length) return {
 			data: [],
 			total
@@ -4745,27 +4753,31 @@ var Ticket = class Ticket extends Model {
 			total
 		};
 	}
-	async countFiltered(filters = {}) {
+	async countByStatus(filters = {}) {
 		const since = (/* @__PURE__ */ new Date(Date.now() - 864e5)).toISOString();
-		const rows = await this.filteredQuery(filters).selectAll("ticket").execute();
-		const facts = await this.loadFacts(rows.map((row) => row.id));
-		let added = 0;
-		let inProgress = 0;
-		let completed = 0;
-		let blocked = 0;
-		for (const row of rows) {
-			const state = this.derivedState(row, facts);
-			if (row.createdAt >= since) added++;
-			if (!row.paused && [
-				"queued",
-				"running",
-				"ready"
-			].includes(row.status)) inProgress++;
-			if (row.status === "done") completed++;
-			if (!CLOSED_STATUS$3.includes(row.status) && (row.paused !== 0 || state.needsHuman)) blocked++;
-		}
+		const counts = await this.filteredQuery(filters).select((eb) => {
+			const count = eb.fn.countAll();
+			return [
+				count.as("all"),
+				count.filterWhere("ticket.createdAt", ">=", since).as("added"),
+				count.filterWhere(inProgress).as("inProgress"),
+				count.filterWhere(blocked).as("blocked"),
+				count.filterWhere("ticket.status", "=", "queued").as("queued"),
+				count.filterWhere("ticket.status", "=", "running").as("running"),
+				count.filterWhere("ticket.status", "=", "ready").as("ready"),
+				count.filterWhere("ticket.status", "=", "done").as("done"),
+				count.filterWhere("ticket.status", "=", "cancelled").as("cancelled")
+			];
+		}).executeTakeFirstOrThrow();
 		return {
-			all: rows.length,
+			...counts,
+			completed: counts.done
+		};
+	}
+	async countFiltered(filters = {}) {
+		const { all, added, inProgress, completed, blocked } = await this.countByStatus(filters);
+		return {
+			all,
 			added,
 			inProgress,
 			completed,
@@ -17552,6 +17564,50 @@ const mainAgent = defineService({
 		};
 	}
 });
+// src/utils/credential-location.ts
+function credentialLocation(ref, source) {
+	const ctx = getServerContext(server);
+	if (source === "env") return {
+		ref,
+		source
+	};
+	if (source === "project-env" || source === "user-env") {
+		const env = ctx.get("launchEnvironment");
+		if (env && typeof env === "object" && "getFrom" in env && typeof env.getFrom === "function") {
+			const entry = env.getFrom(ref, [source]);
+			if (entry && typeof entry === "object" && "path" in entry && typeof entry.path === "string") return {
+				ref,
+				source,
+				path: entry.path
+			};
+		}
+		return {
+			ref,
+			source
+		};
+	}
+	if (source !== void 0 && source !== "file") return {
+		ref,
+		source: "other"
+	};
+	const provider = ctx.credentials;
+	const config = "config" in provider ? provider.config : null;
+	const location = {
+		ref,
+		source: source ?? "unset"
+	};
+	if (!config || typeof config !== "object" || !("watch" in config || "path" in config || "dshHome" in config)) return location;
+	if ("path" in config && typeof config.path === "string") return {
+		...location,
+		path: resolve(config.path)
+	};
+	const home = "dshHome" in config && typeof config.dshHome === "string" ? config.dshHome : DSH_HOME;
+	const root = /^~(?:[\\/]|$)/.test(home) ? resolve(homedir(), home.slice(2)) : home;
+	return {
+		...location,
+		path: resolve(root, ".credentials.yaml")
+	};
+}
 // src/service/chat.ts
 const AUTH_RETENTION_MS = 6e5;
 const INITIAL_QR_WAIT_MS = 4e3;
@@ -18386,6 +18442,7 @@ const chat = defineService({
 			configured,
 			supported: Boolean(driver),
 			hasCredential: credSummary.hasCredential,
+			credentialLocations: credSummary.credentialLocations,
 			status: !driver ? "unsupported" : !configured ? "unconfigured" : !enabled ? "disabled" : isOnline ? "online" : "offline",
 			commitName: metadata.commitName,
 			commitEmail: metadata.commitEmail,
@@ -19107,7 +19164,8 @@ const chat = defineService({
 		const appSecret = appSecretRef?.value?.trim() ?? "";
 		return {
 			hasCredential: Boolean(appId && appSecret),
-			appId
+			appId,
+			credentialLocations: [credentialLocation(keys.appId, appIdRef?.source), credentialLocation(keys.appSecret, appSecretRef?.source)]
 		};
 	},
 	statusOf(id) {
@@ -25302,6 +25360,26 @@ function getOrCreateChannel(id) {
 function credentials() {
 	return getServerContext(server).credentials;
 }
+async function resolveGitCredential(provider) {
+	const ref = credentialRef(provider.credentialRef);
+	const stored = await credentials().resolve(ref);
+	if (stored?.value.trim()) return {
+		ref,
+		stored
+	};
+	if (provider.legacyCredentialRef) {
+		const legacy = credentialRef(provider.legacyCredentialRef);
+		const fallback = await credentials().resolve(legacy);
+		if (fallback) return {
+			ref: legacy,
+			stored: fallback
+		};
+	}
+	return {
+		ref,
+		stored: void 0
+	};
+}
 function readMetadata(raw) {
 	if (!raw) return {
 		commitName: "",
@@ -25393,10 +25471,7 @@ const git$1 = defineService({
 		});
 	},
 	async resolveCredential(id) {
-		const provider = requireProvider(id);
-		const stored = await credentials().resolve(credentialRef(provider.credentialRef));
-		if (stored?.value?.trim()) return stored.value;
-		if (provider.legacyCredentialRef) return (await credentials().resolve(credentialRef(provider.legacyCredentialRef)))?.value;
+		return (await resolveGitCredential(requireProvider(id))).stored?.value;
 	},
 	async storeCredential(id, token) {
 		const provider = requireProvider(id);
@@ -25428,12 +25503,12 @@ const git$1 = defineService({
 			createdAt
 		}));
 		const [credential, stored, rejected, scopeState] = await Promise.all([
-			git$1.resolveCredential(id),
+			resolveGitCredential(provider),
 			db.sourceState.find(id, "configuration"),
 			db.triggerDisposition.latestRejected(id),
 			id === "github" ? db.sourceState.find(id, "token_scopes") : Promise.resolve(void 0)
 		]);
-		const hasCredential = Boolean(credential?.trim());
+		const hasCredential = Boolean(credential.stored?.value.trim());
 		const enabled = Boolean(row?.enabled);
 		const configured = hasCredential || members.length > 0 || Boolean(stored);
 		const metadata = readMetadata(stored?.value);
@@ -25459,6 +25534,7 @@ const git$1 = defineService({
 			configured,
 			supported: true,
 			hasCredential,
+			credentialLocations: [credentialLocation(credential.ref, credential.stored?.source)],
 			status: !configured ? "unconfigured" : !enabled ? "disabled" : members.some((account) => account.role === "bot" && account.status === "online") ? "online" : "offline",
 			commitName: metadata.commitName,
 			commitEmail: metadata.commitEmail,
@@ -28374,7 +28450,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-B-pGVIWe.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D3l53Cov.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28422,7 +28498,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-C2sLvHJr.js");
+					const { chat } = await import("./chat-BRwUFfSi.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28442,10 +28518,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-C2sLvHJr.js");
+			const { chat } = await import("./chat-BRwUFfSi.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-B-pGVIWe.js");
+			const { bot } = await import("./bot-D3l53Cov.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34424,51 +34500,13 @@ var ticket__id__timeline_post_default = defineHandler(async (event) => {
 // src/server/routes/ticket.count.get.ts
 var ticket_count_get_default = defineHandler(async (event) => {
 	const query = getQuery(event);
-	const filters = {
+	return db.ticket.countByStatus({
 		query: query.query || void 0,
 		channel: query.channel || void 0,
 		projectId: query.projectId || void 0,
 		mainAgentId: query.mainAgentId || void 0,
 		hasPrOnly: query.hasPrOnly === "true"
-	};
-	let statusQuery = db.selectFrom("ticket").select(["ticket.status"]);
-	if (filters.channel && filters.channel !== "all") statusQuery = statusQuery.where("ticket.channelId", "=", filters.channel);
-	if (filters.projectId && filters.projectId !== "all") statusQuery = statusQuery.where("ticket.projectId", "=", filters.projectId);
-	if (filters.mainAgentId && filters.mainAgentId !== "all") {
-		if (filters.mainAgentId === "default") statusQuery = statusQuery.where((eb) => eb.or([eb("ticket.mainAgentId", "is", null), eb("ticket.mainAgentId", "=", DEFAULT_MAIN_AGENT_ID)]));
-		else statusQuery = statusQuery.where("ticket.mainAgentId", "=", filters.mainAgentId);
-	}
-	if (filters.hasPrOnly) statusQuery = statusQuery.where((eb) => eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "is not", null).where("ticket_repository.prUrl", "!=", "")));
-	const search = (filters.query ?? "").trim().toLowerCase();
-	if (search) {
-		const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-		statusQuery = statusQuery.where((eb) => eb.or([
-			sql`lower("ticket"."id") like ${pattern} escape '\\'`,
-			sql`lower("ticket"."title") like ${pattern} escape '\\'`,
-			sql`lower(coalesce("ticket"."description", '')) like ${pattern} escape '\\'`,
-			eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.repositoryId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where(sql`lower(coalesce("ticket_repository"."prUrl", '')) like ${pattern} escape '\\'`)),
-			eb.exists(eb.selectFrom("project").select("project.id").whereRef("project.id", "=", "ticket.projectId").where(sql`lower("project"."name") like ${pattern} escape '\\'`))
-		]));
-	}
-	const [baseCounts, statusRows] = await Promise.all([db.ticket.countFiltered(filters), statusQuery.execute()]);
-	let queued = 0;
-	let running = 0;
-	let ready = 0;
-	let done = 0;
-	let cancelled = 0;
-	for (const row of statusRows) if (row.status === "queued") queued++;
-	else if (row.status === "running") running++;
-	else if (row.status === "ready") ready++;
-	else if (row.status === "done") done++;
-	else if (row.status === "cancelled") cancelled++;
-	return {
-		...baseCounts,
-		queued,
-		running,
-		ready,
-		done,
-		cancelled
-	};
+	});
 });
 // src/server/routes/ticket.current.get.ts
 var ticket_current_get_default = defineHandler(async () => {
@@ -34541,7 +34579,8 @@ var ticket_get_default = defineHandler(async (event) => {
 			projectId: query.projectId || void 0,
 			mainAgentId: query.mainAgentId || void 0,
 			status: query.status,
-			hasPrOnly: query.hasPrOnly === "true"
+			hasPrOnly: query.hasPrOnly === "true",
+			excludeCancelled: query.excludeCancelled === "true"
 		}),
 		setting.load(),
 		db.worker.listRunning(),
@@ -36480,12 +36519,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-B-pGVIWe.js");
+			const { bot } = await import("./bot-D3l53Cov.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-C2sLvHJr.js");
+			const { chat } = await import("./chat-BRwUFfSi.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36544,7 +36583,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-C2sLvHJr.js");
+	const { chat } = await import("./chat-BRwUFfSi.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38224,7 +38263,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-C2sLvHJr.js");
+	const { chat } = await import("./chat-BRwUFfSi.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38319,7 +38358,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-C2sLvHJr.js");
+		const { chat } = await import("./chat-BRwUFfSi.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

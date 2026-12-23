@@ -223,7 +223,7 @@ export function ChatUserList({
             <span
               key={userId}
               title={matchedMember ? `${matchedMember.senderName} (${userId})` : userId}
-              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs text-(--dsw-alias-label-primary)"
+              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) pr-1.5 pl-2.5 text-xs leading-4 text-(--dsw-alias-label-primary)"
             >
               {matchedBinding
                 ? (
@@ -236,12 +236,12 @@ export function ChatUserList({
                   )
                 : hasNickname
                   ? (
-                      <>
+                      <span className="inline-flex min-w-0 items-baseline gap-1.5">
                         <span className="truncate font-medium">{matchedMember!.senderName}</span>
-                        <span className="shrink-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary)">
+                        <span className="shrink-0 text-xs leading-4 text-(--dsw-alias-label-tertiary) tabular-nums">
                           {formatShortMemberId(userId)}
                         </span>
-                      </>
+                      </span>
                     )
                   : (
                       <span title={userId} className="whitespace-nowrap font-mono">{formatShortMemberId(userId)}</span>
@@ -251,7 +251,7 @@ export function ChatUserList({
                 disabled={disabled}
                 aria-label={t('settingAdministratorsRemove', { name: userId })}
                 onClick={() => remove(userId)}
-                className="inline-flex size-4 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default"
+                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-(--dsw-alias-label-tertiary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default"
               >
                 <IconCloseOutlineRegular size={11} />
               </button>
@@ -329,7 +329,7 @@ export function ChatUserList({
                 aria-haspopup="menu"
                 aria-expanded={pickerOpen}
                 onClick={() => setPickerOpen(open => !open)}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2) px-2.5 py-0 font-[inherit] text-xs leading-4 whitespace-nowrap text-(--dsw-alias-label-secondary) outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary) disabled:cursor-default disabled:opacity-50"
               >
                 <span>{t('channelChatPickMember')}</span>
                 <IconChevronDownOutlineRegular size={13} className={`flex-none transition-transform duration-120 ${pickerOpen ? 'rotate-180' : ''}`} />
