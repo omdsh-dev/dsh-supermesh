@@ -78304,62 +78304,129 @@ function safeDeliverableUrl(url) {
 	if (trimmed.startsWith("/api/supermesh/") || /^https?:\/\//i.test(trimmed)) return trimmed;
 	return null;
 }
-function CompareStage(t0) {
-	const $ = (0, import_dist.c)(51);
-	const { beforeLabel, afterLabel, beforeUrl, afterUrl, split, onSplitChange, downloads, mode, onZoom } = t0;
+function ImageActions(t0) {
+	const $ = (0, import_dist.c)(17);
+	const { image, onZoom } = t0;
 	const { t } = useTranslation();
-	const t1 = downloads?.beforeFileName;
+	let t1;
+	if ($[0] !== image || $[1] !== onZoom || $[2] !== t) {
+		t1 = onZoom && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			type: "button",
+			size: "sm",
+			variant: "ghost",
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFullscreenOutlineRegular, { size: 13 }),
+			"aria-label": `${t("resultPageZoomImage")} · ${image.title}`,
+			title: t("resultPageZoomImage"),
+			onClick: () => onZoom(image),
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "hidden @min-[560px]:inline",
+				children: t("resultPageZoomImage")
+			})
+		});
+		$[0] = image;
+		$[1] = onZoom;
+		$[2] = t;
+		$[3] = t1;
+	} else t1 = $[3];
+	const t2 = image.url;
+	const t3 = image.fileName || true;
+	let t4;
+	if ($[4] !== t) {
+		t4 = t("resultPageDownloadOriginal");
+		$[4] = t;
+		$[5] = t4;
+	} else t4 = $[5];
+	const t5 = `${t4} · ${image.title}`;
+	let t6;
+	if ($[6] !== t) {
+		t6 = t("resultPageDownloadOriginal");
+		$[6] = t;
+		$[7] = t6;
+	} else t6 = $[7];
+	let t7;
+	if ($[8] === Symbol.for("react.memo_cache_sentinel")) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 });
+		$[8] = t7;
+	} else t7 = $[8];
+	let t8;
+	if ($[9] !== image.url || $[10] !== t3 || $[11] !== t5 || $[12] !== t6) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+			href: t2,
+			download: t3,
+			"aria-label": t5,
+			className: "inline-flex h-7 items-center rounded-lg px-2 text-xs text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)",
+			title: t6,
+			children: t7
+		});
+		$[9] = image.url;
+		$[10] = t3;
+		$[11] = t5;
+		$[12] = t6;
+		$[13] = t8;
+	} else t8 = $[13];
+	let t9;
+	if ($[14] !== t1 || $[15] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex shrink-0 items-center gap-1",
+			children: [t1, t8]
+		});
+		$[14] = t1;
+		$[15] = t8;
+		$[16] = t9;
+	} else t9 = $[16];
+	return t9;
+}
+function CompareStage(t0) {
+	const $ = (0, import_dist.c)(50);
+	const { visual, split, onSplitChange, mode, onZoom } = t0;
+	const { t } = useTranslation();
+	const { beforeLabel, afterLabel, beforeUrl, afterUrl } = visual;
+	const t1 = visual.beforeFileName;
 	let t2;
 	let t3;
 	let t4;
 	let t5;
-	if ($[0] !== afterLabel || $[1] !== afterUrl || $[2] !== beforeLabel || $[3] !== beforeUrl || $[4] !== downloads || $[5] !== mode || $[6] !== onZoom || $[7] !== t || $[8] !== t1) {
+	if ($[0] !== afterLabel || $[1] !== afterUrl || $[2] !== beforeLabel || $[3] !== beforeUrl || $[4] !== mode || $[5] !== onZoom || $[6] !== visual.afterFileName || $[7] !== visual.beforeFileName) {
 		t5 = Symbol.for("react.early_return_sentinel");
 		bb0: {
 			const sides = [{
+				kind: "image",
 				url: beforeUrl,
-				label: beforeLabel,
+				title: beforeLabel,
 				fileName: t1
 			}, {
+				kind: "image",
 				url: afterUrl,
-				label: afterLabel,
-				fileName: downloads?.afterFileName
+				title: afterLabel,
+				fileName: visual.afterFileName
 			}];
-			const caption = (t6) => {
-				const { url, label, fileName } = t6;
-				return downloads ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-					href: url,
-					download: fileName || true,
-					"aria-label": `${t("resultPageDownloadOriginal")} · ${label}`,
-					title: t("resultPageDownloadOriginal"),
-					className: "inline-flex items-center gap-1.5 text-inherit no-underline underline-offset-4 hover:underline",
-					children: [label, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, {
-						size: 13,
-						className: "shrink-0"
-					})]
-				}) : label;
-			};
+			const caption = (side) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "flex min-w-0 flex-wrap items-center justify-between gap-x-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "min-w-0 flex-1 [overflow-wrap:anywhere]",
+					children: side.title
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ImageActions, {
+					image: side,
+					onZoom
+				})]
+			});
 			if (mode === "side") {
 				t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: "grid grid-cols-2 gap-x-3 gap-y-1.5",
-					children: sides.map((side, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
+					children: sides.map((side_0, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
 						className: "row-span-2 m-0 grid min-w-0 grid-rows-subgrid",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
-							className: "text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
-							children: caption(side)
-						}), onZoom ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", { children: caption(side_0) }), onZoom ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 							type: "button",
-							onClick: onZoom,
-							"aria-label": `${t("resultPageZoomImage")} · ${side.label}`,
+							onClick: () => onZoom(side_0),
 							className: "flex min-w-0 cursor-pointer items-center rounded-lg border-0 bg-(--dsw-alias-card-fill) p-0",
 							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-								src: side.url,
-								alt: side.label,
+								src: side_0.url,
+								alt: side_0.title,
 								className: "max-h-96 w-full rounded-lg object-contain"
 							})
 						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-							src: side.url,
-							alt: side.label,
+							src: side_0.url,
+							alt: side_0.title,
 							className: "max-h-[60vh] w-full flex-1 rounded-lg object-contain"
 						})]
 					}, index))
@@ -78367,65 +78434,61 @@ function CompareStage(t0) {
 				break bb0;
 			}
 			t4 = "flex min-w-0 flex-col gap-2";
-			t2 = "grid min-w-0 grid-cols-2 gap-4 text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]";
-			t3 = sides.map((side_0, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "last:text-right",
-				children: caption(side_0)
-			}, index_0));
+			t2 = "grid min-w-0 grid-cols-2 gap-3";
+			t3 = sides.map((side_1, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: caption(side_1) }, index_0));
 		}
 		$[0] = afterLabel;
 		$[1] = afterUrl;
 		$[2] = beforeLabel;
 		$[3] = beforeUrl;
-		$[4] = downloads;
-		$[5] = mode;
-		$[6] = onZoom;
-		$[7] = t;
-		$[8] = t1;
-		$[9] = t2;
-		$[10] = t3;
-		$[11] = t4;
-		$[12] = t5;
+		$[4] = mode;
+		$[5] = onZoom;
+		$[6] = visual.afterFileName;
+		$[7] = visual.beforeFileName;
+		$[8] = t2;
+		$[9] = t3;
+		$[10] = t4;
+		$[11] = t5;
 	} else {
-		t2 = $[9];
-		t3 = $[10];
-		t4 = $[11];
-		t5 = $[12];
+		t2 = $[8];
+		t3 = $[9];
+		t4 = $[10];
+		t5 = $[11];
 	}
 	if (t5 !== Symbol.for("react.early_return_sentinel")) return t5;
 	let t6;
-	if ($[13] !== t2 || $[14] !== t3) {
+	if ($[12] !== t2 || $[13] !== t3) {
 		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: t2,
 			children: t3
 		});
-		$[13] = t2;
-		$[14] = t3;
-		$[15] = t6;
-	} else t6 = $[15];
-	const t7 = downloads ? "block max-h-[60vh] max-w-full" : "block max-h-96 max-w-full";
+		$[12] = t2;
+		$[13] = t3;
+		$[14] = t6;
+	} else t6 = $[14];
+	const t7 = onZoom ? "block max-h-96 max-w-full" : "block max-h-[60vh] max-w-full";
 	let t8;
-	if ($[16] !== afterLabel || $[17] !== afterUrl || $[18] !== t7) {
+	if ($[15] !== afterLabel || $[16] !== afterUrl || $[17] !== t7) {
 		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 			src: afterUrl,
 			alt: afterLabel,
 			draggable: false,
 			className: t7
 		});
-		$[16] = afterLabel;
-		$[17] = afterUrl;
-		$[18] = t7;
-		$[19] = t8;
-	} else t8 = $[19];
+		$[15] = afterLabel;
+		$[16] = afterUrl;
+		$[17] = t7;
+		$[18] = t8;
+	} else t8 = $[18];
 	const t9 = `inset(0 ${100 - split}% 0 0)`;
 	let t10;
-	if ($[20] !== t9) {
+	if ($[19] !== t9) {
 		t10 = { clipPath: t9 };
-		$[20] = t9;
-		$[21] = t10;
-	} else t10 = $[21];
+		$[19] = t9;
+		$[20] = t10;
+	} else t10 = $[20];
 	let t11;
-	if ($[22] !== beforeLabel || $[23] !== beforeUrl || $[24] !== t10) {
+	if ($[21] !== beforeLabel || $[22] !== beforeUrl || $[23] !== t10) {
 		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 			src: beforeUrl,
 			alt: beforeLabel,
@@ -78433,54 +78496,54 @@ function CompareStage(t0) {
 			style: t10,
 			className: "pointer-events-none absolute inset-0 h-full w-full bg-(--dsw-alias-bg-layer-1) object-contain"
 		});
-		$[22] = beforeLabel;
-		$[23] = beforeUrl;
-		$[24] = t10;
-		$[25] = t11;
-	} else t11 = $[25];
+		$[21] = beforeLabel;
+		$[22] = beforeUrl;
+		$[23] = t10;
+		$[24] = t11;
+	} else t11 = $[24];
 	const t12 = `${split}%`;
 	let t13;
-	if ($[26] !== t12) {
+	if ($[25] !== t12) {
 		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			"aria-hidden": "true",
 			className: "pointer-events-none absolute inset-y-0 w-px bg-(--dsw-alias-label-primary) shadow-[0_0_2px_white]",
 			style: { left: t12 }
 		});
-		$[26] = t12;
-		$[27] = t13;
-	} else t13 = $[27];
+		$[25] = t12;
+		$[26] = t13;
+	} else t13 = $[26];
 	const t14 = `clamp(14px, ${split}%, 100% - 14px)`;
 	let t15;
-	if ($[28] !== t14) {
+	if ($[27] !== t14) {
 		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			"aria-hidden": "true",
 			className: "pointer-events-none absolute top-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-sm text-(--dsw-alias-label-primary) shadow-sm",
 			style: { left: t14 },
 			children: "↔"
 		});
-		$[28] = t14;
-		$[29] = t15;
-	} else t15 = $[29];
+		$[27] = t14;
+		$[28] = t15;
+	} else t15 = $[28];
 	let t16;
-	if ($[30] !== afterLabel || $[31] !== beforeLabel || $[32] !== t) {
+	if ($[29] !== afterLabel || $[30] !== beforeLabel || $[31] !== t) {
 		t16 = t("resultPageCompareSliderAria", {
 			before: beforeLabel,
 			after: afterLabel
 		});
-		$[30] = afterLabel;
-		$[31] = beforeLabel;
-		$[32] = t;
-		$[33] = t16;
-	} else t16 = $[33];
+		$[29] = afterLabel;
+		$[30] = beforeLabel;
+		$[31] = t;
+		$[32] = t16;
+	} else t16 = $[32];
 	const t17 = `${beforeLabel} ${split}%, ${afterLabel} ${100 - split}%`;
 	let t18;
-	if ($[34] !== onSplitChange) {
+	if ($[33] !== onSplitChange) {
 		t18 = (event) => onSplitChange(Number(event.currentTarget.value));
-		$[34] = onSplitChange;
-		$[35] = t18;
-	} else t18 = $[35];
+		$[33] = onSplitChange;
+		$[34] = t18;
+	} else t18 = $[34];
 	let t19;
-	if ($[36] !== split || $[37] !== t16 || $[38] !== t17 || $[39] !== t18) {
+	if ($[35] !== split || $[36] !== t16 || $[37] !== t17 || $[38] !== t18) {
 		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 			type: "range",
 			min: 0,
@@ -78491,14 +78554,14 @@ function CompareStage(t0) {
 			onChange: t18,
 			className: "absolute inset-0 m-0 h-full w-full cursor-ew-resize touch-pan-y opacity-0"
 		});
-		$[36] = split;
-		$[37] = t16;
-		$[38] = t17;
-		$[39] = t18;
-		$[40] = t19;
-	} else t19 = $[40];
+		$[35] = split;
+		$[36] = t16;
+		$[37] = t17;
+		$[38] = t18;
+		$[39] = t19;
+	} else t19 = $[39];
 	let t20;
-	if ($[41] !== t11 || $[42] !== t13 || $[43] !== t15 || $[44] !== t19 || $[45] !== t8) {
+	if ($[40] !== t11 || $[41] !== t13 || $[42] !== t15 || $[43] !== t19 || $[44] !== t8) {
 		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "relative mx-auto w-fit max-w-full overflow-hidden rounded-lg bg-(--dsw-alias-card-fill) select-none focus-within:ring-2 focus-within:ring-(--dsw-alias-state-business-primary)",
 			children: [
@@ -78509,30 +78572,29 @@ function CompareStage(t0) {
 				t19
 			]
 		});
-		$[41] = t11;
-		$[42] = t13;
-		$[43] = t15;
-		$[44] = t19;
-		$[45] = t8;
-		$[46] = t20;
-	} else t20 = $[46];
+		$[40] = t11;
+		$[41] = t13;
+		$[42] = t15;
+		$[43] = t19;
+		$[44] = t8;
+		$[45] = t20;
+	} else t20 = $[45];
 	let t21;
-	if ($[47] !== t20 || $[48] !== t4 || $[49] !== t6) {
+	if ($[46] !== t20 || $[47] !== t4 || $[48] !== t6) {
 		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: t4,
 			children: [t6, t20]
 		});
-		$[47] = t20;
-		$[48] = t4;
-		$[49] = t6;
-		$[50] = t21;
-	} else t21 = $[50];
+		$[46] = t20;
+		$[47] = t4;
+		$[48] = t6;
+		$[49] = t21;
+	} else t21 = $[49];
 	return t21;
 }
 function ImageVisualCard(t0) {
-	const $ = (0, import_dist.c)(47);
+	const $ = (0, import_dist.c)(30);
 	const { visual, onZoom } = t0;
-	const { t } = useTranslation();
 	let t1;
 	if ($[0] !== visual.url) {
 		t1 = safeDeliverableUrl(visual.url);
@@ -78542,170 +78604,110 @@ function ImageVisualCard(t0) {
 	const url = t1;
 	if (!url) return null;
 	let t2;
-	if ($[2] !== visual.title) {
-		t2 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	if ($[2] !== url || $[3] !== visual.caption || $[4] !== visual.fileName || $[5] !== visual.title) {
+		t2 = {
+			kind: "image",
+			title: visual.title,
+			caption: visual.caption,
+			url,
+			fileName: visual.fileName
+		};
+		$[2] = url;
+		$[3] = visual.caption;
+		$[4] = visual.fileName;
+		$[5] = visual.title;
+		$[6] = t2;
+	} else t2 = $[6];
+	const image = t2;
+	let t3;
+	if ($[7] !== visual.title) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "min-w-0 text-[13px] font-medium text-(--dsw-alias-label-primary)",
 			title: visual.title,
 			children: visual.title
 		});
-		$[2] = visual.title;
-		$[3] = t2;
-	} else t2 = $[3];
-	let t3;
-	if ($[4] === Symbol.for("react.memo_cache_sentinel")) {
-		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFullscreenOutlineRegular, { size: 13 });
-		$[4] = t3;
-	} else t3 = $[4];
+		$[7] = visual.title;
+		$[8] = t3;
+	} else t3 = $[8];
 	let t4;
-	if ($[5] !== onZoom || $[6] !== url || $[7] !== visual.caption || $[8] !== visual.fileName || $[9] !== visual.title) {
-		t4 = () => onZoom({
-			kind: "image",
-			title: visual.title,
-			caption: visual.caption,
-			url,
-			fileName: visual.fileName
+	if ($[9] !== image || $[10] !== onZoom) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ImageActions, {
+			image,
+			onZoom
 		});
-		$[5] = onZoom;
-		$[6] = url;
-		$[7] = visual.caption;
-		$[8] = visual.fileName;
-		$[9] = visual.title;
-		$[10] = t4;
-	} else t4 = $[10];
+		$[9] = image;
+		$[10] = onZoom;
+		$[11] = t4;
+	} else t4 = $[11];
 	let t5;
-	if ($[11] !== t) {
-		t5 = t("resultPageZoomImage");
-		$[11] = t;
-		$[12] = t5;
-	} else t5 = $[12];
-	let t6;
-	if ($[13] !== t4 || $[14] !== t5) {
-		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "button",
-			size: "sm",
-			variant: "ghost",
-			icon: t3,
-			onClick: t4,
-			children: t5
+	if ($[12] !== t3 || $[13] !== t4) {
+		t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex items-center justify-between gap-2 py-2",
+			children: [t3, t4]
 		});
+		$[12] = t3;
 		$[13] = t4;
 		$[14] = t5;
-		$[15] = t6;
-	} else t6 = $[15];
-	const t7 = visual.fileName || true;
-	let t8;
-	if ($[16] !== t) {
-		t8 = t("resultPageDownloadOriginal");
-		$[16] = t;
-		$[17] = t8;
-	} else t8 = $[17];
-	let t9;
-	if ($[18] === Symbol.for("react.memo_cache_sentinel")) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular, { size: 13 });
-		$[18] = t9;
-	} else t9 = $[18];
-	let t10;
-	if ($[19] !== t7 || $[20] !== t8 || $[21] !== url) {
-		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-			href: url,
-			download: t7,
-			className: "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)",
-			title: t8,
-			children: t9
-		});
-		$[19] = t7;
-		$[20] = t8;
-		$[21] = url;
-		$[22] = t10;
-	} else t10 = $[22];
-	let t11;
-	if ($[23] !== t10 || $[24] !== t6) {
-		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-wrap items-center gap-1",
-			children: [t6, t10]
-		});
-		$[23] = t10;
-		$[24] = t6;
-		$[25] = t11;
-	} else t11 = $[25];
-	let t12;
-	if ($[26] !== t11 || $[27] !== t2) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center justify-between gap-2 py-2",
-			children: [t2, t11]
-		});
-		$[26] = t11;
-		$[27] = t2;
-		$[28] = t12;
-	} else t12 = $[28];
-	let t13;
-	if ($[29] !== onZoom || $[30] !== url || $[31] !== visual.caption || $[32] !== visual.fileName || $[33] !== visual.title) {
-		t13 = () => onZoom({
-			kind: "image",
-			title: visual.title,
-			caption: visual.caption,
-			url,
-			fileName: visual.fileName
-		});
-		$[29] = onZoom;
-		$[30] = url;
-		$[31] = visual.caption;
-		$[32] = visual.fileName;
-		$[33] = visual.title;
-		$[34] = t13;
-	} else t13 = $[34];
-	let t14;
-	if ($[35] !== url || $[36] !== visual.title) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+	} else t5 = $[14];
+	let t6;
+	if ($[15] !== image || $[16] !== onZoom) {
+		t6 = () => onZoom(image);
+		$[15] = image;
+		$[16] = onZoom;
+		$[17] = t6;
+	} else t6 = $[17];
+	let t7;
+	if ($[18] !== url || $[19] !== visual.title) {
+		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 			src: url,
 			alt: visual.title,
 			loading: "lazy",
 			className: "block max-h-96 w-full object-contain"
 		});
-		$[35] = url;
-		$[36] = visual.title;
-		$[37] = t14;
-	} else t14 = $[37];
-	let t15;
-	if ($[38] !== t13 || $[39] !== t14) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		$[18] = url;
+		$[19] = visual.title;
+		$[20] = t7;
+	} else t7 = $[20];
+	let t8;
+	if ($[21] !== t6 || $[22] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 			type: "button",
-			onClick: t13,
+			onClick: t6,
 			className: "flex flex-1 cursor-pointer items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none",
-			children: t14
+			children: t7
 		});
-		$[38] = t13;
-		$[39] = t14;
-		$[40] = t15;
-	} else t15 = $[40];
-	let t16;
-	if ($[41] !== visual.caption) {
-		t16 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
+		$[21] = t6;
+		$[22] = t7;
+		$[23] = t8;
+	} else t8 = $[23];
+	let t9;
+	if ($[24] !== visual.caption) {
+		t9 = visual.caption && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("figcaption", {
 			className: "py-2 text-xs leading-5 text-(--dsw-alias-label-secondary)",
 			children: visual.caption
 		});
-		$[41] = visual.caption;
-		$[42] = t16;
-	} else t16 = $[42];
-	let t17;
-	if ($[43] !== t12 || $[44] !== t15 || $[45] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
+		$[24] = visual.caption;
+		$[25] = t9;
+	} else t9 = $[25];
+	let t10;
+	if ($[26] !== t5 || $[27] !== t8 || $[28] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
 			className: "m-0 flex flex-col min-w-0 overflow-hidden",
 			children: [
-				t12,
-				t15,
-				t16
+				t5,
+				t8,
+				t9
 			]
 		});
-		$[43] = t12;
-		$[44] = t15;
-		$[45] = t16;
-		$[46] = t17;
-	} else t17 = $[46];
-	return t17;
+		$[26] = t5;
+		$[27] = t8;
+		$[28] = t9;
+		$[29] = t10;
+	} else t10 = $[29];
+	return t10;
 }
 function CompareVisualCard(t0) {
-	const $ = (0, import_dist.c)(56);
+	const $ = (0, import_dist.c)(57);
 	const { visual, onZoom } = t0;
 	const { t } = useTranslation();
 	const [split, setSplit] = (0, react.useState)(50);
@@ -78861,37 +78863,43 @@ function CompareVisualCard(t0) {
 		$[44] = t16;
 	} else t16 = $[44];
 	let t17;
-	if ($[45] !== afterUrl || $[46] !== beforeUrl || $[47] !== mode || $[48] !== openCompareLightbox || $[49] !== split || $[50] !== visual.afterLabel || $[51] !== visual.beforeLabel) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
-			beforeLabel: visual.beforeLabel,
-			afterLabel: visual.afterLabel,
+	if ($[45] !== afterUrl || $[46] !== beforeUrl || $[47] !== visual) {
+		t17 = {
+			...visual,
 			beforeUrl,
-			afterUrl,
+			afterUrl
+		};
+		$[45] = afterUrl;
+		$[46] = beforeUrl;
+		$[47] = visual;
+		$[48] = t17;
+	} else t17 = $[48];
+	let t18;
+	if ($[49] !== mode || $[50] !== onZoom || $[51] !== split || $[52] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
+			visual: t17,
 			mode,
-			onZoom: openCompareLightbox,
+			onZoom,
 			split,
 			onSplitChange: setSplit
 		});
-		$[45] = afterUrl;
-		$[46] = beforeUrl;
-		$[47] = mode;
-		$[48] = openCompareLightbox;
-		$[49] = split;
-		$[50] = visual.afterLabel;
-		$[51] = visual.beforeLabel;
+		$[49] = mode;
+		$[50] = onZoom;
+		$[51] = split;
 		$[52] = t17;
-	} else t17 = $[52];
-	let t18;
-	if ($[53] !== t16 || $[54] !== t17) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
+		$[53] = t18;
+	} else t18 = $[53];
+	let t19;
+	if ($[54] !== t16 || $[55] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("figure", {
 			className: "col-span-full m-0 flex min-w-0 flex-col gap-2",
-			children: [t16, t17]
+			children: [t16, t18]
 		});
-		$[53] = t16;
-		$[54] = t17;
+		$[54] = t16;
 		$[55] = t18;
-	} else t18 = $[55];
-	return t18;
+		$[56] = t19;
+	} else t19 = $[56];
+	return t19;
 }
 function MermaidVisualCard(t0) {
 	const $ = (0, import_dist.c)(46);
@@ -79131,22 +79139,17 @@ function ArtifactCard(t0) {
 	} else t4 = $[8];
 	let t5;
 	if ($[9] !== artifact.fileName || $[10] !== artifact.title || $[11] !== canOpenTab || $[12] !== href || $[13] !== t) {
-		t5 = canOpenTab && href ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+		t5 = canOpenTab && href ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
 			href,
 			target: "_blank",
 			rel: "noopener noreferrer",
-			title: t("resultPageArtifactOpenNewTab"),
-			className: "inline-flex max-w-full items-center gap-1 align-middle font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "min-w-0",
-				children: artifact.title || artifact.fileName || href
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
-				size: 12,
-				"aria-hidden": "true",
-				className: "shrink-0 text-(--dsw-alias-label-secondary)"
-			})]
+			title: artifact.title || artifact.fileName || href,
+			"aria-description": t("resultPageArtifactOpenNewTab"),
+			className: "font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
+			children: artifact.title || artifact.fileName || href
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "font-medium",
+			title: artifact.title || artifact.fileName,
 			children: artifact.title || artifact.fileName
 		});
 		$[9] = artifact.fileName;
@@ -79170,7 +79173,7 @@ function ArtifactCard(t0) {
 	let t7;
 	if ($[18] !== t4 || $[19] !== t5 || $[20] !== t6) {
 		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "min-w-0 text-[13px] leading-5 [overflow-wrap:anywhere]",
+			className: "min-w-0 max-w-full truncate text-[13px] leading-5",
 			children: [
 				t4,
 				t5,
@@ -79309,7 +79312,12 @@ function getAttachments(data) {
 	for (const item of data?.media ?? []) {
 		if (item.role !== "output" || !item.url.startsWith("/api/supermesh/")) continue;
 		if (item.kind === "image") {
-			if (!visuals.some((visual) => visual.kind === "image" && (visual.url === item.url || visual.fileName === item.name))) visuals.push({
+			const matches = (url, name) => url === item.url || name === item.name;
+			if (!visuals.some((visual) => {
+				if (visual.kind === "compare") return matches(visual.beforeUrl, visual.beforeFileName) || matches(visual.afterUrl, visual.afterFileName);
+				if (visual.kind === "mermaid") return Boolean(safeDeliverableUrl(visual.renderedUrl)) && matches(visual.renderedUrl, visual.renderedFileName);
+				return matches(visual.url, visual.fileName);
+			})) visuals.push({
 				id: item.id,
 				kind: "image",
 				title: item.name,
@@ -79549,10 +79557,7 @@ function DeliverableShowcase(t0) {
 		t10 = lightbox?.kind === "compare" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "@container min-w-0",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CompareStage, {
-				beforeLabel: lightbox.beforeLabel,
-				afterLabel: lightbox.afterLabel,
-				beforeUrl: lightbox.beforeUrl,
-				afterUrl: lightbox.afterUrl,
+				visual: lightbox,
 				mode: lightboxCompareMode,
 				split: lightbox.split,
 				onSplitChange: (split) => {
@@ -79561,8 +79566,7 @@ function DeliverableShowcase(t0) {
 						...lightbox,
 						split
 					});
-				},
-				downloads: lightbox
+				}
 			})
 		});
 		$[13] = lightbox;
@@ -79674,8 +79678,9 @@ function _temp$28(row, index) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 		className: "py-2 first:pt-0 last:pb-0",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-			className: row.attention ? "inline-flex items-center gap-1 align-top font-medium text-(--dsw-alias-state-warn-primary)" : "font-medium",
-			children: [row.attention && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconInfoOutlineRegular, {
+			className: "flex items-center gap-1 font-medium data-[tone=error]:text-(--dsw-alias-state-error-primary) data-[tone=warning]:text-(--dsw-alias-state-warn-primary)",
+			"data-tone": row.tone,
+			children: [row.tone && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconInfoOutlineRegular, {
 				size: 14,
 				className: "shrink-0",
 				"aria-hidden": "true"
@@ -79683,17 +79688,11 @@ function _temp$28(row, index) {
 		}), (row.status || row.detail) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 			className: "mt-0.5 block truncate text-(--dsw-alias-label-secondary)",
 			title: row.detail,
-			children: [row.status && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: row.failed ? "text-(--dsw-alias-state-error-primary)" : void 0,
-				children: [
-					row.failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, {
-						size: 14,
-						className: "mr-1 inline-block align-middle"
-					}),
-					row.status,
-					row.detail && "："
-				]
-			}), row.detail]
+			children: [
+				row.status,
+				row.status && row.detail && "：",
+				row.detail
+			]
 		})]
 	}, `${index}:${row.name}`);
 }
@@ -79710,7 +79709,7 @@ function ChangeOverview({ overview, steps, reports, children }) {
 				rows: verifications.map((item) => ({
 					...item,
 					status: t(CHECKS[item.status]),
-					failed: item.status === "failed"
+					tone: item.status === "failed" ? "error" : void 0
 				}))
 			})]
 		}), hasSidebar && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
@@ -79732,7 +79731,7 @@ function ChangeOverview({ overview, steps, reports, children }) {
 						name: item_1.label,
 						status: t(DIMENSIONS[item_1.status]),
 						detail: item_1.detail,
-						attention: item_1.status === "risk"
+						tone: item_1.status === "risk" ? "warning" : void 0
 					}))
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
@@ -79741,7 +79740,7 @@ function ChangeOverview({ overview, steps, reports, children }) {
 						name: `${i + 1}. ${item_2.title}`,
 						status: item_2.status && t(STEPS[item_2.status]),
 						detail: item_2.detail,
-						attention: item_2.status === "risk"
+						tone: item_2.status === "risk" ? "warning" : void 0
 					}))
 				})
 			]
@@ -80116,8 +80115,11 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, m
 								children: repo.repositoryName
 							}),
 							!prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal") }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status]) }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo })
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								className: "inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4",
+								children: t(isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status])
+							})
 						]
 					}), (repo.branch || repo.baseBranch) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						className: "font-mono text-xs text-(--dsw-alias-label-secondary)",

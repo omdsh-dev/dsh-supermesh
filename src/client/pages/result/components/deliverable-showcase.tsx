@@ -8,7 +8,6 @@ import {
   IconDownloadOutlineRegular,
   IconEyeOutlineRegular,
   IconFullscreenOutlineRegular,
-  IconRightUpOutlineRegular,
   MarkdownText,
   Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -75,39 +74,66 @@ function safeDeliverableUrl(url: string | undefined | null): string | null {
   return null
 }
 
-function CompareStage({ beforeLabel, afterLabel, beforeUrl, afterUrl, split, onSplitChange, downloads, mode, onZoom }: {
-  beforeLabel: string
-  afterLabel: string
-  beforeUrl: string
-  afterUrl: string
+type ImagePreview = Extract<LightboxState, { kind: 'image' }>
+
+function ImageActions({ image, onZoom }: { image: ImagePreview, onZoom?: (image: ImagePreview) => void }): ReactNode {
+  const { t } = useTranslation()
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {onZoom && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          icon={<IconFullscreenOutlineRegular size={13} />}
+          aria-label={`${t('resultPageZoomImage')} · ${image.title}`}
+          title={t('resultPageZoomImage')}
+          onClick={() => onZoom(image)}
+        >
+          <span className="hidden @min-[560px]:inline">{t('resultPageZoomImage')}</span>
+        </Button>
+      )}
+      <a
+        href={image.url}
+        download={image.fileName || true}
+        aria-label={`${t('resultPageDownloadOriginal')} · ${image.title}`}
+        className="inline-flex h-7 items-center rounded-lg px-2 text-xs text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)"
+        title={t('resultPageDownloadOriginal')}
+      >
+        <IconDownloadOutlineRegular size={13} />
+      </a>
+    </span>
+  )
+}
+
+function CompareStage({ visual, split, onSplitChange, mode, onZoom }: {
+  visual: Pick<CompareVisual, 'beforeLabel' | 'afterLabel' | 'beforeUrl' | 'afterUrl' | 'beforeFileName' | 'afterFileName'>
   split: number
   onSplitChange: (next: number) => void
-  downloads?: { beforeFileName: string, afterFileName: string }
   mode: CompareMode
-  onZoom?: () => void
+  onZoom?: (image: ImagePreview) => void
 }): ReactNode {
   const { t } = useTranslation()
-  const sides = [
-    { url: beforeUrl, label: beforeLabel, fileName: downloads?.beforeFileName },
-    { url: afterUrl, label: afterLabel, fileName: downloads?.afterFileName },
+  const { beforeLabel, afterLabel, beforeUrl, afterUrl } = visual
+  const sides: ImagePreview[] = [
+    { kind: 'image', url: beforeUrl, title: beforeLabel, fileName: visual.beforeFileName },
+    { kind: 'image', url: afterUrl, title: afterLabel, fileName: visual.afterFileName },
   ]
-  const caption = ({ url, label, fileName }: typeof sides[number]) => downloads
-    ? (
-        <a href={url} download={fileName || true} aria-label={`${t('resultPageDownloadOriginal')} · ${label}`} title={t('resultPageDownloadOriginal')} className="inline-flex items-center gap-1.5 text-inherit no-underline underline-offset-4 hover:underline">
-          {label}
-          <IconDownloadOutlineRegular size={13} className="shrink-0" />
-        </a>
-      )
-    : label
+  const caption = (side: ImagePreview) => (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{side.title}</span>
+      <ImageActions image={side} onZoom={onZoom} />
+    </div>
+  )
   if (mode === 'side') {
     return (
       <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
         {sides.map((side, index) => (
           <figure key={index} className="row-span-2 m-0 grid min-w-0 grid-rows-subgrid">
-            <figcaption className="text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]">{caption(side)}</figcaption>
+            <figcaption>{caption(side)}</figcaption>
             {onZoom
-              ? <button type="button" onClick={onZoom} aria-label={`${t('resultPageZoomImage')} · ${side.label}`} className="flex min-w-0 cursor-pointer items-center rounded-lg border-0 bg-(--dsw-alias-card-fill) p-0"><img src={side.url} alt={side.label} className="max-h-96 w-full rounded-lg object-contain" /></button>
-              : <img src={side.url} alt={side.label} className="max-h-[60vh] w-full flex-1 rounded-lg object-contain" />}
+              ? <button type="button" onClick={() => onZoom(side)} className="flex min-w-0 cursor-pointer items-center rounded-lg border-0 bg-(--dsw-alias-card-fill) p-0"><img src={side.url} alt={side.title} className="max-h-96 w-full rounded-lg object-contain" /></button>
+              : <img src={side.url} alt={side.title} className="max-h-[60vh] w-full flex-1 rounded-lg object-contain" />}
           </figure>
         ))}
       </div>
@@ -115,11 +141,11 @@ function CompareStage({ beforeLabel, afterLabel, beforeUrl, afterUrl, split, onS
   }
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="grid min-w-0 grid-cols-2 gap-4 text-xs leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]">
-        {sides.map((side, index) => <span key={index} className="last:text-right">{caption(side)}</span>)}
+      <div className="grid min-w-0 grid-cols-2 gap-3">
+        {sides.map((side, index) => <div key={index}>{caption(side)}</div>)}
       </div>
       <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-lg bg-(--dsw-alias-card-fill) select-none focus-within:ring-2 focus-within:ring-(--dsw-alias-state-business-primary)">
-        <img src={afterUrl} alt={afterLabel} draggable={false} className={downloads ? 'block max-h-[60vh] max-w-full' : 'block max-h-96 max-w-full'} />
+        <img src={afterUrl} alt={afterLabel} draggable={false} className={onZoom ? 'block max-h-96 max-w-full' : 'block max-h-[60vh] max-w-full'} />
         <img src={beforeUrl} alt={beforeLabel} draggable={false} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} className="pointer-events-none absolute inset-0 h-full w-full bg-(--dsw-alias-bg-layer-1) object-contain" />
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-px bg-(--dsw-alias-label-primary) shadow-[0_0_2px_white]" style={{ left: `${split}%` }} />
         <span aria-hidden="true" className="pointer-events-none absolute top-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-sm text-(--dsw-alias-label-primary) shadow-sm" style={{ left: `clamp(14px, ${split}%, 100% - 14px)` }}>↔</span>
@@ -145,10 +171,10 @@ function ImageVisualCard({
   visual: ImageVisual
   onZoom: (item: LightboxState) => void
 }): ReactNode {
-  const { t } = useTranslation()
   const url = safeDeliverableUrl(visual.url)
   if (!url)
     return null
+  const image: ImagePreview = { kind: 'image', title: visual.title, caption: visual.caption, url, fileName: visual.fileName }
 
   return (
     <figure className="m-0 flex flex-col min-w-0 overflow-hidden">
@@ -156,41 +182,11 @@ function ImageVisualCard({
         <span className="min-w-0 text-[13px] font-medium text-(--dsw-alias-label-primary)" title={visual.title}>
           {visual.title}
         </span>
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            icon={<IconFullscreenOutlineRegular size={13} />}
-            onClick={() => onZoom({
-              kind: 'image',
-              title: visual.title,
-              caption: visual.caption,
-              url,
-              fileName: visual.fileName,
-            })}
-          >
-            {t('resultPageZoomImage')}
-          </Button>
-          <a
-            href={url}
-            download={visual.fileName || true}
-            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-(--dsw-alias-label-secondary) no-underline transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary)"
-            title={t('resultPageDownloadOriginal')}
-          >
-            <IconDownloadOutlineRegular size={13} />
-          </a>
-        </div>
+        <ImageActions image={image} onZoom={onZoom} />
       </div>
       <button
         type="button"
-        onClick={() => onZoom({
-          kind: 'image',
-          title: visual.title,
-          caption: visual.caption,
-          url,
-          fileName: visual.fileName,
-        })}
+        onClick={() => onZoom(image)}
         className="flex flex-1 cursor-pointer items-center justify-center border-0 bg-(--dsw-alias-bg-layer-2)/15 p-2 outline-none"
       >
         <img
@@ -259,12 +255,9 @@ function CompareVisualCard({
         </div>
       </figcaption>
       <CompareStage
-        beforeLabel={visual.beforeLabel}
-        afterLabel={visual.afterLabel}
-        beforeUrl={beforeUrl}
-        afterUrl={afterUrl}
+        visual={{ ...visual, beforeUrl, afterUrl }}
         mode={mode}
-        onZoom={openCompareLightbox}
+        onZoom={onZoom}
         split={split}
         onSplitChange={setSplit}
       />
@@ -414,16 +407,15 @@ function ArtifactCard({
   return (
     <li className="flex min-w-0 flex-col gap-3 py-3 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 text-[13px] leading-5 [overflow-wrap:anywhere]">
+        <div className="min-w-0 max-w-full truncate text-[13px] leading-5">
           {kindLabel && <span className="mr-2 text-xs text-(--dsw-alias-label-secondary)">{t(kindLabel)}</span>}
           {canOpenTab && href
             ? (
-                <a href={href} target="_blank" rel="noopener noreferrer" title={t('resultPageArtifactOpenNewTab')} className="inline-flex max-w-full items-center gap-1 align-middle font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline">
-                  <span className="min-w-0">{artifact.title || artifact.fileName || href}</span>
-                  <IconRightUpOutlineRegular size={12} aria-hidden="true" className="shrink-0 text-(--dsw-alias-label-secondary)" />
+                <a href={href} target="_blank" rel="noopener noreferrer" title={artifact.title || artifact.fileName || href} aria-description={t('resultPageArtifactOpenNewTab')} className="font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline">
+                  {artifact.title || artifact.fileName || href}
                 </a>
               )
-            : <span className="font-medium">{artifact.title || artifact.fileName}</span>}
+            : <span className="font-medium" title={artifact.title || artifact.fileName}>{artifact.title || artifact.fileName}</span>}
           {artifact.fileName && artifact.fileName !== artifact.title && (
             <span className="ml-2 font-mono text-[11px] text-(--dsw-alias-label-tertiary)" title={artifact.fileName}>
               {artifact.fileName}
@@ -481,7 +473,7 @@ function ArtifactCard({
   )
 }
 
-export function getAttachments(data: GetApiSupermeshTicketidResultResponse | null) {
+export function getAttachments(data: Pick<GetApiSupermeshTicketidResultResponse, 'deliverables' | 'media'> | null) {
   const deliverables = data?.deliverables
   const visuals = (deliverables?.visuals ?? []).filter((visual) => {
     if (visual.kind === 'image')
@@ -498,7 +490,15 @@ export function getAttachments(data: GetApiSupermeshTicketidResultResponse | nul
     if (item.role !== 'output' || !item.url.startsWith('/api/supermesh/'))
       continue
     if (item.kind === 'image') {
-      if (!visuals.some(visual => visual.kind === 'image' && (visual.url === item.url || visual.fileName === item.name)))
+      const matches = (url?: string, name?: string) => url === item.url || name === item.name
+      const covered = visuals.some((visual) => {
+        if (visual.kind === 'compare')
+          return matches(visual.beforeUrl, visual.beforeFileName) || matches(visual.afterUrl, visual.afterFileName)
+        if (visual.kind === 'mermaid')
+          return Boolean(safeDeliverableUrl(visual.renderedUrl)) && matches(visual.renderedUrl, visual.renderedFileName)
+        return matches(visual.url, visual.fileName)
+      })
+      if (!covered)
         visuals.push({ id: item.id, kind: 'image', title: item.name, fileName: item.name, mimeType: item.mimeType ?? '', caption: item.caption ?? undefined, url: item.url })
     }
     else if (!artifacts.some(artifact => artifact.url === item.url || artifact.fileName === item.name)) {
@@ -625,17 +625,13 @@ export function DeliverableShowcase({ visuals }: { visuals: DeliveryVisual[] }):
         {lightbox?.kind === 'compare' && (
           <div className="@container min-w-0">
             <CompareStage
-              beforeLabel={lightbox.beforeLabel}
-              afterLabel={lightbox.afterLabel}
-              beforeUrl={lightbox.beforeUrl}
-              afterUrl={lightbox.afterUrl}
+              visual={lightbox}
               mode={lightboxCompareMode}
               split={lightbox.split}
               onSplitChange={(split) => {
                 lightbox.onSplitChange(split)
                 setLightbox({ ...lightbox, split })
               }}
-              downloads={lightbox}
             />
           </div>
         )}

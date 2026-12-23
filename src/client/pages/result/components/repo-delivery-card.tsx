@@ -67,8 +67,10 @@ export function RepoDeliveryCard({
             <GitBranchIcon width={15} height={15} className="shrink-0" />
             <span className="text-[13px] font-semibold text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
             {!prUrl && <span>{t(isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal')}</span>}
-            <span>{t(isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])}</span>
             <RepositoryChecks checks={repo} />
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4">
+              {t(isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])}
+            </span>
           </div>
           {(repo.branch || repo.baseBranch) && (
             <span className="font-mono text-xs text-(--dsw-alias-label-secondary)">
