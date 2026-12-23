@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { PostApiSupermeshChannelidAuthenticationResponse } from '@/client/apis/index.type'
 import { Button, Input, Modal, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useTimeoutPoll } from '@reause/core'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   deleteApiSupermeshChannelIdCredential,
@@ -60,8 +60,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
   const authId = useRef<string | null>(null)
   const lifetime = useRef(new AbortController())
 
-  const [saving, setSaving] = useState(false)
-  const [deletion, setDeletion] = useState<'confirming' | 'deleting' | null>(null)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [notice, setNotice] = useState('')
   const [errorNotice, setErrorNotice] = useState('')
   const [token, setToken] = useState('')
@@ -103,7 +102,10 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
   const encodedId = encodeURIComponent(channelId)
 
   async function reload(): Promise<void> {
-    await client.invalidateQueries({ queryKey: keys.channel })
+    await Promise.all([
+      client.invalidateQueries({ queryKey: keys.channel, exact: true }),
+      client.invalidateQueries({ queryKey: keys.node }),
+    ])
   }
 
   function validateHost(): boolean {
@@ -130,14 +132,16 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
         { id: encodedId, authenticationId: authId.current },
         { signal: lifetime.current.signal },
       )
-      await applyAuthentication(next)
+      if (next.status === 'succeeded')
+        await reload()
+      applyAuthentication(next)
     }
     catch {
       failAuthentication()
     }
   }, 1000, { immediate: false })
 
-  async function applyAuthentication(value: PostApiSupermeshChannelidAuthenticationResponse): Promise<void> {
+  function applyAuthentication(value: PostApiSupermeshChannelidAuthenticationResponse): void {
     if (lifetime.current.signal.aborted)
       return
     if (
@@ -161,8 +165,6 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     }
     pause()
     setAuthNotice(t(value.status === 'succeeded' ? 'channelAuthSucceeded' : 'channelAuthFailed'))
-    if (value.status === 'succeeded')
-      await reload()
     authRequest.current = false
     setAuthenticating(false)
   }
@@ -176,6 +178,15 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     setAuthNotice(t('channelAuthFailed'))
   }
 
+  const startAuth = useMutation({
+    mutationFn: () => postApiSupermeshChannelIdAuthentication(
+      { id: encodedId },
+      supportsCustomHost && effectiveHost.trim() ? { host: effectiveHost.trim() } : {},
+      { signal: lifetime.current.signal },
+    ),
+    onSettled: data => data?.status === 'pending' ? undefined : reload(),
+  })
+
   const authorize = async (): Promise<void> => {
     if (!supportsDeviceAuth || authRequest.current || savingRequest.current)
       return
@@ -188,12 +199,8 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     setCopyNotice('')
     setAuthNotice(t('channelAuthStarting'))
     try {
-      const value = await postApiSupermeshChannelIdAuthentication(
-        { id: encodedId },
-        supportsCustomHost && effectiveHost.trim() ? { host: effectiveHost.trim() } : {},
-        { signal: lifetime.current.signal },
-      )
-      await applyAuthentication(value)
+      const value = await startAuth.mutateAsync()
+      applyAuthentication(value)
       if (!lifetime.current.signal.aborted && value.status === 'pending')
         resume()
     }
@@ -246,16 +253,10 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     authId.current = null
   }
 
-  const commit = async (toggle: boolean): Promise<void> => {
-    if (!channel || savingRequest.current || authRequest.current)
-      return
-    savingRequest.current = true
-    setSaving(true)
-    setNotice('')
-    setErrorNotice('')
-    try {
-      const payload = toggle
-        ? { enabled: !channel.enabled }
+  const saveMutation = useMutation({
+    mutationFn: async (enabled: boolean | undefined) => {
+      const payload = enabled !== undefined
+        ? { enabled }
         : {
             ...(supportsCustomHost ? { host: effectiveHost.trim() } : {}),
             commitName: nameValue.trim(),
@@ -269,11 +270,21 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
         payload,
         { signal: lifetime.current.signal },
       )
-      if (lifetime.current.signal.aborted)
-        return
       if (!('channel' in result))
         throw new Error('channel_save_failed')
-      await reload()
+    },
+    onSettled: reload,
+  })
+  const saving = saveMutation.isPending
+
+  const commit = async (toggle: boolean): Promise<void> => {
+    if (!channel || savingRequest.current || authRequest.current)
+      return
+    savingRequest.current = true
+    setNotice('')
+    setErrorNotice('')
+    try {
+      await saveMutation.mutateAsync(toggle ? !channel.enabled : undefined)
       if (lifetime.current.signal.aborted)
         return
       if (!toggle)
@@ -286,8 +297,6 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     }
     finally {
       savingRequest.current = false
-      if (!lifetime.current.signal.aborted)
-        setSaving(false)
     }
   }
 
@@ -307,33 +316,36 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     if (!hasCredential || savingRequest.current || authRequest.current)
       return
     savingRequest.current = true
-    setDeletion('confirming')
+    setConfirmingDelete(true)
   }
 
   const closeDelete = (): void => {
     if (deletingRequest.current)
       return
     savingRequest.current = false
-    setDeletion(null)
+    setConfirmingDelete(false)
   }
 
-  const deleteCredentials = async (): Promise<void> => {
-    if (deletion !== 'confirming' || deletingRequest.current || !hasCredential)
-      return
-    deletingRequest.current = true
-    setDeletion('deleting')
-    setNotice('')
-    setErrorNotice('')
-    try {
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
       const result = await deleteApiSupermeshChannelIdCredential(
         { id: encodedId },
         { signal: lifetime.current.signal },
       )
-      if (lifetime.current.signal.aborted)
-        return
       if (!('channel' in result))
         throw new Error('channel_delete_failed')
-      await reload()
+    },
+    onSettled: reload,
+  })
+
+  const deleteCredentials = async (): Promise<void> => {
+    if (!confirmingDelete || deletingRequest.current || !hasCredential)
+      return
+    deletingRequest.current = true
+    setNotice('')
+    setErrorNotice('')
+    try {
+      await deleteMutation.mutateAsync()
       if (lifetime.current.signal.aborted)
         return
       cancel()
@@ -346,11 +358,11 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
       deletingRequest.current = false
       savingRequest.current = false
       if (!lifetime.current.signal.aborted)
-        setDeletion(null)
+        setConfirmingDelete(false)
     }
   }
 
-  const busy = saving || authenticating || deletion !== null
+  const busy = saving || authenticating || confirmingDelete
   const authTabs = [
     { value: 'device' as const, label: t('channelAuthorize'), id: `${id}-device`, panelId: `${id}-device-panel` },
     { value: 'token' as const, label: t('channelToken'), id: `${id}-token`, panelId: `${id}-token-panel` },
@@ -575,8 +587,8 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
       />
 
       <DeleteConfirmation
-        open={deletion !== null}
-        deleting={deletion === 'deleting'}
+        open={confirmingDelete}
+        deleting={deleteMutation.isPending}
         onClose={closeDelete}
         onConfirm={() => void deleteCredentials()}
       />

@@ -7,7 +7,7 @@ import { Button, IconChevronDownOutlineRegular, Input, Menu, Tag } from '@deepse
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { postApiSupermeshTicketIdTimeline } from '@/client/apis'
-import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { orderTimelineTasks, pickLatestReportHighlight, timelineTrackTasks } from '@/client/pages/ticket/model'
 
@@ -78,11 +78,7 @@ export function TimelineInline({
   const timelineMutation = useMutation({
     mutationFn: (body: PostApiSupermeshTicketidTimelineBody) =>
       postApiSupermeshTicketIdTimeline({ id: encodeURIComponent(ticketId) }, body),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.ticket })
-      void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
-      void client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
-    },
+    onSettled: () => refreshTickets(client),
   })
 
   const trackTasks = useMemo(() => timelineTrackTasks(timeline.tasks), [timeline.tasks])

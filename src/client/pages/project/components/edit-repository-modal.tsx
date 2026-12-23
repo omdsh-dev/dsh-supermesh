@@ -53,10 +53,12 @@ export function EditRepositoryModal({
           await patchApiSupermeshProjectId({ id: encodeURIComponent(project.id) }, { uiVideoDemo: resolvedUiVideoDemo })
       }
     },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.repository })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+      client.invalidateQueries({ queryKey: keys.ticket }),
+      client.invalidateQueries({ queryKey: keys.pending }),
+    ]),
   })
 
   const handleSave = async (): Promise<void> => {

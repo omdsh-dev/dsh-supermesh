@@ -10,7 +10,7 @@ import {
   IconSlidersTwoOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
 import { getApiSupermeshSetting, patchApiSupermeshSetting } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
@@ -24,9 +24,7 @@ import { Runtime } from '@/client/pages/setting/components/runtime'
 import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
 
 export type SettingNotice = 'saved' | 'refreshed'
-type Failed = 'general' | 'runtime'
-
-const NUMERIC = ['maxWorkers', 'humanReservedSlots', 'backgroundLimitMinutes', 'autoMerge', 'autoMergeMaxLines', 'uiVideoDemo', 'autoArchiveWorkers', 'deliveryMaxAttempts', 'deliveryRetryCeilingSeconds', 'memoryMaxTotalChars', 'memoryMaxEntries', 'memoryMaxEntryChars'] as const
+type EditableSection = 'general' | 'runtime'
 
 function toRuntime(value: {
   administrators: string[]
@@ -63,13 +61,6 @@ function toRuntime(value: {
   }
 }
 
-function sameSettings(left: RuntimeSettings, right: RuntimeSettings): boolean {
-  return administratorSignature(left.administrators) === administratorSignature(right.administrators)
-    && left.inferred === right.inferred
-    && left.publicBaseUrl.trim() === right.publicBaseUrl.trim()
-    && NUMERIC.every(key => left[key] === right[key])
-}
-
 function numbersValid(value: RuntimeSettings): boolean {
   return Object.entries(LIMITS).every(([key, limits]) => {
     const current = value[key as keyof typeof LIMITS]
@@ -85,45 +76,51 @@ export function Setting(): ReactNode {
   const client = useQueryClient()
   const saveSetting = useMutation({
     mutationFn: (input: PatchApiSupermeshSettingBody) => patchApiSupermeshSetting(input),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.setting }),
+    onSettled: (_, __, input) => Promise.all([
+      client.invalidateQueries({ queryKey: keys.setting }),
+      input.memoryLimits && client.invalidateQueries({ queryKey: keys.mainAgent }),
+      (input.maxWorkers !== undefined || input.humanReservedSlots !== undefined || input.publicBaseUrl !== undefined) && client.invalidateQueries({ queryKey: keys.ticket }),
+    ]),
   })
   const baseline = setting.data ? toRuntime(setting.data) : null
-  const [draft, setDraft] = useState<RuntimeSettings | null>(null)
+  const [changes, setChanges] = useState<Partial<Record<EditableSection, Partial<RuntimeSettings>>>>({})
+  const draft = baseline && { ...baseline, ...changes.general, ...changes.runtime }
   const [notice, setNotice] = useState<SettingNotice | null>(null)
-  const [failed, setFailed] = useState<Failed | null>(null)
-  const previous = useRef<RuntimeSettings | null>(null)
-  // keep:effect Follow the refreshed server baseline while the local draft is untouched.
-  useEffect(() => {
-    if (!baseline)
-      return
-    const before = previous.current
-    previous.current = baseline
-    setDraft(current => current === null || before === null || sameSettings(current, before) ? { ...baseline } : current)
-  }, [baseline])
+  const [failed, setFailed] = useState<EditableSection | null>(null)
   // keep:effect Clear the transient notice when the section changes.
   useEffect(() => {
     setNotice(null)
     setFailed(null)
   }, [activeSection])
   const change = (patch: Partial<RuntimeSettings>): void => {
-    setDraft(current => current && { ...current, ...patch, ...(patch.autoMerge === false && !numbersValid({ ...current, ...patch, autoMergeMaxLines: current.autoMergeMaxLines }) ? { autoMergeMaxLines: baseline?.autoMergeMaxLines ?? current.autoMergeMaxLines } : {}) })
-    setNotice(null)
-    setFailed(null)
-  }
-  const discard = (section: 'general' | 'runtime'): void => {
-    if (!baseline)
+    if (!baseline || !draft || (activeSection !== 'general' && activeSection !== 'runtime'))
       return
-    setDraft(current => current && (section === 'general'
-      ? { ...current, administrators: [...baseline.administrators], inferred: baseline.inferred, publicBaseUrl: baseline.publicBaseUrl, autoArchiveWorkers: baseline.autoArchiveWorkers }
-      : { ...current, ...Object.fromEntries(GROUPS.runtime.map(key => [key, baseline[key]])) }))
+    setChanges((current) => {
+      const next = { ...current[activeSection], ...patch }
+      if (patch.autoMerge === false && !numbersValid({ ...draft, ...patch, autoMergeMaxLines: draft.autoMergeMaxLines }))
+        delete next.autoMergeMaxLines
+      if (next.administrators && administratorSignature(next.administrators) === administratorSignature(baseline.administrators))
+        delete next.administrators
+      for (const key of Object.keys(next) as (keyof RuntimeSettings)[]) {
+        if (next[key] === baseline[key])
+          delete next[key]
+      }
+      return { ...current, [activeSection]: next }
+    })
     setNotice(null)
     setFailed(null)
   }
-  const save = async (patch: PatchApiSupermeshSettingBody, section: Failed): Promise<void> => {
+  const discard = (section: EditableSection): void => {
+    setChanges(current => ({ ...current, [section]: undefined }))
+    setNotice(null)
+    setFailed(null)
+  }
+  const save = async (patch: PatchApiSupermeshSettingBody, section: EditableSection): Promise<void> => {
     setNotice(null)
     setFailed(null)
     try {
       await saveSetting.mutateAsync(patch)
+      discard(section)
       setNotice('saved')
     }
     catch {

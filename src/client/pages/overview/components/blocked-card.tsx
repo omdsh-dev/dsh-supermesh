@@ -68,14 +68,12 @@ export function BlockedCard(): ReactNode {
   const delivery = useQuery({ queryKey: keys.deliveryBlocked, queryFn: () => getApiSupermeshDeliveryBlocked(), refetchInterval: 15_000 })
   const groups = groupBlocked(delivery.data ?? [], t('overviewDeliveryFallback'))
   const acknowledge = useMutation({
-    mutationFn: async (ids: string[]) => {
-      await postApiSupermeshDeliveryAck({ ids })
-      await Promise.all([
-        client.invalidateQueries({ queryKey: keys.deliveryBlocked }),
-        client.invalidateQueries({ queryKey: keys.delivery }),
-        client.invalidateQueries({ queryKey: keys.status }),
-      ])
-    },
+    mutationFn: (ids: string[]) => postApiSupermeshDeliveryAck({ ids }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.delivery }),
+      client.invalidateQueries({ queryKey: keys.status }),
+      client.invalidateQueries({ queryKey: keys.trigger }),
+    ]),
   })
   const openDelivery = (group: BlockedGroup): void => {
     if (!group.threadId || !group.triggerId)
@@ -86,7 +84,7 @@ export function BlockedCard(): ReactNode {
       navigate()
       return
     }
-    void acknowledge.mutateAsync(ids).then(navigate, navigate)
+    acknowledge.mutate(ids, { onSuccess: navigate })
   }
   if (delivery.error) {
     return <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{delivery.error.message || t('overviewDeliveryFailed')}</p>
@@ -100,6 +98,7 @@ export function BlockedCard(): ReactNode {
         <span className="text-xs text-(--dsw-alias-label-tertiary)">{t('overviewDeliveryHint')}</span>
       </header>
       <div className="p-5">
+        {acknowledge.error && <p role="alert" className="text-xs text-(--dsw-alias-state-error-primary)">{acknowledge.error.message}</p>}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {groups.map((group) => {
             const target = group.thread ? formatDeliveryTarget(group.thread) : undefined
@@ -117,6 +116,7 @@ export function BlockedCard(): ReactNode {
                     ? (
                         <button
                           type="button"
+                          disabled={acknowledge.isPending}
                           onClick={() => openDelivery(group)}
                           className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)"
                           title={target ?? group.title}
@@ -136,7 +136,7 @@ export function BlockedCard(): ReactNode {
                         {t(expanded === group.key ? 'triggerCollapseBody' : 'triggerExpandBody')}
                       </Button>
                     )}
-                    {open && <Button size="sm" variant="outline" onClick={() => openDelivery(group)}>{t('overviewDeliveryOpen')}</Button>}
+                    {open && <Button size="sm" variant="outline" disabled={acknowledge.isPending} onClick={() => openDelivery(group)}>{t('overviewDeliveryOpen')}</Button>}
                   </div>
                 </div>
                 {target && <p className="m-0 mt-1 break-all text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{target}</p>}

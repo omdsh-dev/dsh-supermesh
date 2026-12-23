@@ -10,7 +10,7 @@ import type { AgentSettingsDraft, RoleModelEntry, RoleName, RoleOverrideMode } f
 import { Button, IconChevronDownOutlineRegular, Menu, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ModelSelect } from 'dsh-unified-model'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   getApiSupermeshAgentModel,
   getApiSupermeshAgentModelCatalog,
@@ -23,7 +23,7 @@ import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { PresetSelect } from '@/client/pages/setting/components/preset-select'
-import { copyAgentSettings, roleOverrideModeOf, sameAgentSettings, sameRoleModel } from '@/client/pages/setting/model'
+import { roleOverrideModeOf, sameAgentSettings, sameRoleModel } from '@/client/pages/setting/model'
 
 function ObserverIcon(props: SVGProps<SVGSVGElement>): ReactNode {
   return (
@@ -119,15 +119,9 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
   const models = useQuery({ queryKey: keys.agentModel, queryFn: () => getApiSupermeshAgentModel() })
   const catalog = useQuery({ queryKey: keys.agentModelCatalog, queryFn: () => getApiSupermeshAgentModelCatalog() })
   const presets = useQuery({ queryKey: keys.agentPreset, queryFn: () => getApiSupermeshAgentPreset() })
-  const saveModel = useMutation({
-    mutationFn: (input: PatchApiSupermeshAgentModelBody) => patchApiSupermeshAgentModel(input),
-  })
-  const savePreset = useMutation({
-    mutationFn: (preset: string | null) => patchApiSupermeshAgentPreset({ preset }),
-  })
-  const [draft, setDraft] = useState<AgentSettingsDraft | null>(null)
-  const [failed, setFailed] = useState<RoleName | 'default' | null>(null)
-  const [presetFailed, setPresetFailed] = useState(false)
+  const [edits, setEdits] = useState<Partial<Record<RoleName | 'default', RoleModelEntry>>>({})
+  const [presetEdit, setPresetEdit] = useState<string | null>()
+  const [failed, setFailed] = useState<RoleName | 'default' | 'preset' | null>(null)
   const baseline: AgentSettingsDraft | null = models.data && presets.data
     ? {
         defaultModel: models.data.defaultModel,
@@ -136,80 +130,85 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
       }
     : null
 
-  // keep:effect Follow the refreshed server baseline while the local draft is untouched.
-  useEffect(() => {
-    if (!baseline)
-      return
-    setDraft(current => current === null || sameAgentSettings(current, baseline) ? copyAgentSettings(baseline) : current)
-  }, [baseline])
-
-  const pending = saveModel.isPending || savePreset.isPending
+  const { default: defaultEdit, ...modelEdits } = edits
+  const draft = baseline && {
+    defaultModel: defaultEdit === undefined ? baseline.defaultModel : defaultEdit,
+    models: { ...baseline.models, ...modelEdits },
+    workerPreset: presetEdit === undefined ? baseline.workerPreset : presetEdit,
+  }
+  const save = useMutation({
+    mutationFn: async ({ updates, preset }: { updates: PatchApiSupermeshAgentModelBody[], preset?: string | null }) => {
+      let target: RoleName | 'default' | 'preset' = 'preset'
+      try {
+        for (const update of updates) {
+          target = update.role
+          await patchApiSupermeshAgentModel(update)
+        }
+        if (preset !== undefined) {
+          target = 'preset'
+          await patchApiSupermeshAgentPreset({ preset })
+        }
+      }
+      catch (error) {
+        setFailed(target)
+        throw error
+      }
+    },
+    onSettled: (_, __, { updates, preset }) => Promise.all([
+      client.invalidateQueries({ queryKey: keys.setting }),
+      updates.length > 0 && client.invalidateQueries({ queryKey: keys.agentModel, exact: true }),
+      preset !== undefined && client.invalidateQueries({ queryKey: keys.agentPreset }),
+    ]),
+  })
+  const pending = save.isPending
   const dirty = draft !== null && baseline !== null && !sameAgentSettings(draft, baseline)
 
-  const changeDefaultModel = (selection: ModelSelectionValue | null): void => {
-    setDraft(current => current && { ...current, defaultModel: selection })
-    setFailed(null)
-  }
-
-  const changeRoleEntry = (role: RoleName, next: RoleModelEntry): void => {
-    setDraft(current => current && { ...current, models: { ...current.models, [role]: next } })
+  const changeRoleEntry = (role: RoleName | 'default', next: RoleModelEntry): void => {
+    if (!baseline)
+      return
+    const original = role === 'default' ? baseline.defaultModel : baseline.models[role]
+    setEdits((current) => {
+      const updated = { ...current, [role]: next }
+      if (sameRoleModel(next, original))
+        delete updated[role]
+      return updated
+    })
     setFailed(null)
   }
 
   const changePreset = (preset: string | null): void => {
-    setDraft(current => current && { ...current, workerPreset: preset })
-    setPresetFailed(false)
+    setPresetEdit(preset === baseline?.workerPreset ? undefined : preset)
+    setFailed(null)
   }
 
   const discard = (): void => {
-    if (baseline)
-      setDraft(copyAgentSettings(baseline))
+    setEdits({})
+    setPresetEdit(undefined)
     setFailed(null)
-    setPresetFailed(false)
   }
 
-  const save = async (): Promise<void> => {
+  const submit = (): void => {
     if (!draft || !baseline)
       return
     setFailed(null)
-    setPresetFailed(false)
-    let currentTarget: RoleName | 'default' = 'default'
-    try {
-      if (!sameRoleModel(draft.defaultModel, baseline.defaultModel)) {
-        const def = draft.defaultModel
-        await saveModel.mutateAsync(
-          def
-            ? { role: 'default', provider: def.provider, model: def.model, ...(def.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}) }
-            : { role: 'default', provider: '', model: '' },
-        )
-      }
-      for (const { role } of ROLES) {
-        currentTarget = role
-        if (sameRoleModel(draft.models[role], baseline.models[role]))
-          continue
-        const entry = draft.models[role]
-        if (!entry) {
-          await saveModel.mutateAsync({ role, provider: '', model: '' })
-          continue
-        }
-        await saveModel.mutateAsync({
-          role,
-          provider: entry.provider,
-          model: entry.model,
-          ...(entry.reasoningEffort ? { reasoningEffort: entry.reasoningEffort } : {}),
-        })
-      }
-      if (draft.workerPreset !== baseline.workerPreset)
-        await savePreset.mutateAsync(draft.workerPreset)
-      await client.invalidateQueries({ queryKey: keys.agentModel })
-      await client.invalidateQueries({ queryKey: keys.agentPreset })
-      onNotice()
+    const updates: PatchApiSupermeshAgentModelBody[] = []
+    for (const role of ['default', ...ROLES.map(item => item.role)] as const) {
+      const entry = role === 'default' ? draft.defaultModel : draft.models[role]
+      if (sameRoleModel(entry, role === 'default' ? baseline.defaultModel : baseline.models[role]))
+        continue
+      updates.push({
+        role,
+        provider: entry?.provider ?? '',
+        model: entry?.model ?? '',
+        ...(entry?.reasoningEffort ? { reasoningEffort: entry.reasoningEffort } : {}),
+      })
     }
-    catch {
-      if (draft.workerPreset !== baseline.workerPreset)
-        setPresetFailed(true)
-      setFailed(currentTarget)
-    }
+    save.mutate({ updates, preset: draft.workerPreset !== baseline.workerPreset ? draft.workerPreset : undefined }, {
+      onSuccess: () => {
+        discard()
+        onNotice()
+      },
+    })
   }
 
   const error = (!models.data ? models.error : null) ?? (!catalog.data ? catalog.error : null) ?? (!presets.data ? presets.error : null)
@@ -252,7 +251,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
       onSubmit={(event) => {
         event.preventDefault()
         if (dirty && !pending)
-          void save()
+          submit()
       }}
     >
       <div className="rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)">
@@ -283,7 +282,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {draft.defaultModel && (
-              <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => changeDefaultModel(null)}>
+              <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => changeRoleEntry('default', null)}>
                 {t('settingAgentsDefaultReset')}
               </Button>
             )}
@@ -297,7 +296,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
               error={catalog.error?.message ?? null}
               reasoningSlider={{ closeOnCommit: false }}
               onReload={() => { void catalog.refetch() }}
-              onChange={selection => oneShotSelectHandler(activeDefault, selection, changeDefaultModel)}
+              onChange={selection => oneShotSelectHandler(activeDefault, selection, next => changeRoleEntry('default', next))}
             />
           </div>
         </div>
@@ -342,7 +341,7 @@ export function Agents({ onNotice }: { onNotice: () => void }): ReactNode {
                   </div>
                   <p className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(description)}</p>
                   {failed === role && <p role="alert" className="m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)">{t('settingAgentsFailed')}</p>}
-                  {role === 'worker' && presetFailed && <p role="alert" className="m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)">{t('settingWorkerPresetFailed')}</p>}
+                  {role === 'worker' && failed === 'preset' && <p role="alert" className="m-0 mt-1 text-xs text-(--dsw-alias-state-error-primary)">{t('settingWorkerPresetFailed')}</p>}
                 </div>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">

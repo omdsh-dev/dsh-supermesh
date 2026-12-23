@@ -14,6 +14,7 @@ import {
 import { InlineChoiceMenu } from '@/client/components/inline-choice-menu'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
+import { refreshChatChannels } from '@/client/config/refresh'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AdmissionNotice } from '@/client/pages/channel/detail/components/admission'
@@ -147,10 +148,7 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
     refetchInterval: 8_000,
   })
 
-  const refresh = () => Promise.all([
-    client.invalidateQueries({ queryKey: keys.channel }),
-    client.invalidateQueries({ queryKey: keys.chatMembers(channelId, channel?.appId) }),
-  ])
+  const refresh = () => refreshChatChannels(client)
   const save = useMutation({
     mutationFn: (body: Parameters<typeof putApiSupermeshChannelIdConfiguration>[1]) =>
       putApiSupermeshChannelIdConfiguration({ id: encodedId }, body),

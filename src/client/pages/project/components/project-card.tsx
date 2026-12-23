@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import type { GetApiSupermeshMainAgentResponse, GetApiSupermeshProjectResponse } from '@/client/apis/index.type'
 import type { T } from '@/client/locale'
 import { Button, IconRightUpOutlineRegular, Menu, Modal, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useAsyncFn } from '@reause/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
@@ -108,7 +107,12 @@ export function ProjectCard({
 
   const deleteProject = useMutation({
     mutationFn: () => deleteApiSupermeshProjectId({ id: encodeURIComponent(project.id) }),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.project }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.sessionRole }),
+      client.invalidateQueries({ queryKey: keys.node }),
+      client.invalidateQueries({ queryKey: keys.status }),
+    ]),
   })
 
   const toggleRepo = useMutation({
@@ -117,21 +121,29 @@ export function ProjectCard({
       if (input.enabled && !project.isGroup && !project.enabled && updated.projectId === project.id)
         await patchApiSupermeshProjectId({ id: encodeURIComponent(project.id) }, { enabled: true })
     },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.repository })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+    ]),
   })
 
-  const [openingManager, openManager] = useAsyncFn(async () => {
-    const navigation = ctx.layout.beginNavigation()
-    const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(project.id) })
-    if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
-      throw new Error(t('openManagerSessionFailed'))
-    void client.invalidateQueries({ queryKey: keys.project })
-    void client.invalidateQueries({ queryKey: keys.sessionRole })
-    if (!navigation.aborted)
-      ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+  const openManager = useMutation({
+    mutationFn: async () => {
+      const navigation = ctx.layout.beginNavigation()
+      const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(project.id) })
+      if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
+        throw new Error(t('openManagerSessionFailed'))
+      if (!navigation.aborted)
+        ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+    },
+    onMutate: () => setError(null),
+    onError: reason => setError(reason instanceof Error ? reason.message : t('openManagerSessionFailed')),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.sessionRole }),
+      client.invalidateQueries({ queryKey: keys.node }),
+      client.invalidateQueries({ queryKey: keys.status }),
+    ]),
   })
 
   const agentName = project.defaultMainAgentId
@@ -174,8 +186,8 @@ export function ProjectCard({
               type="button"
               size="sm"
               variant="outline"
-              disabled={openingManager.loading}
-              onClick={() => void openManager()}
+              disabled={openManager.isPending}
+              onClick={() => openManager.mutate()}
             >
               {t('projectOpenManager')}
             </Button>
@@ -237,9 +249,9 @@ export function ProjectCard({
         </div>
       )}
 
-      {(error || openingManager.error) && (
+      {error && (
         <p role="alert" className="m-0 border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-state-error-primary)/5 px-5 py-2.5 text-xs text-(--dsw-alias-state-error-primary)">
-          {error ?? openingManager.error?.message}
+          {error}
         </p>
       )}
 
@@ -306,7 +318,7 @@ export function ProjectCard({
                     )}
                     <div className="flex flex-wrap items-center gap-2">
                       {repository
-                        ? <Button type="button" size="sm" variant="outline" disabled={openingManager.loading} onClick={() => void openManager()}>{t('projectOpenManager')}</Button>
+                        ? <Button type="button" size="sm" variant="outline" disabled={openManager.isPending} onClick={() => openManager.mutate()}>{t('projectOpenManager')}</Button>
                         : (
                             <Button
                               type="button"

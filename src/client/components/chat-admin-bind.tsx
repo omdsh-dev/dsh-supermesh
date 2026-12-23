@@ -76,7 +76,8 @@ export function ChatAdminBind({
       syncedUsedIdsRef.current.add(item.id)
       onBound?.({ boundSenderId: item.boundSenderId, account: item.account })
     }
-    void client.invalidateQueries({ queryKey: keys.channel })
+    void client.invalidateQueries({ queryKey: keys.channel, exact: true })
+    void client.invalidateQueries({ queryKey: keys.administrator })
     void client.invalidateQueries({ queryKey: keys.chat })
     void client.invalidateQueries({ queryKey: keys.setting })
   }, [client, onBound, tokens])
@@ -95,8 +96,8 @@ export function ChatAdminBind({
         expiresAt: res.token.expiresAt,
         account: res.token.account,
       })
-      void client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) })
     },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) }),
     onError: (error: unknown) => {
       setErrorMessage(error instanceof Error ? error.message : String(error))
     },
@@ -108,8 +109,8 @@ export function ChatAdminBind({
       setErrorMessage(null)
       if (created?.id === tokenId)
         setCreated(null)
-      void client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) })
     },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.chatAdminBind(channelId) }),
     onError: (error: unknown) => {
       setErrorMessage(error instanceof Error ? error.message : String(error))
     },

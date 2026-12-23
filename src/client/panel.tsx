@@ -3,7 +3,6 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { Page, TabKind } from '@/client/store'
 import { Button, IconChevronDownOutlineRegular, Menu, SegmentedTabs, Switch as SwitchControl } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useAsyncFn } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
@@ -46,14 +45,22 @@ export function Panel(): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
   const client = useQueryClient()
-  const [opening, openOrchestrator] = useAsyncFn(async (input?: { mainAgentId?: string, role?: 'reception' | 'orchestrator' }) => {
-    const navigation = ctx.layout.beginNavigation()
-    const result = await putApiSupermeshSessionOrchestrator(input ?? {})
-    if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
-      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openOrchestratorSessionFailed'))
-    void client.invalidateQueries({ queryKey: keys.sessionRole })
-    if (!navigation.aborted)
-      ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+  const refreshSession = (queryKey: typeof keys.mainAgent | typeof keys.project) => Promise.all([
+    client.invalidateQueries({ queryKey, exact: true }),
+    client.invalidateQueries({ queryKey: keys.sessionRole }),
+    client.invalidateQueries({ queryKey: keys.node }),
+    client.invalidateQueries({ queryKey: keys.status }),
+  ])
+  const opening = useMutation({
+    mutationFn: async (input: { mainAgentId?: string, role?: 'reception' | 'orchestrator' }) => {
+      const navigation = ctx.layout.beginNavigation()
+      const result = await putApiSupermeshSessionOrchestrator(input ?? {})
+      if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
+        throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openOrchestratorSessionFailed'))
+      if (!navigation.aborted)
+        ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+    },
+    onSettled: () => refreshSession(keys.mainAgent),
   })
   const [mainMenuOpen, setMainMenuOpen] = useState(false)
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
@@ -69,15 +76,16 @@ export function Panel(): ReactNode {
         { id: 'default:reception', label: t('openReceptionSession') },
         { id: 'default:orchestrator', label: t('openOrchestratorSession') },
       ]
-  const [openingManager, openManager] = useAsyncFn(async (projectId: string) => {
-    const navigation = ctx.layout.beginNavigation()
-    const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) })
-    if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
-      throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openManagerSessionFailed'))
-    void client.invalidateQueries({ queryKey: keys.project })
-    void client.invalidateQueries({ queryKey: keys.sessionRole })
-    if (!navigation.aborted)
-      ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+  const openingManager = useMutation({
+    mutationFn: async (projectId: string) => {
+      const navigation = ctx.layout.beginNavigation()
+      const result = await putApiSupermeshProjectIdSession({ id: encodeURIComponent(projectId) })
+      if (!result || typeof result.sessionId !== 'string' || !result.sessionId.trim())
+        throw new Error(result && 'message' in result && typeof result.message === 'string' ? result.message : t('openManagerSessionFailed'))
+      if (!navigation.aborted)
+        ctx.uiWorkspace.openSession(result.sessionId as SessionId)
+    },
+    onSettled: () => refreshSession(keys.project),
   })
   const availableProjects = [...(projects.data ?? [])]
     .filter(project => project.available !== false)
@@ -142,7 +150,7 @@ export function Panel(): ReactNode {
                   const idx = selected.lastIndexOf(':')
                   const agentId = idx > 0 ? selected.slice(0, idx) : undefined
                   const role = (idx > 0 ? selected.slice(idx + 1) : 'orchestrator') as 'reception' | 'orchestrator'
-                  void openOrchestrator({
+                  opening.mutate({
                     ...(agentId && agentId !== 'default' ? { mainAgentId: agentId } : {}),
                     role,
                   })
@@ -151,7 +159,7 @@ export function Panel(): ReactNode {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={opening.loading}
+                    disabled={opening.isPending}
                     aria-haspopup="menu"
                     aria-expanded={mainMenuOpen}
                     onClick={() => setMainMenuOpen(open => !open)}
@@ -170,13 +178,13 @@ export function Panel(): ReactNode {
                 onClose={() => setProjectMenuOpen(false)}
                 onSelect={(projectId) => {
                   setProjectMenuOpen(false)
-                  void openManager(projectId)
+                  openingManager.mutate(projectId)
                 }}
                 anchor={(
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={openingManager.loading}
+                    disabled={openingManager.isPending}
                     aria-haspopup="menu"
                     aria-expanded={projectMenuOpen}
                     onClick={() => setProjectMenuOpen(open => !open)}

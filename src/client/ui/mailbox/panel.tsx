@@ -1,7 +1,5 @@
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { GetApiSupermeshSessionidMailboxResponse } from '@/client/apis/index.type'
-import { useAsyncState } from '@reause/core'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/client/apis'
@@ -37,17 +35,13 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
   const roles = useQuery({ queryKey: keys.sessionRole, queryFn: () => getApiSupermeshSessionRole() })
   // 只有插件自己管理的会话才有邮箱；其它会话连请求都不该发。
   const managed = roles.data?.sessions.some(session => session.sessionId === sessionId) === true
-  const { state: mailbox, execute, error } = useAsyncState<GetApiSupermeshSessionidMailboxResponse['mailbox'], [AbortSignal]>(async (signal) => {
-    try {
-      const { mailbox: result } = await getApiSupermeshSessionIdMailbox({ id: sessionId }, { signal })
-      return !signal.aborted && result?.sessionId === sessionId && Array.isArray(result.messages) ? result : null
-    }
-    catch (error) {
-      if (signal.aborted)
-        return null
-      throw error
-    }
-  }, null, { immediate: false, resetOnExecute: false })
+  const { data: mailbox, refetch, error } = useQuery({
+    queryKey: keys.sessionMailbox(sessionId),
+    queryFn: ({ signal }) => getApiSupermeshSessionIdMailbox({ id: sessionId }, { signal }),
+    select: ({ mailbox }) => mailbox?.sessionId === sessionId && Array.isArray(mailbox.messages) ? mailbox : null,
+    enabled: managed,
+    staleTime: 0,
+  })
 
   // keep:effect Own the existing Session event subscription and cancel mailbox requests on disposal.
   useEffect(() => {
@@ -55,23 +49,20 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
       return
     const reference = ctx.sessions.retain(sessionId, { source: 'supermeshMailbox' })
     const events = reference.binding.eventSource
-    const controller = new AbortController()
-    const scheduler = createRefreshScheduler(() => execute(0, controller.signal), REFRESH_DELAY_MS)
+    const scheduler = createRefreshScheduler(() => refetch(), REFRESH_DELAY_MS)
     const unsubscribe = events.subscribe(() => {
       const { change } = events.getSnapshot()
       if (change.kind === 'settle-assistant' || change.entries.some(entry => entry.type === 'event'))
         scheduler.schedule()
     })
-    scheduler.refresh()
     return () => {
       unsubscribe()
       scheduler.dispose()
-      controller.abort()
       reference.release()
     }
-  }, [ctx.sessions, sessionId, execute, managed])
+  }, [ctx.sessions, sessionId, refetch, managed])
 
-  if (error || mailbox?.sessionId !== sessionId || mailbox.pendingCount === 0 || mailbox.messages.length === 0)
+  if (!managed || error || mailbox?.sessionId !== sessionId || mailbox.pendingCount === 0 || mailbox.messages.length === 0)
     return null
 
   return (

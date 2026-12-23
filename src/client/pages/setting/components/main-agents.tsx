@@ -107,41 +107,50 @@ function MainAgentCard({
   const [receptionOverride, setReceptionOverride] = useState<ModelSelectionValue | null>(agent.modelOverrides?.reception ?? null)
   const [mainOverride, setMainOverride] = useState<ModelSelectionValue | null>(agent.modelOverrides?.orchestrator ?? null)
   const [error, setError] = useState<string | null>(null)
+  const showError = (reason: unknown): void => setError(reason instanceof Error ? reason.message : t('settingSaveFailed'))
 
   const patchMutation = useMutation({
     mutationFn: (body: PatchApiSupermeshMainAgentidBody) =>
       patchApiSupermeshMainAgentId({ id: encodeURIComponent(agent.id) }, body),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent }),
+    onMutate: () => setError(null),
+    onError: showError,
+    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
   })
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteApiSupermeshMainAgentId({ id: encodeURIComponent(agent.id) }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.mainAgent })
-      void client.invalidateQueries({ queryKey: keys.channel })
-    },
+    onMutate: () => setError(null),
+    onError: showError,
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+      client.invalidateQueries({ queryKey: keys.channel }),
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.sessionRole }),
+    ]),
   })
 
-  const openSession = async (role: 'reception' | 'orchestrator'): Promise<void> => {
-    setError(null)
-    try {
+  const openSession = useMutation({
+    mutationFn: async (role: 'reception' | 'orchestrator') => {
       const navigation = ctx.layout.beginNavigation()
       const res = await putApiSupermeshSessionOrchestrator({ mainAgentId: agent.id, role })
       if (!res?.sessionId)
         throw new Error(t('settingSaveFailed'))
-      void client.invalidateQueries({ queryKey: keys.sessionRole })
       if (!navigation.aborted)
         ctx.uiWorkspace.openSession(res.sessionId as SessionId)
-    }
-    catch (err) {
-      setError(err instanceof Error ? err.message : t('settingSaveFailed'))
-    }
-  }
+    },
+    onMutate: () => setError(null),
+    onError: showError,
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+      client.invalidateQueries({ queryKey: keys.sessionRole }),
+      client.invalidateQueries({ queryKey: keys.node }),
+      client.invalidateQueries({ queryKey: keys.status }),
+    ]),
+  })
 
   const handleSave = (): void => {
     if (!name.trim() || patchMutation.isPending)
       return
-    setError(null)
     patchMutation.mutate(
       {
         name: name.trim(),
@@ -157,7 +166,6 @@ function MainAgentCard({
           setEditing(false)
           onSaved()
         },
-        onError: (err: unknown) => setError(err instanceof Error ? err.message : t('settingSaveFailed')),
       },
     )
   }
@@ -192,10 +200,10 @@ function MainAgentCard({
           >
             {t(editing ? 'settingCancel' : 'settingMainAgentEdit')}
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('reception')}>
+          <Button type="button" size="sm" variant="outline" disabled={openSession.isPending} onClick={() => openSession.mutate('reception')}>
             {t('openReceptionSession')}
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => void openSession('orchestrator')}>
+          <Button type="button" size="sm" variant="outline" disabled={openSession.isPending} onClick={() => openSession.mutate('orchestrator')}>
             {t('openOrchestratorSession')}
           </Button>
           {!agent.isDefault && (
@@ -363,7 +371,7 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
   const catalog = useQuery({ queryKey: keys.agentModelCatalog, queryFn: () => getApiSupermeshAgentModelCatalog() })
   const createMutation = useMutation({
     mutationFn: (body: { name: string, description?: string, persona?: string }) => postApiSupermeshMainAgent(body),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent }),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
   })
 
   const [creating, setCreating] = useState(false)

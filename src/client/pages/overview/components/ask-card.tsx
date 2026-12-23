@@ -2,11 +2,10 @@ import type { ReactNode } from 'react'
 import type { GetApiSupermeshPendingResponse, PostApiSupermeshAskidAnswerBody } from '@/client/apis/index.type'
 import { Button, Input, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
 import { postApiSupermeshAskIdAnswer } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { channelMeta } from '@/client/config/channels'
-import { keys } from '@/client/config/query-keys'
+import { refreshAnswer } from '@/client/config/refresh'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 
@@ -30,48 +29,18 @@ export function AskCard({
   const { t } = useTranslation()
   const client = useQueryClient()
   const { openThread, openTicket } = useActions()
-  const [pendingId, setPendingId] = useState<string | null>(null)
-  const [failures, setFailures] = useState<Record<string, string>>({})
-
   const answer = useMutation({
-    mutationFn: (input: { id: string, body: PostApiSupermeshAskidAnswerBody }) =>
-      postApiSupermeshAskIdAnswer({ id: encodeURIComponent(input.id) }, input.body),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.pending })
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.ticket })
-      void client.invalidateQueries({ queryKey: keys.status })
-      void client.invalidateQueries({ queryKey: keys.node })
-    },
-  })
-
-  const submitBody = async (id: string, body: PostApiSupermeshAskidAnswerBody): Promise<boolean> => {
-    setPendingId(id)
-    setFailures((current) => {
-      const next = { ...current }
-      delete next[id]
-      return next
-    })
-    try {
-      const result = await answer.mutateAsync({ id, body })
+    mutationFn: async ({ id, body }: { id: string, body: PostApiSupermeshAskidAnswerBody }) => {
+      const result = await postApiSupermeshAskIdAnswer({ id: encodeURIComponent(id) }, body)
       const settled = Boolean(result && (result.answeredBy || result.answeredAt || result.closedAt || result.status === 'cancelled' || result.status === 'done'))
       if (!result || result.id !== id || !settled)
         throw new Error(t('askSubmitFailed'))
       if (result.repoAction && !result.repoAction.ok)
         throw new Error(t('repoAddFailed', { error: result.repoAction.error ?? t('commonError') }))
-      return true
-    }
-    catch (reason) {
-      setFailures(current => ({
-        ...current,
-        [id]: reason instanceof Error ? reason.message : t('askSubmitFailed'),
-      }))
-      return false
-    }
-    finally {
-      setPendingId(current => current === id ? null : current)
-    }
-  }
+    },
+    onSettled: () => refreshAnswer(client),
+  })
+  const submitBody = (id: string, body: PostApiSupermeshAskidAnswerBody) => answer.mutate({ id, body })
 
   return (
     <section className="flex flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-label={t('actionCenterPendingAsks')}>
@@ -86,6 +55,7 @@ export function AskCard({
       </header>
 
       <div className="flex flex-col gap-3 p-5">
+        {answer.error && !asks.some(item => item.id === answer.variables?.id) && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{answer.error.message}</p>}
         {error && (
           <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
             {error.message || t('askLoadFailed')}
@@ -109,8 +79,8 @@ export function AskCard({
                       const approval = message.approval
                       const repoAction = message.repoAction
                       const isRepoAdd = message.actionKind === 'repo_add' || Boolean(repoAction)
-                      const busy = answer.isPending && pendingId === message.id
-                      const failure = failures[message.id]
+                      const busy = answer.isPending
+                      const failure = answer.variables?.id === message.id && answer.error?.message
                       const ChannelIcon = approval && channelMeta(approval.channelId).icon
                       const channelLabel = approval && t(channelMeta(approval.channelId).label)
 
@@ -205,10 +175,7 @@ export function AskCard({
                               const text = String(new FormData(form).get('answer') ?? '').trim()
                               if (!text)
                                 return
-                              void submitBody(message.id, { answer: text }).then((ok) => {
-                                if (ok)
-                                  form.reset()
-                              })
+                              answer.mutate({ id: message.id, body: { answer: text } }, { onSuccess: () => form.reset() })
                             }}
                           >
                             {!isRepoAdd && <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className={`min-w-0 !text-xs ${approval ? 'w-full' : 'flex-[1_1_10rem]'}`} />}

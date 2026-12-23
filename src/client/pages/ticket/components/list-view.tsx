@@ -21,11 +21,11 @@ export function TicketListView({
 
   const query = useQuery({
     queryKey: keys.ticketPage(page, PAGE_SIZE, filterParams),
-    queryFn: () => getApiSupermeshTicket({
+    queryFn: ({ signal }) => getApiSupermeshTicket({
       ...filterParams,
       page: String(page),
       pageSize: String(PAGE_SIZE),
-    }),
+    }, { signal }),
     refetchInterval: 4_000,
     placeholderData: keepPreviousData,
   })

@@ -2,13 +2,13 @@ import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshPendingResponse } from '@/client/apis/index.type'
 import type { ChangeRadarDimension, ChangeRadarStatus, DeliveryChangeOverview } from '@/service/deliverable.types'
-import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { postApiSupermeshTicketIdAccept, postApiSupermeshTicketIdMerge } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { GitBranchIcon } from '@/client/components/icons'
-import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { COMPACT_CHIP, PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
@@ -61,7 +61,7 @@ function metricDeltaClass(tone: PreviewMetric['tone']): string {
 const PREVIEW_TAG = 'h-5! max-w-full rounded-md! px-1.5! py-0! text-[11px]! leading-4! font-medium!'
 
 export function ReadyResultsCard({
-  results,
+  results: pendingResults,
   loading,
   error,
 }: {
@@ -72,8 +72,9 @@ export function ReadyResultsCard({
   const { t } = useTranslation()
   const client = useQueryClient()
   const { openResult, openTicket } = useActions()
-  const [busyTicketId, setBusyTicketId] = useState<string | null>(null)
-  const [feedbackByTicket, setFeedbackByTicket] = useState<Record<string, { tone: 'error' | 'warning', text: string }>>({})
+  const [completed, setCompleted] = useState<Record<string, string>>({})
+  const results = pendingResults.filter(item => completed[item.ticketId] !== item.updatedAt)
+  const [toast, setToast] = useState<{ id: string, text: string } | null>(null)
   const [gallery, setGallery] = useState<{ images: { title: string, url: string }[], index: number } | null>(null)
   const imagePreview = gallery?.images[gallery.index]
   const swipeStart = useRef<{ x: number, y: number } | null>(null)
@@ -81,91 +82,36 @@ export function ReadyResultsCard({
     setGallery(current => current && { ...current, index: Math.max(0, Math.min(current.images.length - 1, current.index + delta)) })
   }
 
-  const mergeAll = useMutation({
-    mutationFn: (ticketId: string) => postApiSupermeshTicketIdMerge({ id: encodeURIComponent(ticketId) }, {}),
-    onSettled: (_data, _err, ticketId) => {
-      void client.invalidateQueries({ queryKey: keys.pending })
-      void client.invalidateQueries({ queryKey: keys.ticket })
-      void client.invalidateQueries({ queryKey: keys.ticketCount })
-      void client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
-      void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
-    },
-  })
-
-  const acceptTicket = useMutation({
-    mutationFn: (ticketId: string) => postApiSupermeshTicketIdAccept({ id: encodeURIComponent(ticketId) }),
-    onSettled: (_data, _err, ticketId) => {
-      void client.invalidateQueries({ queryKey: keys.pending })
-      void client.invalidateQueries({ queryKey: keys.ticket })
-      void client.invalidateQueries({ queryKey: keys.ticketCount })
-      void client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
-      void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
-    },
-  })
-
-  const handleQuickMerge = async (ticketId: string): Promise<void> => {
-    setBusyTicketId(ticketId)
-    setFeedbackByTicket((current) => {
-      const next = { ...current }
-      delete next[ticketId]
-      return next
-    })
-    try {
-      const outcome = await mergeAll.mutateAsync(ticketId)
-      if (!outcome.ok) {
-        const hasConflict = outcome.results.some(item => item.conflict)
-        const firstError = outcome.results.find(item => !item.ok)?.error
-        setFeedbackByTicket(current => ({
-          ...current,
-          [ticketId]: {
-            tone: hasConflict ? 'warning' : 'error',
-            text: hasConflict
-              ? t('actionCenterMergeConflictNotice')
-              : t('actionCenterMergePartialFailed', { error: firstError ?? t('commonError') }),
-          },
-        }))
+  const finish = useMutation({
+    mutationFn: async ({ ticketId, merge }: Pick<ReadyResultItem, 'ticketId' | 'updatedAt'> & { merge: boolean }) => {
+      const path = { id: encodeURIComponent(ticketId) }
+      if (!merge) {
+        const outcome = await postApiSupermeshTicketIdAccept(path)
+        if (outcome.ticket.id !== ticketId || outcome.ticket.status !== 'done')
+          throw new Error(t('actionCenterTicketNotDone'))
+        return t('ticketStatusDone')
       }
-    }
-    catch (reason) {
-      setFeedbackByTicket(current => ({
-        ...current,
-        [ticketId]: {
-          tone: 'error',
-          text: reason instanceof Error ? reason.message : t('commonError'),
-        },
-      }))
-    }
-    finally {
-      setBusyTicketId(current => current === ticketId ? null : current)
-    }
-  }
-
-  const handleQuickAccept = async (ticketId: string): Promise<void> => {
-    setBusyTicketId(ticketId)
-    setFeedbackByTicket((current) => {
-      const next = { ...current }
-      delete next[ticketId]
-      return next
-    })
-    try {
-      await acceptTicket.mutateAsync(ticketId)
-    }
-    catch (reason) {
-      setFeedbackByTicket(current => ({
-        ...current,
-        [ticketId]: {
-          tone: 'error',
-          text: reason instanceof Error ? reason.message : t('commonError'),
-        },
-      }))
-    }
-    finally {
-      setBusyTicketId(current => current === ticketId ? null : current)
-    }
-  }
+      const outcome = await postApiSupermeshTicketIdMerge(path, {})
+      if (!outcome.ok) {
+        if (outcome.results.some(item => item.conflict))
+          throw new Error(t('actionCenterMergeConflictNotice'))
+        const firstError = outcome.results.find(item => !item.ok)?.error
+        throw new Error(t('actionCenterMergePartialFailed', { error: firstError ?? t('commonError') }))
+      }
+      if (!outcome.ticketDone)
+        throw new Error(t('actionCenterTicketNotDone'))
+      return t('resultPageMergedSuccess')
+    },
+    onSuccess: (text, { ticketId, updatedAt }) => {
+      setCompleted(current => ({ ...current, [ticketId]: updatedAt }))
+      setToast({ id: ticketId, text: `${ticketId} · ${text}` })
+    },
+    onSettled: () => refreshTickets(client),
+  })
 
   return (
     <section className="flex flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-label={t('actionCenterReadyResults')}>
+      {toast && <Toast key={toast.id} tone="success" text={toast.text} onDone={() => setToast(null)} />}
       <header className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2">
         <div className="min-w-0">
           <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -197,12 +143,13 @@ export function ReadyResultsCard({
               : (
                   <ul className="m-0 flex list-none flex-col gap-3 p-0">
                     {results.map((item) => {
-                      const busy = busyTicketId === item.ticketId && (mergeAll.isPending || acceptTicket.isPending)
+                      const selected = finish.variables?.ticketId === item.ticketId
+                      const busy = selected && finish.isPending
                       const isTask = item.deliveryMode === 'task'
                       const deliveryMeta = TICKET_DELIVERY_MODE_META[item.deliveryMode]
                       const projectLabel = [item.projectName?.trim(), deliveryMeta && t(deliveryMeta.label)].filter(Boolean).join(' / ')
                       const hasMergeableRepos = !isTask && item.repositories.some(repo => repo.status !== 'merged' && repo.status !== 'closed')
-                      const feedback = feedbackByTicket[item.ticketId]
+                      const feedback = selected && finish.error
                       const deliverables: ReadyResultDeliverables | null = item.deliverables
                       const previewRadar = selectPreviewRadarDimensions(deliverables?.changeOverview?.dimensions ?? [])
                       const changedModuleCount = deliverables?.changeOverview?.modules.length ?? 0
@@ -312,20 +259,12 @@ export function ReadyResultsCard({
                           )}
 
                           {feedback && (
-                            <div role="alert" className="rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary) [overflow-wrap:anywhere]">{feedback.text}</div>
+                            <div role="alert" className="rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary) [overflow-wrap:anywhere]">{feedback.message}</div>
                           )}
                           <div className="flex flex-wrap items-center justify-end gap-2">
-                            {hasMergeableRepos
-                              ? (
-                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickMerge(item.ticketId)}>
-                                    {t(busy ? 'actionCenterQuickMerging' : 'actionCenterQuickMerge')}
-                                  </Button>
-                                )
-                              : (
-                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickAccept(item.ticketId)}>
-                                    {t(busy ? 'actionCenterQuickAccepting' : 'actionCenterQuickAccept')}
-                                  </Button>
-                                )}
+                            <Button type="button" size="sm" variant="outline" disabled={finish.isPending} onClick={() => finish.mutate({ ticketId: item.ticketId, updatedAt: item.updatedAt, merge: hasMergeableRepos })}>
+                              {hasMergeableRepos ? t(busy ? 'actionCenterQuickMerging' : 'actionCenterQuickMerge') : t(busy ? 'actionCenterQuickAccepting' : 'actionCenterQuickAccept')}
+                            </Button>
                             <Button type="button" size="sm" variant="primary" onClick={() => openResult(item.ticketId)}>
                               {t('actionCenterViewResult')}
                             </Button>

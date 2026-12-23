@@ -61,7 +61,12 @@ export function ProjectModal({
         ...(resolvedUiVideoDemo !== null ? { uiVideoDemo: resolvedUiVideoDemo } : {}),
       })
     },
-    onSettled: () => client.invalidateQueries({ queryKey: keys.project }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      project && client.invalidateQueries({ queryKey: keys.ticket }),
+      project && client.invalidateQueries({ queryKey: keys.pending }),
+      project && client.invalidateQueries({ queryKey: keys.node }),
+    ]),
   })
 
   const agentMenuItems: MenuEntry[] = [

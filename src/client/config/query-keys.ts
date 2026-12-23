@@ -41,6 +41,7 @@ export const keys = {
   agentModel: ['agent', 'model'] as const,
   agentModelCatalog: ['agent', 'model', 'catalog'] as const,
   agentPreset: ['agent', 'preset'] as const,
+  session: ['session'] as const,
   sessionRole: ['session', 'role'] as const,
   sessionContext: (id: string) => ['session', id, 'context'] as const,
   sessionMailbox: (id: string) => ['session', id, 'mailbox'] as const,

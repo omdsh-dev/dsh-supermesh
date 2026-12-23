@@ -28,7 +28,8 @@ export function Overview(): ReactNode {
   ]
   const pending = useQuery({
     queryKey: keys.pending,
-    queryFn: () => getApiSupermeshPending(),
+    queryFn: ({ signal }) => getApiSupermeshPending({ signal, cache: 'no-store' }),
+    refetchOnMount: 'always',
     refetchInterval: 15_000,
   })
   const pendingAsks = pending.data?.pendingAsks ?? []

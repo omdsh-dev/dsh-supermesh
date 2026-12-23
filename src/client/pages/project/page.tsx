@@ -35,10 +35,14 @@ export function Project(): ReactNode {
 
   const syncMutation = useMutation({
     mutationFn: () => postApiSupermeshProjectSync(),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.repository })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+      client.invalidateQueries({ queryKey: keys.ticket }),
+      client.invalidateQueries({ queryKey: keys.pending }),
+      client.invalidateQueries({ queryKey: keys.topic }),
+      client.invalidateQueries({ queryKey: keys.thread }),
+    ]),
   })
 
   const handleSync = async (): Promise<void> => {

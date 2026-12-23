@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getApiSupermeshChannelIdAuthenticationAuthenticationId, postApiSupermeshChannelIdAuthentication } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
+import { refreshChatChannels } from '@/client/config/refresh'
 import { useTranslation } from '@/client/hooks/use-translation'
 
 export function ChatQrBind({
@@ -41,7 +42,7 @@ export function ChatQrBind({
     onError: (error: unknown) => {
       setStartError(error instanceof Error ? error.message : 'qr_start_failed')
     },
-    onSettled: () => client.invalidateQueries({ queryKey: keys.channel }),
+    onSettled: data => data?.status === 'pending' ? undefined : refreshChatChannels(client),
   })
 
   const authId = session?.id ?? ''
@@ -52,10 +53,10 @@ export function ChatQrBind({
         { id: encodedId, authenticationId: authId },
         { signal },
       )
-      if (next.status === 'succeeded') {
+      if (!signal.aborted && next.status === 'succeeded') {
         setSession(null)
-        await client.invalidateQueries({ queryKey: keys.channel })
         onBound?.(next.account?.login)
+        await refreshChatChannels(client)
       }
       return next
     },

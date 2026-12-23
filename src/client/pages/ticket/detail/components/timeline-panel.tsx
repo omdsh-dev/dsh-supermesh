@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { postApiSupermeshTicketIdTimeline } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { InlineChoiceMenu } from '@/client/components/inline-choice-menu'
-import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { orderTimelineTasks } from '@/client/pages/ticket/model'
@@ -57,11 +57,7 @@ export function TimelinePanel({ ticketId, timeline, closed }: {
   const { mutate, isPending, error } = useMutation({
     mutationFn: (body: PostApiSupermeshTicketidTimelineBody) =>
       postApiSupermeshTicketIdTimeline({ id: encodeURIComponent(ticketId) }, body),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
-      void client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
-      void client.invalidateQueries({ queryKey: keys.ticket })
-    },
+    onSettled: () => refreshTickets(client),
   })
 
   if (!timeline)

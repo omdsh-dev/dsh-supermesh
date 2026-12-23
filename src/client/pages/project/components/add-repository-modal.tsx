@@ -31,11 +31,10 @@ export function AddRepositoryModal({ gitlabHost, onClose, onAdded }: { gitlabHos
       directory: path || undefined,
       name: workspaceName.trim(),
     }),
-    onSuccess: onAdded,
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.project })
-      void client.invalidateQueries({ queryKey: keys.repository })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+    ]),
   })
 
   return (
@@ -48,7 +47,7 @@ export function AddRepositoryModal({ gitlabHost, onClose, onAdded }: { gitlabHos
       footer={(
         <>
           <Button variant="outline" disabled={addMutation.isPending} onClick={onClose}>{t('commonCancel')}</Button>
-          <Button variant="primary" disabled={addMutation.isPending || !valid} onClick={() => addMutation.mutate()}>
+          <Button variant="primary" disabled={addMutation.isPending || !valid} onClick={() => addMutation.mutate(undefined, { onSuccess: onAdded })}>
             {t(addMutation.isPending ? 'projectAddRepoSubmitting' : 'projectAddRepoButton')}
           </Button>
         </>

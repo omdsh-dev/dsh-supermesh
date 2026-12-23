@@ -30,13 +30,3 @@ export function sameAgentSettings(left: AgentSettingsDraft, right: AgentSettings
     && left.workerPreset === right.workerPreset
     && (Object.keys(left.models) as RoleName[]).every(role => sameRoleModel(left.models[role], right.models[role]))
 }
-
-export function copyAgentSettings(value: AgentSettingsDraft): AgentSettingsDraft {
-  return {
-    defaultModel: value.defaultModel ? { ...value.defaultModel } : null,
-    models: Object.fromEntries(
-      (Object.entries(value.models) as [RoleName, RoleModelEntry][]).map(([role, entry]) => [role, entry ? { ...entry } : null]),
-    ) as RoleModels,
-    workerPreset: value.workerPreset,
-  }
-}

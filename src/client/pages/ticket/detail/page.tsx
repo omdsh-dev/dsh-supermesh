@@ -9,6 +9,7 @@ import { ActivityIcon, ArrowLeftIcon, ChannelsIcon, GitBranchIcon, GitHubIcon, S
 import { InputImages } from '@/client/components/input-images'
 import { TicketHeader } from '@/client/components/ticket-header'
 import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -32,7 +33,7 @@ export function TicketDetail(): ReactNode {
   const { ticketId, returnTo } = useStore(state => state.navigation)
   const { data: stored, isLoading, error } = useQuery({
     queryKey: keys.ticketDetail(ticketId ?? ''),
-    queryFn: () => getApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }),
+    queryFn: ({ signal }) => getApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }, { signal }),
     enabled: Boolean(ticketId),
     staleTime: 0,
     gcTime: 0,
@@ -46,13 +47,18 @@ export function TicketDetail(): ReactNode {
   const client = useQueryClient()
   const pause = useMutation({
     mutationFn: (paused: boolean) => patchApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }, { paused, reason: paused ? 'paused_by_user' : 'resumed_by_user' }),
-    onSettled: () => client.invalidateQueries(),
+    onSettled: () => refreshTickets(client),
   })
   const cancel = useMutation({
     mutationFn: () => patchApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }, { status: 'cancelled', reason: 'cancelled_by_user' }),
-    onSettled: () => client.invalidateQueries(),
+    onSettled: () => refreshTickets(client),
   })
+  const updating = pause.isPending || cancel.isPending
   const [confirming, setConfirming] = useState(false)
+  const confirmCancel = () => {
+    cancel.reset()
+    setConfirming(true)
+  }
 
   const common = ctx.locale.bind('common')
   const copyLabel = common('copy')
@@ -112,8 +118,8 @@ export function TicketDetail(): ReactNode {
             sessionId={latest?.status === 'running' || latest?.startedAt ? latest.id : null}
             actions={active
               ? [
-                  { id: 'pause', label: t(task.paused ? 'ticketResume' : 'ticketPause'), disabled: pause.isPending, run: () => pause.mutate(!task.paused) },
-                  { id: 'cancel', label: t('ticketCancel'), danger: true, disabled: cancel.isPending, run: () => setConfirming(true) },
+                  { id: 'pause', label: t(task.paused ? 'ticketResume' : 'ticketPause'), disabled: updating, run: () => pause.mutate(!task.paused) },
+                  { id: 'cancel', label: t('ticketCancel'), danger: true, disabled: updating, run: confirmCancel },
                 ]
               : []}
             badges={(
@@ -134,7 +140,7 @@ export function TicketDetail(): ReactNode {
             )}
           </TicketHeader>
 
-          <PendingAskPanel ticketId={task.id} asks={pendingAsks} labels={markdownLabels} />
+          <PendingAskPanel asks={pendingAsks} labels={markdownLabels} />
 
           {task.prepareError && (
             <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
@@ -227,7 +233,7 @@ export function TicketDetail(): ReactNode {
 
       <Modal
         open={confirming}
-        onClose={() => setConfirming(false)}
+        onClose={() => !cancel.isPending && setConfirming(false)}
         title={t('ticketCancelTitle')}
         closeLabel={t('ticketCancelDismiss')}
         description={t('ticketCancelDescription')}
@@ -237,14 +243,16 @@ export function TicketDetail(): ReactNode {
             <Button
               variant="primary"
               className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)"
-              disabled={cancel.isPending}
+              disabled={cancel.isPending || !active}
               onClick={() => cancel.mutate(undefined, { onSuccess: () => setConfirming(false) })}
             >
               {t(cancel.isPending ? 'ticketCancelling' : 'ticketCancelConfirm')}
             </Button>
           </>
         )}
-      />
+      >
+        {cancel.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{cancel.error.message || t('commonError')}</p>}
+      </Modal>
     </section>
   )
 }

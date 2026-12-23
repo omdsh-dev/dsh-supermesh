@@ -83,10 +83,10 @@ export function ObserverRules({
 
   const saveMutation = useMutation({
     mutationFn: (body: PatchApiSupermeshChatObserverCriteriaBody) => patchApiSupermeshChatObserverCriteria(body),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.chat })
-      void client.invalidateQueries({ queryKey: keys.channel })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.chat }),
+      client.invalidateQueries({ queryKey: keys.channel, exact: true }),
+    ]),
   })
 
   const saveScope = (scope: 'group' | 'channel'): void => {

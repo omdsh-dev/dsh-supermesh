@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getApiSupermeshPending, postApiSupermeshAskIdAnswer } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
+import { refreshAnswer } from '@/client/config/refresh'
 import { useTranslation } from '@/client/hooks/use-translation'
 
 export function AnswerBox({ threadId }: { threadId: string }): ReactNode {
@@ -18,7 +19,7 @@ export function AnswerBox({ threadId }: { threadId: string }): ReactNode {
   const answer = useMutation({
     mutationFn: (input: { id: string, body: PostApiSupermeshAskidAnswerBody }) =>
       postApiSupermeshAskIdAnswer({ id: encodeURIComponent(input.id) }, input.body),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.pending }),
+    onSettled: () => refreshAnswer(client),
   })
   const [failure, setFailure] = useState<string | null>(null)
   const ask = pending?.pendingAsks.find(message => message.kind === 'ask' && message.threadId === threadId)

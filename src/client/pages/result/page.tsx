@@ -1,7 +1,7 @@
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { MergeMethod, RepoConflictState } from '@/client/pages/result/components/repo-delivery-card'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import {
@@ -16,6 +16,7 @@ import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon, SupermeshIcon } from '@/client/components/icons'
 import { TicketHeader } from '@/client/components/ticket-header'
 import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -38,7 +39,7 @@ export function ResultPage(): ReactNode {
 
   const resultQuery = useQuery({
     queryKey: keys.ticketResult(ticketId ?? ''),
-    queryFn: () => getApiSupermeshTicketIdResult({ id: encodeURIComponent(ticketId ?? '') }),
+    queryFn: ({ signal }) => getApiSupermeshTicketIdResult({ id: encodeURIComponent(ticketId ?? '') }, { signal }),
     enabled: Boolean(ticketId),
     staleTime: 0,
     refetchOnMount: 'always',
@@ -54,15 +55,7 @@ export function ResultPage(): ReactNode {
   const [mergingRepoId, setMergingRepoId] = useState<string | null>(null)
   const [resolvingRepoId, setResolvingRepoId] = useState<string | null>(null)
 
-  const invalidateAll = () => {
-    void client.invalidateQueries({ queryKey: keys.pending })
-    void client.invalidateQueries({ queryKey: keys.ticket })
-    void client.invalidateQueries({ queryKey: keys.ticketCount })
-    if (ticketId) {
-      void client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) })
-      return client.invalidateQueries({ queryKey: keys.ticketResult(ticketId) })
-    }
-  }
+  const invalidateAll = () => refreshTickets(client)
 
   const mergeMutation = useMutation({
     mutationFn: (input: { repositoryId?: string, method?: MergeMethod }) =>
@@ -88,7 +81,7 @@ export function ResultPage(): ReactNode {
 
   const exportMutation = useMutation({
     mutationFn: () => postApiSupermeshTicketIdExport({ id: encodeURIComponent(ticketId ?? '') }),
-    onSettled: invalidateAll,
+    onSettled: () => client.invalidateQueries({ queryKey: keys.ticketResult(ticketId ?? '') }),
   })
 
   const common = ctx.locale.bind('common')
@@ -224,6 +217,7 @@ export function ResultPage(): ReactNode {
     setBanner(null)
     try {
       await acceptMutation.mutateAsync()
+      setBanner({ tone: 'success', text: t('ticketStatusDone') })
     }
     catch (reason) {
       setBanner({ tone: 'error', text: reason instanceof Error ? reason.message : t('commonError') })
@@ -236,6 +230,7 @@ export function ResultPage(): ReactNode {
     setBanner(null)
     try {
       await dismissMutation.mutateAsync()
+      setBanner({ tone: 'success', text: t('ticketStatusCancelled') })
       setDismissModalOpen(false)
     }
     catch (reason) {
@@ -324,8 +319,9 @@ export function ResultPage(): ReactNode {
               )}
             </TicketHeader>
             {canContinueTask && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('resultPageTaskDoneBanner')}</p>}
-            {banner && (
-              <p role={banner.tone === 'error' ? 'alert' : 'status'} className={`m-0 text-[13px] [overflow-wrap:anywhere] ${banner.tone === 'error' ? 'text-(--dsw-alias-state-error-primary)' : 'text-(--dsw-alias-label-primary)'}`}>
+            {banner?.tone === 'success' && <Toast tone="success" text={banner.text} onDone={() => setBanner(null)} />}
+            {banner?.tone === 'error' && (
+              <p role="alert" className="m-0 text-[13px] text-(--dsw-alias-state-error-primary) [overflow-wrap:anywhere]">
                 {banner.text}
               </p>
             )}

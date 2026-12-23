@@ -18,6 +18,7 @@ import {
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { channelKindOf } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
+import { refreshChatChannels } from '@/client/config/refresh'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { ChatAccessTab } from '@/client/pages/channel/detail/components/chat-access-tab'
@@ -108,10 +109,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [bindingError, setBindingError] = useState<string | null>(null)
 
-  const refreshChannel = () => Promise.all([
-    client.invalidateQueries({ queryKey: keys.channel }),
-    client.invalidateQueries({ queryKey: keys.chatMembers(kind) }),
-  ])
+  const refreshChannel = () => refreshChatChannels(client)
 
   const saveMutation = useMutation({
     mutationFn: (body: PutApiSupermeshChannelidConfigurationBody) =>
@@ -126,11 +124,7 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
 
   const deleteInstanceMutation = useMutation({
     mutationFn: () => deleteApiSupermeshChannelId({ id: encodedId }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.channel })
-      void client.invalidateQueries({ queryKey: keys.mainAgent })
-      go('channel')
-    },
+    onSettled: refreshChannel,
   })
 
   const effectiveAppId = appIdDraft ?? channel?.appId ?? ''
@@ -559,7 +553,13 @@ function ChatDetailForm({ kind, channel, loading, loadError }: {
                   setNotice(botName ? t('channelChatQrSucceeded', { name: botName }) : t('channelChatQrSucceededGeneric'))
                 }}
                 onEditForm={editForm}
-                onDeleteInstance={() => deleteInstanceMutation.mutate()}
+                onDeleteInstance={() => {
+                  setBindingError(null)
+                  deleteInstanceMutation.mutate(undefined, {
+                    onSuccess: () => go('channel'),
+                    onError: error => setBindingError(error.message || t('commonError')),
+                  })
+                }}
               />
             </div>
           )}

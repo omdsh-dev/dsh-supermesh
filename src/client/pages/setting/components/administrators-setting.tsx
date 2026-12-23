@@ -55,13 +55,17 @@ export function AdministratorsSetting({
   const save = useMutation({
     mutationFn: (input: { channelId: ChannelScope, administrators: string[] }) => putApiSupermeshChannelIdAdministrators({ id: input.channelId }, { administrators: input.administrators }),
     onMutate: () => setNotice(null),
-    onSuccess: () => {
-      setChannelDraft(null)
-      setNotice('saved')
-    },
     onError: () => setNotice('failed'),
     onSettled: () => client.invalidateQueries({ queryKey: keys.administrator }),
   })
+  const saveChannel = (channelId: ChannelScope): void => {
+    save.mutate({ channelId, administrators: channelValue }, {
+      onSuccess: () => {
+        setChannelDraft(null)
+        setNotice('saved')
+      },
+    })
+  }
   const options = [
     { id: 'all', label: t('settingAdministratorsAllChannels') },
     ...channelKinds.map(kind => ({ id: kind, label: t(CHANNELS[kind].label) })),
@@ -160,7 +164,7 @@ export function AdministratorsSetting({
                       )}
                   {channelDirty && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="primary" disabled={disabled || save.isPending || channelInvalid} onClick={() => save.mutate({ channelId: channel, administrators: channelValue })}>
+                      <Button type="button" size="sm" variant="primary" disabled={disabled || save.isPending || channelInvalid} onClick={() => saveChannel(channel)}>
                         {t(save.isPending ? 'channelSaving' : 'settingSave')}
                       </Button>
                       <Button

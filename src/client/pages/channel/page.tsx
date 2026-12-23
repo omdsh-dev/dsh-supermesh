@@ -56,10 +56,11 @@ export function Channel(): ReactNode {
 
   const createMutation = useMutation({
     mutationFn: (body: { platform: ChatPlatformId, name?: string, mainAgentId: string }) => postApiSupermeshChannel(body),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.channel })
-      void client.invalidateQueries({ queryKey: keys.mainAgent })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.channel, exact: true }),
+      client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+      client.invalidateQueries({ queryKey: keys.chatRooms() }),
+    ]),
   })
 
   const channelList = channels ?? []

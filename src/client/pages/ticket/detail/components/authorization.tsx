@@ -5,7 +5,7 @@ import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { postApiSupermeshTicketIdAuthorization } from '@/client/apis'
 import { CHANNELS, isChannelKind } from '@/client/config/channels'
-import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { parseAuthorizationScope, summarizeAuthorization } from '@/utils/authorization'
@@ -47,7 +47,7 @@ export function Authorization({ ticketId, authorizations, closed }: {
   const { state, current, reason, latestRecheck, history } = summarizeAuthorization(authorizations)
   const confirm = useMutation({
     mutationFn: () => postApiSupermeshTicketIdAuthorization({ id: encodeURIComponent(ticketId) }, { confirm: true }),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.ticketDetail(ticketId) }),
+    onSettled: () => refreshTickets(client),
   })
   if (!history.length)
     return null

@@ -68,10 +68,12 @@ function RoomDetailPane({
       channelId,
       chatId: encodeURIComponent(chatId),
     }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.chat })
-      void client.invalidateQueries({ queryKey: keys.topic })
-    },
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.chatRooms() }),
+      client.invalidateQueries({ queryKey: keys.chatRoomDetail(channelId, chatId) }),
+      client.invalidateQueries({ queryKey: keys.topic }),
+      client.invalidateQueries({ queryKey: keys.trigger }),
+    ]),
   })
 
   const handleObserveNow = (): void => {
