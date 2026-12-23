@@ -8,6 +8,28 @@
 - 规范仅在用户明确授权维护时修改，采用现行规则的覆盖式写法；同一事项只保留一致结论，不写历史经过、迁移对照或互相冲突的补充条款。
 - `docs/specs/` 只收录通用开发与插件工程协议，不创建项目专属规范，不写具体产品功能、角色规则、页面数据或接口清单。
 
+## 技能路由
+
+按用户遇到的问题选择方法，不等用户点名技能。动手前先读与当前决策直接相关的 `SKILL.md`，再按下表装配工程规范；出现新证据时补读，不要每次通读全部。这里的链接是项目内的直接读取入口，工具目录没列出也按路径读取。
+
+| 信号或决策 | 方法 |
+| --- | --- |
+| 反馈只有现象、指代或参考；方案被否定，需判断哪些不变 | [意图 intent](<skills/intent/SKILL.md>) |
+| 修缺陷、改共用行为、用户指出一个不一致之处；即使只给一个例子也查同类 | [影响 impact](<skills/impact/SKILL.md>) |
+| 症状反复、结果与预期不符、需要区分几个可能原因 | [诊断 diagnosis](<skills/diagnosis/SKILL.md>) |
+| 数量、归属、去重、状态、来源或口径可疑 | [语义 semantics](<skills/semantics/SKILL.md>) |
+| 方案多、取舍难、改动可能引入比原问题更大的代价 | [权衡 tradeoffs](<skills/tradeoffs/SKILL.md>) |
+| 信息难读、内容重复、用户不知道看哪里、需要视觉重排 | [层级 hierarchy](<skills/hierarchy/SKILL.md>) |
+| 相似实现分叉、要统一风格或行为、准备新增组件或抽象 | [一致性 consistency](<skills/consistency/SKILL.md>) |
+| 异步、批量、并发、重复触发、失败恢复、操作反馈 | [生命周期 lifecycle](<skills/lifecycle/SKILL.md>) |
+| 需要验收、复现、实拍、证明修复或防回归 | [验证 verification](<skills/verification/SKILL.md>) |
+| 中断、接手、并行改动、历史方案与现场不一致 | [连续性 continuity](<skills/continuity/SKILL.md>) |
+| 交付构建、发布或核实实际运行版本 | [交付 delivery](<skills/delivery/SKILL.md>) |
+| 用户反复纠正、要求记住经验或将方法迁移到别处 | [归纳 learning](<skills/learning/SKILL.md>) |
+| 查询与写后刷新、页面路由、持久化的具体工程实现 | [query](<skills/query/SKILL.md>)、[page](<skills/page/SKILL.md>)、[database](<skills/database/SKILL.md>)，按涉及领域选取 |
+
+排查范围可以主动扩大，修改范围以同一成因、用户目标和授权为界。先用能区分原因的最小证据决定下一步；有同类问题就一并处理并验证差异项，没有则停止。单一明确的小改动不强套完整流程。不要把内部路由、分析模板或技能清单当成给用户的答复。
+
 ## 规范装配表
 
 | 规范 | 装配 | 读取时机 | 样板 |
