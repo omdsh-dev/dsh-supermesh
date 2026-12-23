@@ -28,6 +28,7 @@ import { shell } from '@/service/shell'
 import { timeline } from '@/service/timeline'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
+import { formatPullArtifactTitle, parseThreadTarget } from '@/utils/display'
 import { defineService } from '@/utils/service'
 import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
@@ -392,6 +393,19 @@ export const result = defineService({
       setting.load().catch(() => null),
     ])
     const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
+    const pullArtifacts = deliverables?.artifacts.filter((item) => {
+      if (item.kind !== 'url')
+        return false
+      const target = parseThreadTarget({ url: item.url })
+      return target.type === 'forge' && target.kind === 'pull'
+    })
+    if (pullArtifacts?.length) {
+      const titles = new Map((await db.ticketThread.listPullRequestTitles(ticket.id)).map(item => [item.url, item.title]))
+      for (const item of pullArtifacts) {
+        const url = item.url.split(/[?#]/, 1)[0]!.replace(/\/$/, '')
+        item.title = formatPullArtifactTitle(item.url, item.title, titles.get(url) ?? undefined, ticket.title)
+      }
+    }
     const repositories: TicketRepositoryResultView[] = await Promise.all(repoRows.map(async (row) => {
       const diff = await inspectRepositoryDiff(row)
       return {

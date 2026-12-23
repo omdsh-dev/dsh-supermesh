@@ -40,6 +40,17 @@ export class TicketThread {
       .execute()
   }
 
+  async listPullRequestTitles(ticketId: string) {
+    return this.db
+      .selectFrom('ticket_thread')
+      .innerJoin('thread', 'thread.id', 'ticket_thread.threadId')
+      .select(['thread.url', 'thread.title'])
+      .where('ticket_thread.ticketId', '=', ticketId)
+      .where('thread.kind', '=', 'pull')
+      .where('thread.url', 'is not', null)
+      .execute()
+  }
+
   async listContextByTicket(ticketId: string): Promise<Selectable<DB['ticket_thread']>[]> {
     return this.db
       .selectFrom('ticket_thread')

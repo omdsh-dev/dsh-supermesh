@@ -265,6 +265,22 @@ export function formatThreadShortRef(input: {
   }
 }
 
+export function formatPullArtifactTitle(url: string, title: string, threadTitle: string | undefined, ticketTitle: string): string {
+  const target = parseThreadTarget({ url })
+  if (target.type !== 'forge' || target.kind !== 'pull')
+    return title
+  const ref = `${target.symbol === '!' ? 'MR' : 'PR'} ${target.symbol}${target.number}`
+  const name = [threadTitle, title, ticketTitle]
+    .map(item => item?.trim())
+    .find(item => item && item !== url && !/^(?:(?:PR|MR|pull request|merge request)\s*)?(?:[#!]?\d+)?$/i.test(item))
+  if (!name)
+    return ref
+  if (name.toLowerCase().includes(ref.toLowerCase()))
+    return name
+  const number = `${target.symbol}${target.number}`
+  return `${ref} ${name.startsWith(number) ? name.slice(number.length).trimStart() : name}`
+}
+
 export function formatForgeOutcomeTitle(ticketId: string, outcome: 'merged' | 'closed', url?: string | null): string {
   const target = parseThreadTarget({ url: url ?? null })
   if (target.type === 'forge' && target.kind === 'pull')

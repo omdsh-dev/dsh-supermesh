@@ -418,9 +418,9 @@ function ArtifactCard({
           {kindLabel && <span className="mr-2 text-xs text-(--dsw-alias-label-secondary)">{t(kindLabel)}</span>}
           {canOpenTab && href
             ? (
-                <a href={href} target="_blank" rel="noopener noreferrer" title={t('resultPageArtifactOpenNewTab')} className="font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline">
-                  {artifact.title || artifact.fileName || href}
-                  <IconRightUpOutlineRegular size={12} className="ml-1 inline-block align-middle text-(--dsw-alias-label-secondary)" />
+                <a href={href} target="_blank" rel="noopener noreferrer" title={t('resultPageArtifactOpenNewTab')} className="inline-flex max-w-full items-center gap-1 align-middle font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline">
+                  <span className="min-w-0">{artifact.title || artifact.fileName || href}</span>
+                  <IconRightUpOutlineRegular size={12} aria-hidden="true" className="shrink-0 text-(--dsw-alias-label-secondary)" />
                 </a>
               )
             : <span className="font-medium">{artifact.title || artifact.fileName}</span>}

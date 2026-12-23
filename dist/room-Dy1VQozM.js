@@ -3473,6 +3473,9 @@ var TicketThread = class {
 	async listByTicket(ticketId) {
 		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).orderBy("createdAt").execute();
 	}
+	async listPullRequestTitles(ticketId) {
+		return this.db.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select(["thread.url", "thread.title"]).where("ticket_thread.ticketId", "=", ticketId).where("thread.kind", "=", "pull").where("thread.url", "is not", null).execute();
+	}
 	async listContextByTicket(ticketId) {
 		return this.db.selectFrom("ticket_thread").selectAll().where("ticketId", "=", ticketId).where("relation", "=", "context").orderBy("createdAt").execute();
 	}
@@ -4170,6 +4173,20 @@ function parseThreadTarget(input) {
 		type: "raw",
 		value: rawRef || input.threadId?.trim() || ""
 	};
+}
+function formatPullArtifactTitle(url, title, threadTitle, ticketTitle) {
+	const target = parseThreadTarget({ url });
+	if (target.type !== "forge" || target.kind !== "pull") return title;
+	const ref = `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number}`;
+	const name = [
+		threadTitle,
+		title,
+		ticketTitle
+	].map((item) => item?.trim()).find((item) => item && item !== url && !/^(?:(?:PR|MR|pull request|merge request)\s*)?(?:[#!]?\d+)?$/i.test(item));
+	if (!name) return ref;
+	if (name.toLowerCase().includes(ref.toLowerCase())) return name;
+	const number = `${target.symbol}${target.number}`;
+	return `${ref} ${name.startsWith(number) ? name.slice(number.length).trimStart() : name}`;
 }
 function formatForgeOutcomeTitle(ticketId, outcome, url) {
 	const target = parseThreadTarget({ url: url ?? null });
@@ -28450,7 +28467,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D3l53Cov.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-fqhWTKYJ.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28498,7 +28515,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-BRwUFfSi.js");
+					const { chat } = await import("./chat-CVWByNsg.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28518,10 +28535,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-BRwUFfSi.js");
+			const { chat } = await import("./chat-CVWByNsg.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-D3l53Cov.js");
+			const { bot } = await import("./bot-fqhWTKYJ.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -35763,6 +35780,18 @@ const result = defineService({
 			setting.load().catch(() => null)
 		]);
 		const latest = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+		const pullArtifacts = deliverables?.artifacts.filter((item) => {
+			if (item.kind !== "url") return false;
+			const target = parseThreadTarget({ url: item.url });
+			return target.type === "forge" && target.kind === "pull";
+		});
+		if (pullArtifacts?.length) {
+			const titles = new Map((await db.ticketThread.listPullRequestTitles(ticket.id)).map((item) => [item.url, item.title]));
+			for (const item of pullArtifacts) {
+				const url = item.url.split(/[?#]/, 1)[0].replace(/\/$/, "");
+				item.title = formatPullArtifactTitle(item.url, item.title, titles.get(url) ?? void 0, ticket.title);
+			}
+		}
 		const repositories = await Promise.all(repoRows.map(async (row) => {
 			const diff = await inspectRepositoryDiff(row);
 			return {
@@ -36519,12 +36548,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-D3l53Cov.js");
+			const { bot } = await import("./bot-fqhWTKYJ.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-BRwUFfSi.js");
+			const { chat } = await import("./chat-CVWByNsg.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36583,7 +36612,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-BRwUFfSi.js");
+	const { chat } = await import("./chat-CVWByNsg.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38263,7 +38292,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-BRwUFfSi.js");
+	const { chat } = await import("./chat-CVWByNsg.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38358,7 +38387,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-BRwUFfSi.js");
+		const { chat } = await import("./chat-CVWByNsg.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

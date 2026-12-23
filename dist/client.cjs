@@ -7794,6 +7794,8 @@ const dicts = {
 		channelGitlabAvailability: "支持 GitLab 官方站与自建站，通过 Token 验证实际账号并接收项目事件。",
 		channelCredentialRefs: "凭证键名",
 		channelCredentialTarget: "保存位置（配置后）",
+		channelCredentialShowPath: "显示完整路径",
+		channelCredentialHidePath: "隐藏完整路径",
 		channelCredentialEnv: "环境变量",
 		channelCredentialSaved: "已保存，Token 不会回显",
 		channelCredentialMissing: "尚未配置凭据",
@@ -8259,8 +8261,8 @@ const dicts = {
 		channelDsBotDanger: "危险操作",
 		channelChatShow: "展开",
 		channelChatHide: "收起",
-		channelFeishuEnvironment: "飞书使用 App ID 和 App Secret 验证应用身份，接收消息并以机器人身份回复。",
-		channelQqEnvironment: "QQ 使用 App ID 和 App Secret 连接机器人，接收群聊和私聊消息并回复。",
+		channelFeishuEnvironment: "验证飞书应用身份，以机器人身份接收和回复消息。",
+		channelQqEnvironment: "连接 QQ 机器人，接收和回复群聊及私聊消息。",
 		channelChatConnectionTitle: "连接与凭据",
 		channelChatConnectionDescription: "查看实时长连接状态，配置平台机器人 App ID 与 App Secret。",
 		channelChatOnboardingTitle: "连接与凭据配置",
@@ -8722,7 +8724,7 @@ const dicts = {
 		channelGitAvailabilityCustomHost: "支持官方站与自建实例，通过 Token 验证账号并接收项目事件。",
 		channelGitAuthorizeDescription: "通过 {name} 授权登录，授权提示和验证码会显示在下方。",
 		channelGitTokenDescription: "通过当前站点验证 Token 和实际账号；凭据保存在宿主凭据服务，不会回显。",
-		channelGitWorkerIdentity: "使用渠道账号访问 {name} 仓库、读取议题并提交合并请求，不改变系统 CLI 的登录状态。",
+		channelGitWorkerIdentity: "使用渠道账号访问 {name} 仓库，不影响本机 CLI 登录。",
 		channelChatQrTitle: "扫码登录 / 绑定",
 		channelChatQrHelp: "使用对应手机客户端扫描二维码，自动保存凭据并建立连接。",
 		channelChatQrBind: "扫码绑定",
@@ -9328,6 +9330,8 @@ const dicts = {
 		channelGitlabAvailability: "Use GitLab.com or a self-hosted instance, verify the actual account with a token, and receive project events.",
 		channelCredentialRefs: "Credential keys",
 		channelCredentialTarget: "Save location when configured",
+		channelCredentialShowPath: "Show full path",
+		channelCredentialHidePath: "Hide full path",
 		channelCredentialEnv: "Environment variable",
 		channelCredentialSaved: "Saved; tokens are never returned",
 		channelCredentialMissing: "Credentials are not configured",
@@ -9793,8 +9797,8 @@ const dicts = {
 		channelDsBotDanger: "Danger zone",
 		channelChatShow: "Show",
 		channelChatHide: "Hide",
-		channelFeishuEnvironment: "Feishu uses the App ID and App Secret to authenticate the app, receive messages and reply as the bot.",
-		channelQqEnvironment: "QQ uses the App ID and App Secret to connect the bot and exchange group and direct messages.",
+		channelFeishuEnvironment: "Authenticate the Feishu app to receive and reply to messages as the bot.",
+		channelQqEnvironment: "Connect the QQ bot to send and receive group and direct messages.",
 		channelChatConnectionTitle: "Connection & credentials",
 		channelChatConnectionDescription: "Monitor live WebSocket status and configure your bot App ID and App Secret.",
 		channelChatOnboardingTitle: "Connect & configure credentials",
@@ -10256,7 +10260,7 @@ const dicts = {
 		channelGitAvailabilityCustomHost: "Supports both official and self-hosted instances. Verify your account with a token to receive project events.",
 		channelGitAuthorizeDescription: "Authorize with {name}. Sign-in instructions and the device code appear below.",
 		channelGitTokenDescription: "Verify the token and actual account against the selected host. Credentials stay in the host credential store and are never echoed.",
-		channelGitWorkerIdentity: "The channel account accesses {name} repositories, reads issues and opens pull or merge requests without changing your CLI sign-in.",
+		channelGitWorkerIdentity: "Access {name} repositories without changing your local CLI sign-in.",
 		channelChatQrTitle: "QR Code Sign-In",
 		channelChatQrHelp: "Scan with the mobile app to authenticate, save credentials, and connect automatically.",
 		channelChatQrBind: "Bind with QR Code",
@@ -11421,7 +11425,7 @@ function MessageStream(t0) {
 					const sender = formatChatMessageSender(msg);
 					const bodyText = msg.text ? sanitizeChatText(msg.text) : "";
 					const runTitle = msg.runTitle ? sanitizeChatTitle(msg.runTitle) : "";
-					const imageUrls = (msg.imageUrls ?? []).filter(_temp$54);
+					const imageUrls = (msg.imageUrls ?? []).filter(_temp$55);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: `flex flex-col gap-1.5 border-b border-(--dsw-alias-border-l3) px-4 py-3 last:border-b-0 ${muted ? "opacity-70" : ""}`,
 						children: [
@@ -11507,7 +11511,7 @@ function MessageStream(t0) {
 	} else t15 = $[51];
 	return t15;
 }
-function _temp$54(url) {
+function _temp$55(url) {
 	return url.startsWith("/api/supermesh/");
 }
 // src/client/pages/chat/components/observer-history.tsx
@@ -11840,7 +11844,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$53)
+								children: run.keyQuotes.map(_temp$54)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -11880,7 +11884,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$53(quote) {
+function _temp$54(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/channel/chat/registry.ts
@@ -12030,7 +12034,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$52).filter(Boolean);
+	const items = value.map(_temp$53).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -12056,7 +12060,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$21));
+		const seen = new Set(items.map(_temp3$22));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -12185,13 +12189,13 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$21(entry_0) {
+function _temp3$22(entry_0) {
 	return entry_0.toLowerCase();
 }
 function _temp2$36(token) {
 	return token.trim();
 }
-function _temp$52(entry) {
+function _temp$53(entry) {
 	return entry.trim();
 }
 function InlineChoiceMenu(t0) {
@@ -13047,7 +13051,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$51,
+			mutationFn: _temp$52,
 			onSettled: () => {
 				client.invalidateQueries({ queryKey: keys.chat });
 				client.invalidateQueries({ queryKey: keys.channel });
@@ -13072,7 +13076,7 @@ function ObserverRules(t0) {
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
 				replaceFocusTopics: draft.focusTopics.map(_temp2$35).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$20).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$21).filter(Boolean),
 				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$14).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
@@ -13884,13 +13888,13 @@ function _temp5$11(keyword) {
 function _temp4$14(item_1) {
 	return item_1.trim();
 }
-function _temp3$20(item_0) {
+function _temp3$21(item_0) {
 	return item_0.trim();
 }
 function _temp2$35(item) {
 	return item.trim();
 }
-function _temp$51(body) {
+function _temp$52(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -14934,7 +14938,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$50);
+	const chatState = useStore(_temp$51);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -15239,7 +15243,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$50(state) {
+function _temp$51(state) {
 	return state.chat;
 }
 // src/client/components/pagination.tsx
@@ -15533,7 +15537,7 @@ const OUTCOMES = {
 function Filters$1() {
 	const $ = (0, import_dist.c)(48);
 	const { t } = useTranslation();
-	const { filters, openFilter } = useStore(_temp$49);
+	const { filters, openFilter } = useStore(_temp$50);
 	const { setTriggerFilters, resetTriggerFilters, setTriggerFilterMenu } = useActions();
 	let t0;
 	if ($[0] !== filters.channel || $[1] !== filters.kind || $[2] !== filters.mentionedOnly || $[3] !== filters.query || $[4] !== filters.status) {
@@ -15723,7 +15727,7 @@ function Filters$1() {
 	} else t9 = $[47];
 	return t9;
 }
-function _temp$49(state) {
+function _temp$50(state) {
 	return state.trigger;
 }
 // src/client/pages/trigger/components/row.tsx
@@ -15737,7 +15741,7 @@ function Row$1(t0) {
 	const Icon = source?.icon ?? ActivityIcon;
 	const status = STATUSES[deliveryStatus({
 		...record,
-		deliveries: topic.events.flatMap(_temp$48)
+		deliveries: topic.events.flatMap(_temp$49)
 	})];
 	let t1;
 	if ($[0] !== record.channel || $[1] !== source || $[2] !== t) {
@@ -16079,7 +16083,7 @@ function Row$1(t0) {
 	} else t39 = $[94];
 	return t39;
 }
-function _temp$48(event) {
+function _temp$49(event) {
 	return [...event.deliveries];
 }
 // src/client/pages/trigger/components/summary.tsx
@@ -16088,7 +16092,7 @@ function Summary(t0) {
 	const { filters } = t0;
 	const { t } = useTranslation();
 	const { setTriggerFilters } = useActions();
-	const selected = useStore(_temp$47);
+	const selected = useStore(_temp$48);
 	let t1;
 	let t2;
 	let t3;
@@ -16219,13 +16223,13 @@ function _temp2$34(t0) {
 	const [, value] = t0;
 	return value !== void 0 && value !== "";
 }
-function _temp$47(state) {
+function _temp$48(state) {
 	return state.trigger.filters.status;
 }
 function Trigger() {
 	const $ = (0, import_dist.c)(112);
 	const { t } = useTranslation();
-	const filters = useStore(_temp$46);
+	const filters = useStore(_temp$47);
 	const { resetTriggerFilters } = useActions();
 	let t0;
 	if ($[0] !== filters.query) {
@@ -16369,7 +16373,7 @@ function Trigger() {
 			content = t20;
 		} else if (total) content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none p-0",
-			children: records.map(_temp3$19)
+			children: records.map(_temp3$20)
 		});
 		else {
 			let t20;
@@ -16625,21 +16629,21 @@ function Trigger() {
 	} else t27 = $[111];
 	return t27;
 }
-function _temp3$19(item) {
+function _temp3$20(item) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, { topic: item }, item.latest.thread.id);
 }
 function _temp2$33(t0) {
 	const [, value] = t0;
 	return value !== void 0;
 }
-function _temp$46(state) {
+function _temp$47(state) {
 	return state.trigger.filters;
 }
 // src/client/pages/activity/page.tsx
 function Activity() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
-	const subTab = useStore(_temp$45);
+	const subTab = useStore(_temp$46);
 	const { setActivitySubTab } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -16776,7 +16780,7 @@ function Activity() {
 	} else t19 = $[38];
 	return t19;
 }
-function _temp$45(state) {
+function _temp$46(state) {
 	return state.activity.subTab;
 }
 // src/channel/chat/config.ts
@@ -17858,7 +17862,7 @@ function ChatAccessTab(t0) {
 					disabled,
 					"aria-haspopup": "menu",
 					"aria-expanded": memberPermissionMenuOpen,
-					onClick: () => setMemberPermissionMenuOpen(_temp$44),
+					onClick: () => setMemberPermissionMenuOpen(_temp$45),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-1.5",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: permissionLabel[form.memberPermission] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
@@ -18093,7 +18097,7 @@ function ChatAccessTab(t0) {
 	} else t34 = $[93];
 	return t34;
 }
-function _temp$44(prev) {
+function _temp$45(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-advanced-tab.tsx
@@ -18807,7 +18811,7 @@ function ChatConnectionSection(t0) {
 	let t3;
 	if ($[0] !== appSecret || $[1] !== bindMethod || $[2] !== busy || $[3] !== channel || $[4] !== credentialsDirty || $[5] !== credentialsValid || $[6] !== editingCredentials || $[7] !== effectiveAppId || $[8] !== hasCredential || $[9] !== id || $[10] !== onAppIdChange || $[11] !== onAppSecretChange || $[12] !== onEditingCredentialsChange || $[13] !== onSaveCredentials || $[14] !== savingCredentials || $[15] !== supportsManual || $[16] !== supportsQr || $[17] !== t) {
 		const status = channelStatus(channel);
-		const botAccount = channel?.accounts.find(_temp$43)?.name;
+		const botAccount = channel?.accounts.find(_temp$44)?.name;
 		effectiveMethod = supportsQr && supportsManual ? bindMethod ?? "qr" : supportsQr ? "qr" : "manual";
 		showCredentialForm = !hasCredential || editingCredentials;
 		let t4;
@@ -19372,7 +19376,7 @@ function ChatConnectionSection(t0) {
 function _temp2$32(open) {
 	return !open;
 }
-function _temp$43(account) {
+function _temp$44(account) {
 	return account.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat-groups-tab.tsx
@@ -19728,7 +19732,7 @@ function ChatGroupsTab(t0) {
 	} else t43 = $[89];
 	let t44;
 	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setPolicyMenuOpen(_temp$42);
+		t44 = () => setPolicyMenuOpen(_temp$43);
 		$[90] = t44;
 	} else t44 = $[90];
 	const t45 = form.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval";
@@ -20355,7 +20359,7 @@ function ChatGroupsTab(t0) {
 	} else t123 = $[279];
 	return t123;
 }
-function _temp$42(open) {
+function _temp$43(open) {
 	return !open;
 }
 // src/client/pages/channel/detail/components/chat-model.ts
@@ -20655,8 +20659,96 @@ function DeleteConfirmation(t0) {
 	return t12;
 }
 // src/client/pages/channel/detail/components/environment.tsx
+function CredentialPath(t0) {
+	const $ = (0, import_dist.c)(22);
+	const { path } = t0;
+	const { t } = useTranslation();
+	const [visible, setVisible] = (0, react.useState)(false);
+	const t1 = visible ? "channelCredentialHidePath" : "channelCredentialShowPath";
+	let t2;
+	if ($[0] !== t || $[1] !== t1) {
+		t2 = t(t1);
+		$[0] = t;
+		$[1] = t1;
+		$[2] = t2;
+	} else t2 = $[2];
+	const label = t2;
+	const Icon = visible ? _deepseek_ai_dsh_client_ui_primitives.IconEyeOffOutlineRegular : _deepseek_ai_dsh_client_ui_primitives.IconEyeOutlineRegular;
+	let t3;
+	if ($[3] !== path) {
+		t3 = path.lastIndexOf("/");
+		$[3] = path;
+		$[4] = t3;
+	} else t3 = $[4];
+	let t4;
+	if ($[5] !== path) {
+		t4 = path.lastIndexOf("\\");
+		$[5] = path;
+		$[6] = t4;
+	} else t4 = $[6];
+	const separator = Math.max(t3, t4);
+	let t5;
+	if ($[7] !== path || $[8] !== separator || $[9] !== visible) {
+		t5 = visible ? path : separator < 0 ? "••••" : `…${path.slice(separator)}`;
+		$[7] = path;
+		$[8] = separator;
+		$[9] = visible;
+		$[10] = t5;
+	} else t5 = $[10];
+	let t6;
+	if ($[11] !== t5) {
+		t6 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: "min-w-0 font-mono select-text",
+			children: t5
+		});
+		$[11] = t5;
+		$[12] = t6;
+	} else t6 = $[12];
+	let t7;
+	if ($[13] === Symbol.for("react.memo_cache_sentinel")) {
+		t7 = () => setVisible(_temp$42);
+		$[13] = t7;
+	} else t7 = $[13];
+	let t8;
+	if ($[14] !== Icon) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+			size: 16,
+			"aria-hidden": "true"
+		});
+		$[14] = Icon;
+		$[15] = t8;
+	} else t8 = $[15];
+	let t9;
+	if ($[16] !== label || $[17] !== t8) {
+		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+			type: "button",
+			"aria-label": label,
+			title: label,
+			className: "-my-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-interactive-bg-hover) hover:text-(--dsw-alias-label-primary) focus-visible:outline-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
+			onClick: t7,
+			children: t8
+		});
+		$[16] = label;
+		$[17] = t8;
+		$[18] = t9;
+	} else t9 = $[18];
+	let t10;
+	if ($[19] !== t6 || $[20] !== t9) {
+		t10 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "flex min-w-0 items-center gap-1",
+			children: [t6, t9]
+		});
+		$[19] = t6;
+		$[20] = t9;
+		$[21] = t10;
+	} else t10 = $[21];
+	return t10;
+}
+function _temp$42(current) {
+	return !current;
+}
 function Environment(t0) {
-	const $ = (0, import_dist.c)(59);
+	const $ = (0, import_dist.c)(60);
 	const { channel, description } = t0;
 	const { t } = useTranslation();
 	let t1;
@@ -20668,7 +20760,7 @@ function Environment(t0) {
 	const locations = t1;
 	let t2;
 	if ($[2] !== channel?.accounts) {
-		t2 = channel?.accounts.find(_temp$41)?.name;
+		t2 = channel?.accounts.find(_temp2$31)?.name;
 		$[2] = channel?.accounts;
 		$[3] = t2;
 	} else t2 = $[3];
@@ -20702,74 +20794,66 @@ function Environment(t0) {
 		$[11] = t6;
 	} else t6 = $[11];
 	let t7;
-	if ($[12] !== t6) {
-		t7 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: "m-0 text-[13px] font-medium",
-			children: t6
-		});
-		$[12] = t6;
-		$[13] = t7;
-	} else t7 = $[13];
-	let t8;
-	if ($[14] !== host || $[15] !== t) {
-		t8 = host && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+	if ($[12] !== host || $[13] !== t) {
+		t7 = host && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-secondary)",
 			children: t("channelSite")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
 			className: "m-0 select-text",
 			children: host
 		})] });
-		$[14] = host;
-		$[15] = t;
-		$[16] = t8;
-	} else t8 = $[16];
-	let t9;
-	if ($[17] !== account || $[18] !== t) {
-		t9 = account && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+		$[12] = host;
+		$[13] = t;
+		$[14] = t7;
+	} else t7 = $[14];
+	let t8;
+	if ($[15] !== account || $[16] !== t) {
+		t8 = account && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-secondary)",
 			children: t("channelAccount")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
 			className: "m-0 select-text",
 			children: account
 		})] });
-		$[17] = account;
-		$[18] = t;
-		$[19] = t9;
-	} else t9 = $[19];
-	let t10;
-	if ($[20] !== commonPath || $[21] !== locations || $[22] !== t) {
-		t10 = commonPath && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+		$[15] = account;
+		$[16] = t;
+		$[17] = t8;
+	} else t8 = $[17];
+	let t9;
+	if ($[18] !== channel?.id || $[19] !== commonPath || $[20] !== locations || $[21] !== t) {
+		t9 = commonPath && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-secondary)",
-			children: t(locations.every(_temp2$31) ? "channelCredentialTarget" : "channelCredentialLocation")
+			children: t(locations.every(_temp3$19) ? "channelCredentialTarget" : "channelCredentialLocation")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
-			className: "m-0 font-mono select-text",
-			children: commonPath
+			className: "m-0",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CredentialPath, { path: commonPath }, `${channel?.id}:${commonPath}`)
 		})] });
-		$[20] = commonPath;
-		$[21] = locations;
-		$[22] = t;
-		$[23] = t10;
-	} else t10 = $[23];
+		$[18] = channel?.id;
+		$[19] = commonPath;
+		$[20] = locations;
+		$[21] = t;
+		$[22] = t9;
+	} else t9 = $[22];
+	let t10;
+	if ($[23] !== t) {
+		t10 = t("channelCredentialRefs");
+		$[23] = t;
+		$[24] = t10;
+	} else t10 = $[24];
 	let t11;
-	if ($[24] !== t) {
-		t11 = t("channelCredentialRefs");
-		$[24] = t;
-		$[25] = t11;
-	} else t11 = $[25];
-	let t12;
-	if ($[26] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
+	if ($[25] !== t10) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-secondary)",
-			children: t11
+			children: t10
 		});
+		$[25] = t10;
 		$[26] = t11;
-		$[27] = t12;
-	} else t12 = $[27];
-	let t13;
-	if ($[28] !== commonPath || $[29] !== locations || $[30] !== t) {
-		let t14;
-		if ($[32] !== commonPath || $[33] !== t) {
-			t14 = (item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
+	} else t11 = $[26];
+	let t12;
+	if ($[27] !== channel?.id || $[28] !== commonPath || $[29] !== locations || $[30] !== t) {
+		let t13;
+		if ($[32] !== channel?.id || $[33] !== commonPath || $[34] !== t) {
+			t13 = (item_2) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dd", {
 				className: "m-0 select-text",
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -20784,113 +20868,108 @@ function Environment(t0) {
 						className: "ml-2 text-(--dsw-alias-label-secondary)",
 						children: t("channelCredentialEnv")
 					}),
-					!commonPath && item_2.path && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "block font-mono text-(--dsw-alias-label-secondary)",
-						children: item_2.path
-					}),
+					!commonPath && item_2.path && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CredentialPath, { path: item_2.path }, item_2.path),
 					!item_2.path && (item_2.source === "user-env" || item_2.source === "project-env") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						className: "ml-2",
 						children: item_2.source
 					})
 				]
-			}, item_2.ref);
-			$[32] = commonPath;
-			$[33] = t;
-			$[34] = t14;
-		} else t14 = $[34];
-		t13 = locations.map(t14);
+			}, `${channel?.id}:${item_2.ref}`);
+			$[32] = channel?.id;
+			$[33] = commonPath;
+			$[34] = t;
+			$[35] = t13;
+		} else t13 = $[35];
+		t12 = locations.map(t13);
+		$[27] = channel?.id;
 		$[28] = commonPath;
 		$[29] = locations;
 		$[30] = t;
-		$[31] = t13;
-	} else t13 = $[31];
-	let t14;
-	if ($[35] !== channel || $[36] !== locations.length || $[37] !== t) {
-		t14 = !locations.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
+		$[31] = t12;
+	} else t12 = $[31];
+	let t13;
+	if ($[36] !== channel || $[37] !== locations.length || $[38] !== t) {
+		t13 = !locations.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
 			className: "m-0",
 			children: t(!channel ? "commonLoading" : channel.hasCredential ? "channelConfigured" : "channelNotConfigured")
 		});
-		$[35] = channel;
-		$[36] = locations.length;
-		$[37] = t;
-		$[38] = t14;
-	} else t14 = $[38];
-	let t15;
-	if ($[39] !== t12 || $[40] !== t13 || $[41] !== t14) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
+		$[36] = channel;
+		$[37] = locations.length;
+		$[38] = t;
+		$[39] = t13;
+	} else t13 = $[39];
+	let t14;
+	if ($[40] !== t11 || $[41] !== t12 || $[42] !== t13) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [
+			t11,
 			t12,
-			t13,
-			t14
+			t13
 		] });
-		$[39] = t12;
-		$[40] = t13;
-		$[41] = t14;
-		$[42] = t15;
-	} else t15 = $[42];
-	let t16;
-	if ($[43] !== t10 || $[44] !== t15 || $[45] !== t8 || $[46] !== t9) {
-		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
-			className: "m-0 flex min-w-0 flex-col gap-3 text-xs leading-5 [overflow-wrap:anywhere]",
-			children: [
-				t8,
-				t9,
-				t10,
-				t15
-			]
-		});
-		$[43] = t10;
-		$[44] = t15;
-		$[45] = t8;
-		$[46] = t9;
-		$[47] = t16;
-	} else t16 = $[47];
-	let t17;
-	if ($[48] !== description) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: description
-		});
-		$[48] = description;
-		$[49] = t17;
-	} else t17 = $[49];
-	let t18;
-	if ($[50] !== t) {
-		t18 = t("channelSecurityNotice");
-		$[50] = t;
-		$[51] = t18;
-	} else t18 = $[51];
-	let t19;
-	if ($[52] !== t18) {
-		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
-			children: t18
-		});
-		$[52] = t18;
-		$[53] = t19;
-	} else t19 = $[53];
-	let t20;
-	if ($[54] !== t16 || $[55] !== t17 || $[56] !== t19 || $[57] !== t7) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
-			className: "flex min-w-0 flex-col gap-3 px-1 pt-3",
+		$[40] = t11;
+		$[41] = t12;
+		$[42] = t13;
+		$[43] = t14;
+	} else t14 = $[43];
+	let t15;
+	if ($[44] !== t14 || $[45] !== t7 || $[46] !== t8 || $[47] !== t9) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
+			className: "m-0 flex min-w-0 flex-col gap-4 text-xs leading-4 [overflow-wrap:anywhere] [&_dd]:mt-1",
 			children: [
 				t7,
-				t16,
-				t17,
-				t19
+				t8,
+				t9,
+				t14
 			]
 		});
-		$[54] = t16;
+		$[44] = t14;
+		$[45] = t7;
+		$[46] = t8;
+		$[47] = t9;
+		$[48] = t15;
+	} else t15 = $[48];
+	let t16;
+	if ($[49] !== description || $[50] !== t15 || $[51] !== t6) {
+		t16 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section$1, {
+			title: t6,
+			description,
+			children: t15
+		});
+		$[49] = description;
+		$[50] = t15;
+		$[51] = t6;
+		$[52] = t16;
+	} else t16 = $[52];
+	let t17;
+	if ($[53] !== t) {
+		t17 = t("channelSecurityNotice");
+		$[53] = t;
+		$[54] = t17;
+	} else t17 = $[54];
+	let t18;
+	if ($[55] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 px-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)",
+			children: t17
+		});
 		$[55] = t17;
-		$[56] = t19;
-		$[57] = t7;
-		$[58] = t20;
-	} else t20 = $[58];
-	return t20;
+		$[56] = t18;
+	} else t18 = $[56];
+	let t19;
+	if ($[57] !== t16 || $[58] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+			className: "flex min-w-0 flex-col gap-2",
+			children: [t16, t18]
+		});
+		$[57] = t16;
+		$[58] = t18;
+		$[59] = t19;
+	} else t19 = $[59];
+	return t19;
 }
-function _temp2$31(item_1) {
+function _temp3$19(item_1) {
 	return item_1.source === "unset";
 }
-function _temp$41(item) {
+function _temp2$31(item) {
 	return item.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat.tsx
@@ -20901,7 +20980,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$40,
+			queryFn: _temp$41,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -20934,7 +21013,7 @@ function ChatDetail(t0) {
 	} else t3 = $[8];
 	return t3;
 }
-function _temp$40(t0) {
+function _temp$41(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -22046,7 +22125,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.setting,
-			queryFn: _temp$39
+			queryFn: _temp$40
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -22122,7 +22201,7 @@ function AdmissionNotice(t0) {
 function _temp2$29() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$39() {
+function _temp$40() {
 	return getApiSupermeshSetting();
 }
 // src/client/pages/channel/detail/components/mesh-bot-create.tsx
@@ -23333,7 +23412,7 @@ function ChannelDetail() {
 	const $ = (0, import_dist.c)(23);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const selected = useStore(_temp$38);
+	const selected = useStore(_temp$39);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
@@ -23438,7 +23517,7 @@ function _temp2$28(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
-function _temp$38(state) {
+function _temp$39(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
@@ -23643,7 +23722,7 @@ function Channel() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$37
+			queryFn: _temp$38
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -23960,7 +24039,7 @@ function _temp3$17(body) {
 function _temp2$27() {
 	return getApiSupermeshMainAgent();
 }
-function _temp$37() {
+function _temp$38() {
 	return getApiSupermeshChannel();
 }
 // node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.js
@@ -74305,7 +74384,7 @@ function ActivityChart(t0) {
 	const id = t2;
 	let t3;
 	if ($[2] !== buckets) {
-		t3 = buckets.map(_temp$36);
+		t3 = buckets.map(_temp$37);
 		$[2] = buckets;
 		$[3] = t3;
 	} else t3 = $[3];
@@ -74398,7 +74477,7 @@ function ActivityChart(t0) {
 	} else t11 = $[15];
 	return t11;
 }
-function _temp$36(bucket) {
+function _temp$37(bucket) {
 	return {
 		time: bucket.end,
 		messages: bucket.count
@@ -74505,7 +74584,7 @@ function ActivityCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.triggerStats,
-			queryFn: _temp$35,
+			queryFn: _temp$36,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
@@ -74625,7 +74704,7 @@ function ActivityCard(t0) {
 	} else t12 = $[26];
 	return t12;
 }
-function _temp$35() {
+function _temp$36() {
 	return getApiSupermeshTriggerStats();
 }
 // src/client/pages/overview/components/ask-card.tsx
@@ -75002,7 +75081,7 @@ function BlockedCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.deliveryBlocked,
-			queryFn: _temp$34,
+			queryFn: _temp$35,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -75245,7 +75324,7 @@ function _temp3$16(item_0) {
 function _temp2$26(item) {
 	return item.id;
 }
-function _temp$34() {
+function _temp$35() {
 	return getApiSupermeshDeliveryBlocked();
 }
 // src/client/pages/overview/components/channel-tile.tsx
@@ -75334,7 +75413,7 @@ function ChannelCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$33
+			queryFn: _temp$34
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -75464,7 +75543,7 @@ function _temp2$25(channel) {
 		connected: channel.status === "online"
 	};
 }
-function _temp$33() {
+function _temp$34() {
 	return getApiSupermeshChannel();
 }
 // src/client/config/constants.ts
@@ -76656,7 +76735,7 @@ function GraphCanvas({ nodes, edges, groups, containers = [], onToggleExpand }) 
 function Graph() {
 	const $ = (0, import_dist.c)(43);
 	const { t } = useTranslation();
-	const fullscreen = useStore(_temp$32);
+	const fullscreen = useStore(_temp$33);
 	const { setGraphFullscreen } = useActions();
 	const [expanded, setExpanded] = (0, react.useState)(_temp2$24);
 	let t0;
@@ -76870,7 +76949,7 @@ function _temp3$14() {
 function _temp2$24() {
 	return /* @__PURE__ */ new Set();
 }
-function _temp$32(state) {
+function _temp$33(state) {
 	return state.graph.fullscreen;
 }
 // src/utils/ticket-state.ts
@@ -77521,7 +77600,7 @@ function StatusTag() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.status,
-			queryFn: _temp$31,
+			queryFn: _temp$32,
 			refetchInterval: 1e4
 		};
 		$[0] = t0;
@@ -77589,7 +77668,7 @@ function StatusTag() {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp$31() {
+function _temp$32() {
 	return getApiSupermeshStatus();
 }
 // src/client/pages/overview/components/task-chart.tsx
@@ -77612,7 +77691,7 @@ function TaskChart(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[5] !== segments) {
-		t2 = segments.some(_temp$30) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
+		t2 = segments.some(_temp$31) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
 			width: "100%",
 			height: "100%",
 			minWidth: 0,
@@ -77672,7 +77751,7 @@ function TaskChart(t0) {
 function _temp2$23(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
-function _temp$30(segment_1) {
+function _temp$31(segment_1) {
 	return segment_1.value > 0;
 }
 // src/client/pages/overview/components/task-card.tsx
@@ -77759,7 +77838,7 @@ function TaskCard({ onMore }) {
 function Overview() {
 	const $ = (0, import_dist.c)(66);
 	const { t } = useTranslation();
-	const view = useStore(_temp$29);
+	const view = useStore(_temp$30);
 	const { go: navigate, setOverviewView } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -78008,7 +78087,7 @@ function Overview() {
 function _temp2$22() {
 	return getApiSupermeshPending();
 }
-function _temp$29(state) {
+function _temp$30(state) {
 	return state.overview.view;
 }
 // src/client/pages/ticket/detail/components/pr-status.tsx
@@ -78885,7 +78964,7 @@ function MermaidVisualCard(t0) {
 			size: "sm",
 			variant: "ghost",
 			icon: showSource ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconEyeOutlineRegular, { size: 13 }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCodeOutlineRegular, { size: 13 }),
-			onClick: () => setShowSource(_temp$28),
+			onClick: () => setShowSource(_temp$29),
 			children: t(showSource ? "resultPageMermaidShowDiagram" : "resultPageMermaidShowSource")
 		});
 		$[7] = renderedUrl;
@@ -79023,7 +79102,7 @@ function MermaidVisualCard(t0) {
 	} else t12 = $[45];
 	return t12;
 }
-function _temp$28(current) {
+function _temp$29(current) {
 	return !current;
 }
 function ArtifactCard(t0) {
@@ -79072,10 +79151,14 @@ function ArtifactCard(t0) {
 			target: "_blank",
 			rel: "noopener noreferrer",
 			title: t("resultPageArtifactOpenNewTab"),
-			className: "font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
-			children: [artifact.title || artifact.fileName || href, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
+			className: "inline-flex max-w-full items-center gap-1 align-middle font-medium text-inherit no-underline underline-offset-4 hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:underline",
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "min-w-0",
+				children: artifact.title || artifact.fileName || href
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
 				size: 12,
-				className: "ml-1 inline-block align-middle text-(--dsw-alias-label-secondary)"
+				"aria-hidden": "true",
+				className: "shrink-0 text-(--dsw-alias-label-secondary)"
 			})]
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "font-medium",
@@ -79558,44 +79641,76 @@ const CHECKS = {
 	failed: "resultPageVerifyStatusFailed",
 	skipped: "resultPageVerifyStatusSkipped"
 };
-function ReportRows({ title, rows, autoGenerated, stacked = true }) {
+function ReportRows(t0) {
+	const $ = (0, import_dist.c)(11);
+	const { title, rows, autoGenerated } = t0;
 	const { t } = useTranslation();
 	if (!rows.length) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-		title,
-		meta: autoGenerated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	let t1;
+	if ($[0] !== autoGenerated || $[1] !== t) {
+		t1 = autoGenerated && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
 			children: t("resultPageChangeAutoGenerated")
-		}),
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+		});
+		$[0] = autoGenerated;
+		$[1] = t;
+		$[2] = t1;
+	} else t1 = $[2];
+	let t2;
+	if ($[3] !== rows) {
+		t2 = rows.map(_temp$28);
+		$[3] = rows;
+		$[4] = t2;
+	} else t2 = $[4];
+	let t3;
+	if ($[5] !== t2) {
+		t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0 text-[13px] leading-5 [overflow-wrap:anywhere]",
-			children: rows.map((row, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-				className: "py-2 first:pt-0 last:pb-0",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: row.attention ? "inline-flex items-center gap-1 align-top font-medium text-(--dsw-alias-state-warn-primary)" : "font-medium",
-					children: [row.attention && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconInfoOutlineRegular, {
+			children: t2
+		});
+		$[5] = t2;
+		$[6] = t3;
+	} else t3 = $[6];
+	let t4;
+	if ($[7] !== t1 || $[8] !== t3 || $[9] !== title) {
+		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+			title,
+			meta: t1,
+			children: t3
+		});
+		$[7] = t1;
+		$[8] = t3;
+		$[9] = title;
+		$[10] = t4;
+	} else t4 = $[10];
+	return t4;
+}
+function _temp$28(row, index) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+		className: "py-2 first:pt-0 last:pb-0",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: row.attention ? "inline-flex items-center gap-1 align-top font-medium text-(--dsw-alias-state-warn-primary)" : "font-medium",
+			children: [row.attention && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconInfoOutlineRegular, {
+				size: 14,
+				className: "shrink-0",
+				"aria-hidden": "true"
+			}), row.name]
+		}), (row.status || row.detail) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: "mt-0.5 block truncate text-(--dsw-alias-label-secondary)",
+			title: row.detail,
+			children: [row.status && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: row.failed ? "text-(--dsw-alias-state-error-primary)" : void 0,
+				children: [
+					row.failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, {
 						size: 14,
-						className: "shrink-0",
-						"aria-hidden": "true"
-					}), row.name]
-				}), (row.status || row.detail) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: `text-(--dsw-alias-label-secondary) ${stacked ? "mt-0.5 block truncate" : "ml-2"}`,
-					title: stacked ? row.detail : void 0,
-					children: [row.status && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-						className: row.failed ? "text-(--dsw-alias-state-error-primary)" : void 0,
-						children: [
-							row.failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconWarningOutlineRegular, {
-								size: 14,
-								className: "mr-1 inline-block align-middle"
-							}),
-							row.status,
-							row.detail && "："
-						]
-					}), row.detail]
-				})]
-			}, `${index}:${row.name}`))
-		})
-	});
+						className: "mr-1 inline-block align-middle"
+					}),
+					row.status,
+					row.detail && "："
+				]
+			}), row.detail]
+		})]
+	}, `${index}:${row.name}`);
 }
 function ChangeOverview({ overview, steps, reports, children }) {
 	const { t } = useTranslation();
@@ -79636,7 +79751,6 @@ function ChangeOverview({ overview, steps, reports, children }) {
 					}))
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReportRows, {
-					stacked: false,
 					title: t("resultPagePlanStepsTitle"),
 					rows: steps.map((item_2, i) => ({
 						name: `${i + 1}. ${item_2.title}`,
@@ -89545,7 +89659,7 @@ function Repositories(t0) {
 			className: "m-0 flex list-none flex-col divide-y divide-(--dsw-alias-border-l3) p-0",
 			children: repositories.map((repo) => {
 				const isNoChanges = repo.status === "closed" && repo.mergeMethod === "no_changes";
-				const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
+				const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) && URL.canParse(repo.prUrl) ? repo.prUrl : null;
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 					className: "flex min-w-0 flex-col gap-1.5 py-3 text-xs first:pt-0 last:pb-0 [overflow-wrap:anywhere]",
 					children: [
@@ -89565,9 +89679,21 @@ function Repositories(t0) {
 									className: "text-(--dsw-alias-label-secondary)",
 									children: t(REPO_SOURCE_KEYS[repo.sourceKind])
 								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: repo.mergeError ? "ml-auto text-(--dsw-alias-state-error-primary)" : "ml-auto text-(--dsw-alias-label-secondary)",
-									children: t(repo.mergeError ? "ticketBoardMergeErrorBadge" : isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status])
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: "ml-auto inline-flex shrink-0 items-center gap-2",
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: repo.mergeError ? "text-(--dsw-alias-state-error-primary)" : "text-(--dsw-alias-label-secondary)",
+										children: t(repo.mergeError ? "ticketBoardMergeErrorBadge" : isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status])
+									}), prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+										href: prUrl,
+										target: "_blank",
+										rel: "noopener noreferrer",
+										className: "inline-flex items-center gap-0.5 text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("overviewOpenPr") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
+											size: 12,
+											"aria-hidden": "true"
+										})]
+									})]
 								})
 							]
 						}),
@@ -89575,13 +89701,6 @@ function Repositories(t0) {
 							className: "font-mono text-[11px] text-(--dsw-alias-label-secondary)",
 							title: repo.branch,
 							children: repo.baseBranch ? `${repo.branch} → ${repo.baseBranch}` : repo.branch
-						}),
-						prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-							href: prUrl,
-							target: "_blank",
-							rel: "noopener noreferrer",
-							className: "inline-flex w-fit items-center gap-0.5 text-[11px] text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("overviewOpenPr") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, { size: 11 })]
 						}),
 						repo.mergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: "break-all font-mono text-[11px] text-(--dsw-alias-state-error-primary)",

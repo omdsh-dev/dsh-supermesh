@@ -5,7 +5,7 @@ import { formatChatMessageSender, formatChatRoomPreview, formatChatRoomTitle } f
 import { formatTicketTriggerSource } from '@/client/pages/ticket/model'
 import { formatTriggerEventRef, formatTriggerThreadLabel } from '@/client/pages/trigger/model'
 import { formatWorkerDispatchPrompt, formatWorkerExecutionConfig, formatWorkerSourceLines } from '@/service/worker.prompt'
-import { formatActorDisplay, formatDeliveryError, formatDeliveryTarget, formatForgeOutcomeTitle, formatMailboxTitle, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
+import { formatActorDisplay, formatDeliveryError, formatDeliveryTarget, formatForgeOutcomeTitle, formatMailboxTitle, formatPullArtifactTitle, formatThreadShortRef, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatText, sanitizeChatTitle, stripQqMentions } from '@/utils/display'
 import { ShortIds } from '@/utils/short-ids'
 
 const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
@@ -18,6 +18,15 @@ const tZh: T = (key: DshSupermeshKey, params?: Record<string, unknown>) => {
 }
 
 describe('shared middleEllipsis and chat text/title sanitization utilities', () => {
+  it('labels PR reports once, preferring the linked thread and leaving other URLs unchanged', () => {
+    const url = 'https://github.com/demo/orders/pull/86'
+    expect(formatPullArtifactTitle(url, 'PR #86', '修复订单导出', '导出工单')).toBe('PR #86 修复订单导出')
+    expect(formatPullArtifactTitle(url, 'PR #86', 'PR #86', '导出工单')).toBe('PR #86 导出工单')
+    expect(formatPullArtifactTitle(url, 'PR #86 保留筛选', undefined, '导出工单')).toBe('PR #86 保留筛选')
+    expect(formatPullArtifactTitle('https://git.example.com/group/repo/-/merge_requests/8', '保留筛选', undefined, '导出工单')).toBe('MR !8 保留筛选')
+    expect(formatPullArtifactTitle('https://github.com/demo/orders/releases/tag/v1', 'Release v1', undefined, '导出工单')).toBe('Release v1')
+  })
+
   it('formats PR/MR closure titles with the concrete change request and ticket fallback', () => {
     expect(formatForgeOutcomeTitle('T-051', 'merged', 'https://github.com/omdsh-dev/dsh-supermesh/pull/1433')).toBe('PR #1433 merged · T-051')
     expect(formatForgeOutcomeTitle('T-052', 'closed', 'https://gitlab.example.com/omdsh/dsh-ui/-/merge_requests/123')).toBe('MR !123 closed · T-052')
