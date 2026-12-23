@@ -64,7 +64,7 @@ async function resolveProjectRepositories(projectId: string, requested?: readonl
   }
   if (enabled.length === 1)
     return { ids: [enabled[0]!.id], slugs: [enabled[0]!.slug] }
-  throw new Error(`目标项目绑定了多个已启用仓库（${enabled.map(repo => repo.slug).join(', ')}），禁止隐式全仓挂载：请显式传入 repositoryIds 指定本次参与的仓库（1..N 个）；若为跨项目/纯 OPS 任务，请派往默认通用与运维项目。`)
+  throw new Error(`目标项目绑定了多个已启用仓库（${enabled.map(repo => repo.slug).join(', ')}），请显式传入 repositoryIds 指定本次参与的仓库（1..N 个），禁止隐式全仓挂载。`)
 }
 
 async function validateDependsOn(dependsOn: readonly string[] | undefined, selfId?: string): Promise<string[]> {
@@ -101,7 +101,7 @@ export const dispatch_ticket = defineTool({
     },
     projectId: {
       type: 'string',
-      description: '目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填；跨项目/纯 OPS 任务可派往默认通用与运维项目。',
+      description: '目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填；归属不明确时先向用户确认。',
     },
     repositoryIds: {
       type: 'array',
@@ -168,7 +168,7 @@ export const dispatch_ticket = defineTool({
         throw new Error('路由项目工作流必须提供 message 或 description')
 
       const project = await db.project.findById(refs.resolve('p', args.projectId.trim()))
-      if (!project)
+      if (!project || project.isDefault)
         throw new Error('项目不存在')
       if (!project.enabled)
         throw new Error('项目未启用，不能路由工作流')
@@ -315,7 +315,7 @@ export const dispatch_ticket = defineTool({
       triggerId: args.triggerId?.trim() || undefined,
     })
     const project = await db.project.findById(projectId)
-    if (!project)
+    if (!project || project.isDefault)
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用，不能派单')

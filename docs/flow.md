@@ -61,7 +61,7 @@ stateDiagram-v2
   - `code`：代码变更交付，走 `queued → running → ready → done`，等待人类审 Diff/PR 合入（多仓中 0 改动参考仓自动标为无变更免合入）。
   - `task`：非代码执行（OPS 运维、排障、调研、报告、评审、triage 等），走 `queued → running → done`，`report(ready)` 后自动推结果卡片/交付图并回收 worktree，支持运行中升级为 `code` 及完成后一键复活。
 - 统一 5 态 `TicketStatus`（`queued | running | ready | done | cancelled`）+ 正交标记（待介入 / 已暂停 / 准备失败）；PR/CI 与 worktree 唯一真相源位于 `TicketRepository`。
-- 每个项目至少绑定 1 个仓库（无业务仓项目自动初始化内置默认本地仓），并提供内置「通用与运维」默认项目承接跨项目/纯 OPS 任务；多仓项目派单必须显式指定 `repositoryIds`，禁止隐式全仓挂载；仅严格只读 `workflow: "query"` 免建单。
+- 派单前确认目标项目，项目没有可用仓库时按需初始化本地工作仓。多仓项目派单必须显式指定 `repositoryIds`，禁止隐式全仓挂载；仅严格只读 `workflow: "query"` 免建单。
 
 ## 统一多仓工作区与双模合入
 

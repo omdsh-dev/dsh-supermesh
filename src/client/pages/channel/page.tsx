@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { isChatPlatformId } from '@/channel/chat/registry'
 import { getApiSupermeshChannel, getApiSupermeshMainAgent, postApiSupermeshChannel } from '@/client/apis'
+import { InlineChoiceMenu } from '@/client/components/inline-choice-menu'
 import { channelKindOf, channelKinds, CHANNELS } from '@/client/config/channels'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
@@ -75,7 +76,7 @@ export function Channel(): ReactNode {
     ? selectedPlatform
     : (availablePlatforms[0] ?? 'feishu')
 
-  const effectiveTargetAgent = targetMainAgentId || mainAgents.find(a => !a.isDefault)?.id || mainAgents[0]?.id || 'default'
+  const effectiveTargetAgent = mainAgents.find(agent => agent.id === targetMainAgentId)?.id ?? mainAgents.find(a => !a.isDefault)?.id ?? mainAgents[0]?.id ?? 'default'
 
   const handleCreate = (): void => {
     if (createMutation.isPending)
@@ -190,15 +191,13 @@ export function Channel(): ReactNode {
             </div>
             <div className="flex flex-col gap-1">
               <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelAddInstanceMainAgent')}</span>
-              <select
+              <InlineChoiceMenu
+                label={t('channelAddInstanceMainAgent')}
                 value={effectiveTargetAgent}
-                onChange={e => setTargetMainAgentId(e.target.value)}
-                className="h-8 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 font-[inherit] text-xs text-(--dsw-alias-label-primary) outline-none focus:border-(--dsw-alias-state-business-primary)"
-              >
-                {mainAgents.map(agent => (
-                  <option key={agent.id} value={agent.id}>{agent.name}</option>
-                ))}
-              </select>
+                options={mainAgents.map(agent => ({ id: agent.id, label: agent.name }))}
+                disabled={createMutation.isPending}
+                onChange={setTargetMainAgentId}
+              />
             </div>
             <div className="flex flex-col gap-1">
               <span className="text-xs text-(--dsw-alias-label-secondary)">{t('channelAddInstanceName')}</span>

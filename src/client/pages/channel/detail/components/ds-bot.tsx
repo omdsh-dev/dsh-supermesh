@@ -11,12 +11,13 @@ import {
   getApiSupermeshProject,
   putApiSupermeshChannelIdConfiguration,
 } from '@/client/apis'
+import { InlineChoiceMenu } from '@/client/components/inline-choice-menu'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { AdmissionNotice } from '@/client/pages/channel/detail/components/admission'
-import { InlineChoiceMenu, MAX_CHAT_PERSONA_LENGTH } from '@/client/pages/channel/detail/components/chat-groups'
+import { MAX_CHAT_PERSONA_LENGTH } from '@/client/pages/channel/detail/components/chat-groups'
 import { ChatUserList } from '@/client/pages/channel/detail/components/chat-user-list'
 import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { channelStatus, DetailHeader } from '@/client/pages/channel/detail/components/header'

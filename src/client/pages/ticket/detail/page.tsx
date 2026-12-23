@@ -203,6 +203,7 @@ export function TicketDetail(): ReactNode {
               {task.resultSummary?.trim()
                 ? <OverviewText key={`summary:${task.id}`} title={t('ticketDetailResultSummaryTitle')} text={task.resultSummary} labels={markdownLabels} />
                 : task.status === 'ready' && <Section title={t('ticketDetailResultSummaryTitle')}><Empty inline title={t('actionCenterNoSummary')} /></Section>}
+              {detail.timeline && <TimelinePanel key={task.id} ticketId={task.id} timeline={detail.timeline} closed={closed} />}
               <Contexts contexts={detail.contexts} labels={markdownLabels} />
               <Section title={t('ticketDependencies')}>
                 <Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear />
@@ -215,7 +216,6 @@ export function TicketDetail(): ReactNode {
                   <InputImages images={inputImages} />
                 </Section>
               )}
-              {detail.timeline && <TimelinePanel ticketId={task.id} timeline={detail.timeline} closed={closed} />}
             </div>
             <aside className="@container flex min-w-0 flex-col gap-4">
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />

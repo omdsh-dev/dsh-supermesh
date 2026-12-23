@@ -1535,7 +1535,6 @@ export const dicts = {
     resultPageContinueWorkTitle: '补充反馈并重新派发执行',
     resultPageContinueWorkPlaceholder: '描述需要补充、修正或继续执行的内容…',
     actionCenterViewResult: '查看结果',
-    projectDefaultBadge: '默认通用',
   },
   en: {
     panel: 'Supermesh',
@@ -3071,7 +3070,6 @@ export const dicts = {
     resultPageContinueWorkTitle: 'Send follow-up feedback to re-run',
     resultPageContinueWorkPlaceholder: 'Describe what needs to be refined or continued…',
     actionCenterViewResult: 'View result',
-    projectDefaultBadge: 'Default',
   },
 } as const
 

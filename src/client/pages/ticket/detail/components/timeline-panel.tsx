@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketidResponse, PostApiSupermeshTicketidTimelineBody } from '@/client/apis/index.type'
 import type { DshSupermeshKey } from '@/client/locale'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { postApiSupermeshTicketIdTimeline } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
+import { InlineChoiceMenu } from '@/client/components/inline-choice-menu'
 import { keys } from '@/client/config/query-keys'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Section } from '@/client/pages/ticket/detail/components/section'
@@ -52,6 +53,7 @@ export function TimelinePanel({ ticketId, timeline, closed }: {
   const client = useQueryClient()
   const [annotationText, setAnnotationText] = useState('')
   const [targetTaskId, setTargetTaskId] = useState('')
+  const [priorityMenu, setPriorityMenu] = useState<string | null>(null)
   const { mutate, isPending, error } = useMutation({
     mutationFn: (body: PostApiSupermeshTicketidTimelineBody) =>
       postApiSupermeshTicketIdTimeline({ id: encodeURIComponent(ticketId) }, body),
@@ -74,6 +76,10 @@ export function TimelinePanel({ ticketId, timeline, closed }: {
 
   const selectedTask = tasks.find(({ task }) => task.id === targetTaskId)?.task
   const missingTarget = Boolean(targetTaskId && !selectedTask)
+  const priorityItems = [
+    ...PRIORITIES.map(priority => ({ id: priority, label: priority })),
+    { id: 'clear', label: t('ticketDetailTimelinePriorityClear') },
+  ]
   const controls = timeline.annotations.filter(item => item.control)
   const technical = error?.message || timeline.error || controls.length || isOpaqueIdentifier(tree?.title)
   return (
@@ -99,25 +105,42 @@ export function TimelinePanel({ ticketId, timeline, closed }: {
         <ul aria-label={t('ticketDetailTimelineTasks')} className="m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0">
           {tasks.map(({ task, depth }) => (
             <li key={task.id} style={{ paddingInlineStart: `${depth * 14}px` }} className="py-2 text-xs leading-5 text-(--dsw-alias-label-secondary) first:pt-0 last:pb-0">
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className={task.status === 'blocked' ? 'text-(--dsw-alias-state-error-primary)' : undefined}>{t(TASK_STATUS[task.status])}</span>
                 <span className="min-w-0 flex-[1_1_10rem] text-[13px] text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">{task.title}</span>
                 {task.done[1] > 0 && <span className="tabular-nums">{`${task.done[0]}/${task.done[1]}`}</span>}
                 {interactive
                   ? (
-                      <select
-                        aria-label={`${task.title} · ${t('ticketPriority')}`}
-                        className="max-w-full cursor-pointer border-0 bg-(--dsw-alias-bg-layer-1) text-inherit"
-                        value={task.priority ?? ''}
-                        disabled={isPending}
-                        onChange={(event) => {
-                          const priority = PRIORITIES.find(item => item === event.currentTarget.value) ?? null
-                          mutate({ action: 'priority', treeId, taskId: task.id, priority })
+                      <Menu
+                        open={priorityMenu === task.id && !isPending}
+                        onClose={() => setPriorityMenu(null)}
+                        items={priorityItems}
+                        selectedId={task.priority ?? 'clear'}
+                        onSelect={(id) => {
+                          setPriorityMenu(null)
+                          const priority = PRIORITIES.find(item => item === id) ?? null
+                          if (!isPending && priority !== (task.priority ?? null))
+                            mutate({ action: 'priority', treeId, taskId: task.id, priority })
                         }}
-                      >
-                        <option value="">{t(task.priority ? 'ticketDetailTimelinePriorityClear' : 'ticketPriority')}</option>
-                        {PRIORITIES.map(priority => <option key={priority} value={priority}>{priority}</option>)}
-                      </select>
+                        portal
+                        dense
+                        align="end"
+                        anchor={(
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`${task.title} · ${t('ticketPriority')}${task.priority ? `: ${task.priority}` : ''}`}
+                            aria-haspopup="menu"
+                            aria-expanded={priorityMenu === task.id && !isPending}
+                            disabled={isPending}
+                            onClick={() => setPriorityMenu(current => current === task.id ? null : task.id)}
+                          >
+                            {task.priority ?? t('ticketPriority')}
+                            <IconChevronDownOutlineRegular size={14} />
+                          </Button>
+                        )}
+                      />
                     )
                   : task.priority && <span>{task.priority}</span>}
                 {interactive && (task.status === 'active' || task.status === 'pending' || task.status === 'paused') && (
@@ -154,17 +177,19 @@ export function TimelinePanel({ ticketId, timeline, closed }: {
               }, { onSuccess: () => setAnnotationText('') })
             }}
           >
-            <select
-              aria-label={t('ticketDetailTimelineTasks')}
-              className="max-w-full cursor-pointer rounded-md border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-1.5 text-inherit @min-[440px]:max-w-40"
-              disabled={isPending}
-              value={targetTaskId}
-              onChange={event => setTargetTaskId(event.currentTarget.value)}
-            >
-              <option value="">{t('ticketDetailTimelineAnnotateTargetTree')}</option>
-              {missingTarget && <option value={targetTaskId} disabled>{t('ticketControlUnavailable')}</option>}
-              {tasks.map(({ task }) => <option key={task.id} value={task.id}>{t('ticketDetailTimelineAnnotateTargetTask', { title: task.title })}</option>)}
-            </select>
+            <div className="w-full min-w-0 @min-[440px]:w-40">
+              <InlineChoiceMenu
+                label={t('ticketDetailTimelineTasks')}
+                disabled={isPending}
+                value={targetTaskId}
+                options={[
+                  { id: '', label: t('ticketDetailTimelineAnnotateTargetTree') },
+                  ...(missingTarget ? [{ id: targetTaskId, label: t('ticketControlUnavailable'), disabled: true }] : []),
+                  ...tasks.map(({ task }) => ({ id: task.id, label: t('ticketDetailTimelineAnnotateTargetTask', { title: task.title }) })),
+                ]}
+                onChange={setTargetTaskId}
+              />
+            </div>
             <Input
               value={annotationText}
               onChange={event => setAnnotationText(event.currentTarget.value)}

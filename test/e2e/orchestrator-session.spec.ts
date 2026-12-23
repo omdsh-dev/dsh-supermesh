@@ -6,7 +6,7 @@ declare module 'vitest/browser' {
     restartDsh: () => Promise<void>
     reenableWithForge: () => Promise<void>
     openSupermeshOrchestratorSession: () => Promise<{ sessionId: string, panelSessionId: unknown, errors: string[] }>
-    openSupermeshManagerSessionMenu: () => Promise<{ menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }>
+    openSupermeshManagerSessionMenu: (projectId: string, name: string) => Promise<{ menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }>
   }
 }
 
@@ -40,14 +40,21 @@ describe('supermesh orchestrator session in an isolated official DSH instance', 
     expect(restored.body).toMatchObject({ sessionId: first.sessionId })
   })
 
-  it('lists the default project in the manager session menu and opens its session', async () => {
+  it('lists only the user-created project after sync and opens its manager session', async () => {
+    const name = '订单中心'
+    const created = await commands.supermeshRequest('/api/supermesh/project', 'POST', { name })
+    expect(created.status).toBe(200)
+    if (!created.body || typeof created.body !== 'object' || !('id' in created.body) || typeof created.body.id !== 'string')
+      throw new Error('expected a project id')
+    const id = created.body.id
+    expect(await commands.supermeshRequest('/api/supermesh/project/sync', 'POST')).toMatchObject({ status: 200, body: [{ id, name }] })
     const before = await commands.supermeshRequest('/api/supermesh/project', 'GET')
     expect(before.status).toBe(200)
     expect(before.body).toEqual([
-      expect.objectContaining({ id: 'default_ops', name: '通用与运维', isDefault: 1, enabled: 1 }),
+      expect.objectContaining({ id, name, isGroup: 1, enabled: 1, available: true, repositories: [], session: { sessionId: null, status: 'not_created' } }),
     ])
-    const result = await commands.openSupermeshManagerSessionMenu()
-    expect(result.menuItems).toEqual(['通用与运维'])
+    const result = await commands.openSupermeshManagerSessionMenu(id, name)
+    expect(result.menuItems).toEqual([name])
     expect(result.sessionId).toEqual(expect.any(String))
     expect(result.sessionId.length).toBeGreaterThan(0)
     expect(result.panelSessionId).toBe(result.sessionId)
@@ -56,7 +63,7 @@ describe('supermesh orchestrator session in an isolated official DSH instance', 
     expect(after.status).toBe(200)
     expect(after.body).toEqual([
       expect.objectContaining({
-        id: 'default_ops',
+        id,
         session: expect.objectContaining({ sessionId: result.sessionId }),
       }),
     ])

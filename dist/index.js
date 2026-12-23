@@ -1,4 +1,4 @@
-import { $ as markThread, A as bot, At as record, B as isChannelAdministrator, C as git, Ct as summarizeTicketPullRequests, D as isGitChannelId, Dt as digest, E as hasGitCapability, Et as isForbiddenRepoPath, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as timestamp, N as worktree, Nt as ChannelError, O as githubResource, Ot as now, P as references, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as db, T as getGitProvider, Tt as DSH_PLUGIN_HOME, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as isGroupListened, a as worker$1, at as questionParameters, b as resolveEffectiveTicketPolicy, bt as isChatChannelId, c as notifyTicketReady, ct as ticketAuthorizationRequired, d as server, dt as singlet, et as relayChatAskToReception, f as isMemorySection, ft as deliverable, g as findTicketApprovalGrant, gt as extractChatScopeAndId, h as consumeTicketApprovalGrant, ht as CHAT_SCENARIO_PRESET_LABELS, i as extractBotScopeAndId, it as shortKind, j as inbox, jt as text, k as project, kt as number, l as result, lt as triggerRouting, m as channel, mt as defineService, n as formatRoundContext, nt as replyKey, o as notifyFeishuTicketCreated, ot as addressedToBot, p as memory, pt as ticketMedia, q as setting, r as enqueueQuestion, rt as requireObserved, s as syncRunningFeishuProgressCards, st as ticketAllowed, t as registerDsBot, tt as relayChatReplyToReception, u as session, ut as readChatArchive, v as normalizeAndValidateTicketApproval, vt as resolveEffectivePersona, w as shell, wt as isOpenAsk, x as isBotChannelId, xt as listChatChannelIds, y as registerTicketApproval, yt as resolveGroupPolicy, z as askWait } from "./room-Dy1VQozM.js";
+import { $ as markThread, A as bot, At as record, B as isChannelAdministrator, C as git, Ct as summarizeTicketPullRequests, D as isGitChannelId, Dt as digest, E as hasGitCapability, Et as isForbiddenRepoPath, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as timestamp, N as worktree, Nt as ChannelError, O as githubResource, Ot as now, P as references, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as db, T as getGitProvider, Tt as DSH_PLUGIN_HOME, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as isGroupListened, a as worker$1, at as questionParameters, b as resolveEffectiveTicketPolicy, bt as isChatChannelId, c as notifyTicketReady, ct as ticketAuthorizationRequired, d as server, dt as singlet, et as relayChatAskToReception, f as isMemorySection, ft as deliverable, g as findTicketApprovalGrant, gt as extractChatScopeAndId, h as consumeTicketApprovalGrant, ht as CHAT_SCENARIO_PRESET_LABELS, i as extractBotScopeAndId, it as shortKind, j as inbox, jt as text, k as project, kt as number, l as result, lt as triggerRouting, m as channel, mt as defineService, n as formatRoundContext, nt as replyKey, o as notifyFeishuTicketCreated, ot as addressedToBot, p as memory, pt as ticketMedia, q as setting, r as enqueueQuestion, rt as requireObserved, s as syncRunningFeishuProgressCards, st as ticketAllowed, t as registerDsBot, tt as relayChatReplyToReception, u as session, ut as readChatArchive, v as normalizeAndValidateTicketApproval, vt as resolveEffectivePersona, w as shell, wt as isOpenAsk, x as isBotChannelId, xt as listChatChannelIds, y as registerTicketApproval, yt as resolveGroupPolicy, z as askWait } from "./room-vGpc5hk8.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4844,7 +4844,7 @@ async function resolveProjectRepositories(projectId, requested) {
 		ids: [enabled[0].id],
 		slugs: [enabled[0].slug]
 	};
-	throw new Error(`目标项目绑定了多个已启用仓库（${enabled.map((repo) => repo.slug).join(", ")}），禁止隐式全仓挂载：请显式传入 repositoryIds 指定本次参与的仓库（1..N 个）；若为跨项目/纯 OPS 任务，请派往默认通用与运维项目。`);
+	throw new Error(`目标项目绑定了多个已启用仓库（${enabled.map((repo) => repo.slug).join(", ")}），请显式传入 repositoryIds 指定本次参与的仓库（1..N 个），禁止隐式全仓挂载。`);
 }
 async function validateDependsOn(dependsOn, selfId) {
 	if (!dependsOn?.length) return [];
@@ -4875,7 +4875,7 @@ const dispatch_ticket = defineTool({
 		},
 		projectId: {
 			type: "string",
-			description: "目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填；跨项目/纯 OPS 任务可派往默认通用与运维项目。"
+			description: "目标已启用项目 ID（p: 短 ID 或完整 ID）。新建工单或路由 workflow 时必填；归属不明确时先向用户确认。"
 		},
 		repositoryIds: {
 			type: "array",
@@ -4940,7 +4940,7 @@ const dispatch_ticket = defineTool({
 			const body = (args.message ?? args.description ?? "").trim();
 			if (!body) throw new Error("路由项目工作流必须提供 message 或 description");
 			const project = await db.project.findById(refs.resolve("p", args.projectId.trim()));
-			if (!project) throw new Error("项目不存在");
+			if (!project || project.isDefault) throw new Error("项目不存在");
 			if (!project.enabled) throw new Error("项目未启用，不能路由工作流");
 			const rawThreadId = args.threadId?.trim() || args.threadIds?.[0]?.trim();
 			const threadId = rawThreadId ? refs.resolve("th", rawThreadId) : void 0;
@@ -5046,7 +5046,7 @@ const dispatch_ticket = defineTool({
 			triggerId: args.triggerId?.trim() || void 0
 		});
 		const project = await db.project.findById(projectId);
-		if (!project) throw new Error("项目不存在");
+		if (!project || project.isDefault) throw new Error("项目不存在");
 		if (!project.enabled) throw new Error("项目未启用，不能派单");
 		const selectedRepos = await resolveProjectRepositories(projectId, args.repositoryIds);
 		const uniqueDepends = await validateDependsOn(args.dependsOn);

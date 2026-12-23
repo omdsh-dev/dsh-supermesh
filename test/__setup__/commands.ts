@@ -94,7 +94,7 @@ export const openSupermeshOrchestratorSession: BrowserCommand<[], { sessionId: s
   return { sessionId: result.sessionId, panelSessionId: panel.orchestratorSessionId, errors: session.errors() }
 }
 
-export const openSupermeshManagerSessionMenu: BrowserCommand<[], { menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }> = async (context) => {
+export const openSupermeshManagerSessionMenu: BrowserCommand<[string, string], { menuItems: string[], sessionId: string, panelSessionId: string | null, errors: string[] }> = async (context, projectId, name) => {
   const session = sessions.get(context.sessionId)
   const page = session?.page
   if (!session || !page)
@@ -114,9 +114,9 @@ export const openSupermeshManagerSessionMenu: BrowserCommand<[], { menuItems: st
   const items = menu.getByRole('menuitem')
   await items.first().waitFor({ state: 'visible' })
   const menuItems = (await items.allTextContents()).map(text => text.trim())
-  const target = menu.getByRole('menuitem', { name: '通用与运维', exact: true })
+  const target = menu.getByRole('menuitem', { name, exact: true })
   await target.waitFor({ state: 'visible' })
-  const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/supermesh/project/default_ops/session' && response.request().method() === 'PUT')
+  const created = page.waitForResponse(response => new URL(response.url()).pathname === `/api/supermesh/project/${encodeURIComponent(projectId)}/session` && response.request().method() === 'PUT')
   await target.click()
   const response = await created
   if (response.status() !== 200)

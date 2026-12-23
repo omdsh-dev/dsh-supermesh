@@ -16,9 +16,7 @@ import { formatQqResultFallbackText, formatQqResultMarkdown } from '@/channel/ch
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { migrations } from '@/database/migrations'
-import { DEFAULT_PROJECT_ID } from '@/database/models/project'
 import { rasterizeSvgToPng, renderCompositeSummaryImage, renderMermaidToSvg } from '@/service/deliverable-render'
-import { project } from '@/service/project'
 import { repository } from '@/service/repository'
 import { ticketIssues } from '@/service/ticket-issues'
 import { chatUploadUrlFromPath, extractImagePathsFromText, ticketMedia } from '@/service/ticket-media'
@@ -122,15 +120,8 @@ describe('工单重构迁移回填与单源事实', () => {
   })
 })
 
-describe('默认项目、默认本地仓与显式挂仓规则', () => {
-  it('ensureDefault 创建默认通用/OPS 项目并自动初始化本地 Git 仓，空项目也能自动补齐本地仓', async () => {
-    const defaultProj = await project.ensureDefault()
-    expect(defaultProj.id).toBe(DEFAULT_PROJECT_ID)
-    expect(defaultProj.isDefault).toBe(1)
-    const defaultRepos = await db.repository.listByProject(DEFAULT_PROJECT_ID)
-    expect(defaultRepos.length).toBeGreaterThanOrEqual(1)
-    expect(existsSync(join(defaultRepos[0]!.directory, '.git'))).toBe(true)
-
+describe('按需初始化本地仓与显式挂仓规则', () => {
+  it('为空项目按需补齐本地 Git 仓，重复调用复用已有仓库', async () => {
     const suffix = randomUUID().slice(0, 6)
     const emptyProjId = `proj-empty-${suffix}`
     createdProjectIds.push(emptyProjId)
@@ -306,7 +297,7 @@ describe('离线 Mermaid 渲染、合成汇总图与全渠道图片呈现', () =
     const composed = await renderCompositeSummaryImage({
       ticketId: 'T-COMP-1',
       title: '多图合成验收卡片',
-      projectName: '默认通用 / OPS',
+      projectName: '订单中心',
       deliveryMode: 'task',
       headline: '已完成排查并输出对比图',
       highlights: ['定位到慢查询索引缺失', '已验证修复方案'],
@@ -323,7 +314,7 @@ describe('离线 Mermaid 渲染、合成汇总图与全渠道图片呈现', () =
     const taskCardData: ChatResultCardData = {
       ticketId: 'T-TASK-1',
       title: '生产集群磁盘扩容巡检',
-      projectName: '默认通用 / OPS',
+      projectName: '生产集群',
       status: 'done',
       deliveryMode: 'task',
       summary: '已完成三台节点巡检，清理了 42GB 过期日志，水位降至 48%。',

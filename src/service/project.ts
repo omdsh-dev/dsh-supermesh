@@ -93,12 +93,6 @@ export const project = defineService({
       }
     }))
   },
-  async ensureDefault(signal?: AbortSignal): Promise<Selectable<DB['project']>> {
-    const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
-    const defaultProject = await db.project.ensureDefault()
-    await repository.ensureDefaultWorkspace(defaultProject.id, combined)
-    return defaultProject
-  },
   async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean, uiVideoDemo?: boolean | null }): Promise<Selectable<DB['project']>> {
     const name = input.name.trim()
     if (!name || name.length > 200)
@@ -128,9 +122,6 @@ export const project = defineService({
     return updated
   },
   async remove(id: string): Promise<boolean> {
-    const current = await db.project.findById(id)
-    if (current?.isDefault)
-      throw new Error('cannot_delete_default_project')
     return db.project.remove(id)
   },
   async addRepository(remoteUrl: string, name?: string, signal?: AbortSignal): Promise<{ project: Selectable<DB['project']>, repository: Selectable<DB['repository']>, workspaceId: string | null }> {
@@ -172,7 +163,6 @@ function isIgnoredWorkspacePath(candidate: string): boolean {
 
 async function synchronize(): Promise<Selectable<DB['project']>[]> {
   factsCache.clear()
-  await project.ensureDefault(controller.signal).catch(() => undefined)
   const registry = getServerContext<Context>(server).workspaceRegistry
   const gitlabHost = await gitlabChannelHost()
   await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost)

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Filters as FilterValues } from '@/client/pages/trigger/model'
-import { Button, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { channelFilterItems } from '@/client/config/channels'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -39,10 +39,7 @@ export function Filters(): ReactNode {
           )}
         />
       ))}
-      <label className="flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs text-(--dsw-alias-label-secondary)">
-        <input type="checkbox" checked={filters.mentionedOnly} onChange={event => setTriggerFilters({ mentionedOnly: event.currentTarget.checked })} className="accent-(--dsw-alias-state-business-primary)" />
-        {t('triggerMentionedOnly')}
-      </label>
+      <Checkbox label={t('triggerMentionedOnly')} checked={filters.mentionedOnly} onChange={mentionedOnly => setTriggerFilters({ mentionedOnly })} className="h-8 whitespace-nowrap text-xs" />
     </div>
   )
 }

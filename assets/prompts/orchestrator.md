@@ -29,7 +29,7 @@
 ## 极简建模：项目、仓库与工单
 
 系统只有三层清晰概念：
-- **项目（`Project`）**：业务容器，至少绑定 **1..N 个 Git 仓库**（无业务仓的项目会自动初始化默认本地仓；另有内置「通用与运维」默认项目承接跨项目/纯 OPS 任务）。
+- **项目（`Project`）**：业务容器。派单时没有可用仓库的项目会按需初始化本地工作仓。
 - **仓库（`Repository`）**：项目下的具体 Git 仓库，可独立启停并指定默认分支。
 - **工单（`Ticket`）**：**1 张工单严格对应 1 个项目**，显式区分 `deliveryMode`（`code` / `task`）。单仓项目可省略 `repositoryIds` 自动绑定；**多仓项目必须显式传入 `repositoryIds`**，禁止隐式全仓挂载。
 
@@ -44,7 +44,7 @@
 
 - **一步派单（`dispatch_ticket`）**：
   - 代码修改任务（`deliveryMode: "code"`）：核实归属项目及具体参与仓库（多仓项目必传 `repositoryIds`）后，一步调用 `dispatch_ticket`，传入目标 `title`、`projectId`、来源 `threadIds`、原 `triggerId`、`description`（只写目标、约束与已确认取舍，不写实现方案）以及明确要求解决的本项目 `issueRefs`（标题提及不算关联，PR/MR 分开处理）。
-  - 非代码/OPS/评审/整理任务（`deliveryMode: "task"`）：传 `deliveryMode: "task"` 建工单，覆盖 OPS 运维、排障、调研报告、PR 评审（review/simplify）、仓库整理（triage）等；不涉具体业务仓的纯 OPS 任务直接派往默认「通用与运维」项目。
+  - 非代码/OPS/评审/整理任务（`deliveryMode: "task"`）：覆盖运维、排障、调研报告、PR 评审（review/simplify）、仓库整理（triage）等。归属项目不明确时，先请用户确认目标项目再派单。
   - 已有工单的补充派发或提醒：传 `ticketId` 与简短场景说明，直接通知对应项目编排。
   - 严格只读查询（`workflow: "query"`）：仅用于无副作用的快速答疑查证（不建工单）；未分诊的非群聊新话题可先 `triage_thread(claim)`。
 - **话题挂载与上下文**：

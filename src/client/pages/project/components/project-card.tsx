@@ -151,7 +151,6 @@ export function ProjectCard({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="m-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</h3>
-              {Boolean(project.isDefault) && <Tag tone="info">{t('projectDefaultBadge')}</Tag>}
               <Tag tone="quiet">{project.repositories.length}</Tag>
               {agentName && <Tag tone="outline">{agentName}</Tag>}
               {project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
@@ -213,18 +212,16 @@ export function ProjectCard({
             <Button type="button" size="sm" variant="ghost" onClick={() => onEditProject(project)}>
               {t('commonEdit')}
             </Button>
-            {!project.isDefault && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="text-(--dsw-alias-state-error-primary)"
-                disabled={project.repositories.length > 0 || membership.isPending}
-                onClick={() => setDeleteProjectOpen(true)}
-              >
-                {t('commonDelete')}
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-(--dsw-alias-state-error-primary)"
+              disabled={project.repositories.length > 0 || membership.isPending}
+              onClick={() => setDeleteProjectOpen(true)}
+            >
+              {t('commonDelete')}
+            </Button>
             <Switch
               checked={Boolean(project.enabled)}
               disabled={toggleProject.isPending}
@@ -270,7 +267,6 @@ export function ProjectCard({
                       <div className="flex flex-wrap items-center gap-2">
                         <GitBranchIcon width={14} height={14} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
                         <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{repo.name}</span>
-                        {repository && Boolean(project.isDefault) && <Tag tone="info" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectDefaultBadge')}</Tag>}
                         {repository && project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
                           <Tag tone={project.uiVideoDemo ? 'info' : 'neutral'} className="px-1.5! py-0! text-[10px]! leading-4!">
                             {t(project.uiVideoDemo ? 'projectUiVideoDemoBadgeOn' : 'projectUiVideoDemoBadgeOff')}

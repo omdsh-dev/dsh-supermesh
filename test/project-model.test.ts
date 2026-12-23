@@ -26,6 +26,17 @@ describe('仓库分组', () => {
   const now = '2026-12-21'
   const workspace = { id: 'r', projectId: 'solo', workspaceId: 'w', name: 'API', directory: '/api', remoteUrl: null }
 
+  it('旧内置项目退出可选列表，保留历史会话及仓库，不隐藏同名自建项目', async () => {
+    await model.createProject({ id: 'default_ops', name: '通用与运维', isDefault: 1, orchestratorSessionId: 'legacy-session' })
+    await repositories.upsertWorkspace({ ...workspace, projectId: 'default_ops' }, now)
+    await model.createProject({ id: 'custom', name: '通用与运维', isGroup: 1 })
+    expect((await model.listVisible()).map(row => row.id)).toEqual(['custom'])
+    expect((await model.listVisible(true)).map(row => row.id)).toEqual(['custom'])
+    expect((await model.listEnabled()).map(row => row.id)).toEqual(['custom'])
+    expect(await model.findBySession('legacy-session')).toMatchObject({ id: 'default_ops' })
+    expect(await repositories.listByProject('default_ops')).toMatchObject([{ id: 'r' }])
+  })
+
   it('追加分组、同步、逐组移出，保留工单、会话和原独立项目', async () => {
     await model.createProject({ id: 'solo', name: 'Renamed', orchestratorSessionId: 'session' })
     await model.createProject({ id: 'a', name: 'A', isGroup: 1 })
