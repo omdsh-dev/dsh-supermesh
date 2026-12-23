@@ -266,7 +266,7 @@ export function ReadyResultsCard({
                                 variant="primary"
                                 onClick={() => openResult(item.ticketId)}
                               >
-                                {t(isTask ? 'actionCenterViewResult' : 'actionCenterViewResultAndMerge')}
+                                {t('actionCenterViewResult')}
                               </Button>
                               {hasMergeableRepos
                                 ? (
@@ -385,7 +385,7 @@ export function ReadyResultsCard({
                             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)">
                               <span>{feedback.text}</span>
                               <Button size="sm" variant="outline" onClick={() => openResult(item.ticketId)}>
-                                {t('actionCenterViewResultAndMerge')}
+                                {t('actionCenterViewResult')}
                               </Button>
                             </div>
                           )}

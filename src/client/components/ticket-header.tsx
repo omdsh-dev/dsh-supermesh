@@ -1,9 +1,9 @@
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketidResponse } from '@/client/apis/index.type'
 import { Button, IconChevronDownOutlineRegular, Menu, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useState } from 'react'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
+import { useTicketSessions } from '@/client/hooks/use-ticket-sessions'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { TICKET_DELIVERY_MODE_META, TICKET_STATUS_META } from '@/client/pages/ticket/model'
@@ -32,8 +32,9 @@ export function TicketHeader({ ticketId, ticket, pr, sessionId, badges, children
   const ctx = useDshContext()
   const status = TICKET_STATUS_META[ticket.status]
   const [open, setOpen] = useState(false)
-  const items: TicketAction[] = sessionId
-    ? [{ id: 'session', label: t('overviewOpenSession'), run: () => ctx.uiWorkspace.openSession(sessionId as SessionId) }, ...actions]
+  const availableSession = useTicketSessions().get(sessionId ?? '')
+  const items: TicketAction[] = availableSession
+    ? [{ id: 'session', label: t('overviewOpenSession'), run: () => ctx.uiWorkspace.openSession(availableSession) }, ...actions]
     : actions
   return (
     <header className="flex min-w-0 flex-col gap-2">

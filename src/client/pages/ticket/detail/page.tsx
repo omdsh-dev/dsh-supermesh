@@ -23,7 +23,6 @@ import { PendingAskPanel } from '@/client/pages/ticket/detail/components/pending
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Repositories } from '@/client/pages/ticket/detail/components/repositories'
 import { Section } from '@/client/pages/ticket/detail/components/section'
-import { TimelinePanel } from '@/client/pages/ticket/detail/components/timeline-panel'
 import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
@@ -203,7 +202,6 @@ export function TicketDetail(): ReactNode {
               {task.resultSummary?.trim()
                 ? <OverviewText key={`summary:${task.id}`} title={t('ticketDetailResultSummaryTitle')} text={task.resultSummary} labels={markdownLabels} />
                 : task.status === 'ready' && <Section title={t('ticketDetailResultSummaryTitle')}><Empty inline title={t('actionCenterNoSummary')} /></Section>}
-              {detail.timeline && <TimelinePanel key={task.id} ticketId={task.id} timeline={detail.timeline} closed={closed} />}
               <Contexts contexts={detail.contexts} labels={markdownLabels} />
               <Section title={t('ticketDependencies')}>
                 <Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear />

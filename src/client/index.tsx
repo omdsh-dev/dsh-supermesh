@@ -15,6 +15,7 @@ import { client } from '@/client/client'
 import { AgentIcon, GitForkIcon, Layers2Icon, ReceptionIcon, SupermeshIcon } from '@/client/components/icons'
 import { PluginContext } from '@/client/config/context'
 import { keys } from '@/client/config/query-keys'
+import { TicketSessionsProvider } from '@/client/hooks/use-ticket-sessions'
 import { dicts } from '@/client/locale'
 import { Panel as SupermeshPanel } from '@/client/panel'
 import { isSupermeshDeepLinkHash } from '@/client/router/hash'
@@ -93,7 +94,9 @@ export function apply(ctx: ClientContext): void {
           actions: props.actions,
         }}
         >
-          <SupermeshPanel />
+          <TicketSessionsProvider useSessions={props.useSessions} useWorkspaces={props.useWorkspaces}>
+            <SupermeshPanel />
+          </TicketSessionsProvider>
         </PluginContext.Provider>
       </QueryClientProvider>
     ),

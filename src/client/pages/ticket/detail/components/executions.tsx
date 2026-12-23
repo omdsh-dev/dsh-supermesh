@@ -1,10 +1,10 @@
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketidResponse } from '@/client/apis/index.type'
 import type { DshSupermeshKey } from '@/client/locale'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Empty } from '@/client/components/empty'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
+import { useTicketSessions } from '@/client/hooks/use-ticket-sessions'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 
@@ -28,6 +28,7 @@ const OUTCOME: Record<NonNullable<Execution['endedReason'] | Execution['reportSt
 export function Executions({ executions }: { executions: Execution[] }): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
+  const sessions = useTicketSessions()
   return (
     <Section title={t('ticketDetailExecutionsTitle')} meta={executions.length > 0 && <span className="text-xs font-normal text-(--dsw-alias-label-secondary)">{executions.length}</span>}>
       {!executions.length
@@ -36,6 +37,7 @@ export function Executions({ executions }: { executions: Execution[] }): ReactNo
             <ol className="m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0">
               {[...executions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((exec) => {
                 const start = exec.startedAt ?? exec.createdAt
+                const sessionId = sessions.get(exec.id)
                 const state = exec.endedReason ? OUTCOME[exec.endedReason] : STATUS[exec.status]
                 const report = exec.reportState ? OUTCOME[exec.reportState] : null
                 const failed = exec.reportState === 'failed' || exec.endedReason === 'failed'
@@ -59,7 +61,7 @@ export function Executions({ executions }: { executions: Execution[] }): ReactNo
                           )}
                         </span>
                       </div>
-                      <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(exec.id as SessionId)}>{t('overviewOpenSession')}</Button>
+                      {sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(sessionId)}>{t('overviewOpenSession')}</Button>}
                     </div>
                     <details className="text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]">
                       <summary className="w-fit cursor-pointer hover:text-(--dsw-alias-label-primary)">{t('ticketTechnicalDetails')}</summary>

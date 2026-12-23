@@ -1,14 +1,13 @@
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketResponse } from '@/client/apis/index.type'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { GitBranchIcon } from '@/client/components/icons'
 import { channelMeta } from '@/client/config/channels'
-import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { TicketLastProgress } from '@/client/pages/ticket/components/last-progress'
-import { formatTicketDuration, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
+import { TicketActions } from '@/client/pages/ticket/components/ticket-actions'
+import { formatTicketDuration, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 type TicketItem = GetApiSupermeshTicketResponse['data'][number]
@@ -17,18 +16,14 @@ const MAX_REPO_CHIPS = 3
 
 export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt: string | null }): ReactNode {
   const { t } = useTranslation()
-  const ctx = useDshContext()
-  const { openTicket, openResult } = useActions()
+  const { openTicket } = useActions()
   const title = sanitizeChatTitle(task.title, task.title)
   const isReady = task.status === 'ready'
-  const isDone = task.status === 'done'
   const hasMergeError = task.repositories.some(repo => Boolean(repo.mergeError))
   const lifecycleBadge = inactiveRunningBadge(task)
   const needsAttention = Boolean(task.prepareError || hasMergeError || lifecycleBadge?.tone === 'danger')
   const needsHumanAttention = Boolean(task.needsHuman || lifecycleBadge?.tone === 'warning')
   const duration = formatTicketDuration(task, refreshedAt)
-  const sessionId = task.latestWorkerId ?? task.activeSessionId
-  const prUrl = ticketPrimaryPrUrl(task.repositories)
   const deliveryMeta = TICKET_DELIVERY_MODE_META[task.deliveryMode]
   const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport)
   const ChannelIcon = channelMeta(task.channelId).icon
@@ -45,13 +40,6 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
       : task.status === 'running'
         ? 'border-l-2 border-l-(--dsw-alias-state-business-primary)'
         : ''
-
-  const handlePrimaryClick = (): void => {
-    if (isReady)
-      openResult(task.id)
-    else
-      openTicket(task.id)
-  }
 
   return (
     <article
@@ -79,7 +67,7 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
       <h4 className="m-0 min-w-0">
         <button
           type="button"
-          onClick={handlePrimaryClick}
+          onClick={() => openTicket(task.id)}
           className="line-clamp-2 w-fit max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) underline-offset-2 outline-none [overflow-wrap:anywhere] hover:text-(--dsw-alias-state-business-primary) hover:underline focus-visible:text-(--dsw-alias-state-business-primary) focus-visible:underline"
         >
           {title}
@@ -123,41 +111,7 @@ export function BoardCard({ task, refreshedAt }: { task: TicketItem, refreshedAt
           <ChannelIcon width={12} height={12} className="shrink-0" />
           <span className="truncate">{task.channelName ?? task.channelId}</span>
         </span>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {prUrl && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6! px-1.5! text-[11px]!"
-              onClick={() => window.open(prUrl, '_blank', 'noopener,noreferrer')}
-            >
-              {t('overviewOpenPr')}
-            </Button>
-          )}
-          {sessionId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6! px-1.5! text-[11px]!"
-              onClick={() => ctx.uiWorkspace.openSession(sessionId as SessionId)}
-            >
-              {t('overviewOpenSession')}
-            </Button>
-          )}
-          {isReady && (
-            <Button size="sm" variant="primary" className="h-6! px-2! text-[11px]!" onClick={() => openResult(task.id)}>
-              {t('ticketBoardOpenResult')}
-            </Button>
-          )}
-          {isDone && (
-            <Button size="sm" variant="ghost" className="h-6! px-1.5! text-[11px]!" onClick={() => openResult(task.id)}>
-              {t('ticketBoardOpenResult')}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" className="h-6! px-1.5! text-[11px]!" onClick={() => openTicket(task.id)}>
-            {t('ticketBoardOpenDetail')}
-          </Button>
-        </div>
+        <TicketActions task={task} board />
       </div>
     </article>
   )

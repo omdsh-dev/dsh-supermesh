@@ -1,13 +1,12 @@
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketResponse } from '@/client/apis/index.type'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { GitBranchIcon, TasksIcon } from '@/client/components/icons'
-import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { TicketLastProgress } from '@/client/pages/ticket/components/last-progress'
-import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META, ticketPrimaryPrUrl } from '@/client/pages/ticket/model'
+import { TicketActions } from '@/client/pages/ticket/components/ticket-actions'
+import { formatTicketDuration, formatTicketTriggerSource, inactiveRunningBadge, pickLatestReportHighlight, TICKET_DELIVERY_MODE_META, TICKET_STATUS_META } from '@/client/pages/ticket/model'
 import { sanitizeChatTitle } from '@/utils/display'
 
 const MAX_REPO_CHIPS = 4
@@ -19,29 +18,17 @@ export function Row({ task, refreshedAt, className = '', queue }: {
   queue?: GetApiSupermeshTicketResponse['queue']
 }): ReactNode {
   const { t } = useTranslation()
-  const { openTicket, openResult } = useActions()
-  const ctx = useDshContext()
+  const { openTicket } = useActions()
   const statusMeta = TICKET_STATUS_META[task.status]
   const deliveryMeta = TICKET_DELIVERY_MODE_META[task.deliveryMode]
-  const sessionId = task.latestWorkerId ?? task.activeSessionId
-  const prUrl = ticketPrimaryPrUrl(task.repositories)
   const source = formatTicketTriggerSource(task, t)
   const title = sanitizeChatTitle(task.title, task.title)
   const duration = formatTicketDuration(task, refreshedAt)
-  const isReady = task.status === 'ready'
-  const isDone = task.status === 'done'
   const hasMergeError = task.repositories.some(repo => Boolean(repo.mergeError))
   const lifecycleBadge = inactiveRunningBadge(task)
   const lastProgress = pickLatestReportHighlight(task.timeline?.latestReport)
   const visibleRepos = task.repositories.slice(0, MAX_REPO_CHIPS)
   const hiddenRepos = task.repositories.slice(MAX_REPO_CHIPS)
-
-  const handlePrimaryClick = (): void => {
-    if (isReady)
-      openResult(task.id)
-    else
-      openTicket(task.id)
-  }
 
   return (
     <li className={`flex flex-col gap-2.5 border-b border-(--dsw-alias-border-l3) px-4 py-3.5 transition-colors last:border-b-0 hover:bg-(--dsw-alias-bg-layer-2)/30 ${className}`.trim()}>
@@ -53,7 +40,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
               <span className="shrink-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary)">{task.id}</span>
               <button
                 type="button"
-                onClick={handlePrimaryClick}
+                onClick={() => openTicket(task.id)}
                 className="min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere] hover:text-(--dsw-alias-state-business-primary) focus-visible:underline"
               >
                 {title}
@@ -129,24 +116,7 @@ export function Row({ task, refreshedAt, className = '', queue }: {
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-6 @min-[760px]:pl-0">
-          {prUrl && <Button size="sm" variant="outline" onClick={() => window.open(prUrl, '_blank', 'noopener,noreferrer')}>{t('overviewOpenPr')}</Button>}
-          {sessionId && <Button size="sm" variant="outline" onClick={() => ctx.uiWorkspace.openSession(sessionId as SessionId)}>{t('overviewOpenSession')}</Button>}
-          {isReady && (
-            <Button size="sm" variant="primary" onClick={() => openResult(task.id)}>{t('ticketBoardOpenResult')}</Button>
-          )}
-          {isDone && (
-            <Button size="sm" variant="outline" onClick={() => openResult(task.id)}>{t('ticketBoardOpenResult')}</Button>
-          )}
-          <Button
-            size="sm"
-            variant={isReady ? 'outline' : 'ghost'}
-            aria-label={`${t('overviewOpenDetails')} ${task.id}`}
-            onClick={() => openTicket(task.id)}
-          >
-            {t('overviewOpenDetails')}
-          </Button>
-        </div>
+        <TicketActions task={task} />
       </div>
 
       {lastProgress && (
