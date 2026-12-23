@@ -4,13 +4,14 @@ import type { GetApiSupermeshPendingResponse } from '@/client/apis/index.type'
 import type { ChangeRadarDimension, ChangeRadarStatus, DeliveryChangeOverview } from '@/service/deliverable.types'
 import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { postApiSupermeshTicketIdAccept, postApiSupermeshTicketIdMerge } from '@/client/apis'
 import { Empty } from '@/client/components/empty'
 import { GitBranchIcon } from '@/client/components/icons'
 import { keys } from '@/client/config/query-keys'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { COMPACT_CHIP, PrStatus } from '@/client/pages/ticket/detail/components/pr-status'
 import { TICKET_DELIVERY_MODE_META } from '@/client/pages/ticket/model'
 
 type ReadyResultItem = GetApiSupermeshPendingResponse['readyResults'][number]
@@ -57,13 +58,7 @@ function metricDeltaClass(tone: PreviewMetric['tone']): string {
   return 'text-(--dsw-alias-label-tertiary)'
 }
 
-const REPO_STATUS_META = {
-  pending: { label: 'resultPageRepoStatusPending', tone: 'quiet' },
-  ready: { label: 'resultPageRepoStatusReady', tone: 'warning' },
-  merged: { label: 'resultPageRepoStatusMerged', tone: 'success' },
-  closed: { label: 'resultPageRepoStatusClosed', tone: 'quiet' },
-  rejected: { label: 'resultPageRepoStatusRejected', tone: 'danger' },
-} as const
+const PREVIEW_TAG = 'h-5! max-w-full rounded-md! px-1.5! py-0! text-[11px]! leading-4! font-medium!'
 
 export function ReadyResultsCard({
   results,
@@ -79,7 +74,12 @@ export function ReadyResultsCard({
   const { openResult, openTicket } = useActions()
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null)
   const [feedbackByTicket, setFeedbackByTicket] = useState<Record<string, { tone: 'error' | 'warning', text: string }>>({})
-  const [imagePreview, setImagePreview] = useState<{ title: string, url: string } | null>(null)
+  const [gallery, setGallery] = useState<{ images: { title: string, url: string }[], index: number } | null>(null)
+  const imagePreview = gallery?.images[gallery.index]
+  const swipeStart = useRef<{ x: number, y: number } | null>(null)
+  function stepImage(delta: number): void {
+    setGallery(current => current && { ...current, index: Math.max(0, Math.min(current.images.length - 1, current.index + delta)) })
+  }
 
   const mergeAll = useMutation({
     mutationFn: (ticketId: string) => postApiSupermeshTicketIdMerge({ id: encodeURIComponent(ticketId) }, {}),
@@ -200,6 +200,7 @@ export function ReadyResultsCard({
                       const busy = busyTicketId === item.ticketId && (mergeAll.isPending || acceptTicket.isPending)
                       const isTask = item.deliveryMode === 'task'
                       const deliveryMeta = TICKET_DELIVERY_MODE_META[item.deliveryMode]
+                      const projectLabel = [item.projectName?.trim(), deliveryMeta && t(deliveryMeta.label)].filter(Boolean).join(' / ')
                       const hasMergeableRepos = !isTask && item.repositories.some(repo => repo.status !== 'merged' && repo.status !== 'closed')
                       const feedback = feedbackByTicket[item.ticketId]
                       const deliverables: ReadyResultDeliverables | null = item.deliverables
@@ -208,7 +209,6 @@ export function ReadyResultsCard({
                       const previewThumbnails = (deliverables?.thumbnails ?? [])
                         .map(thumb => ({ title: thumb.title, url: safePreviewUrl(thumb.url) }))
                         .filter((thumb): thumb is { title: string, url: string } => Boolean(thumb.url))
-                        .slice(0, 3)
                       const previewMetrics = (deliverables?.metrics ?? [])
                         .filter(metric => metric.label.trim() && metric.value.trim())
                         .slice(0, 3)
@@ -220,175 +220,116 @@ export function ReadyResultsCard({
                         : fallbackSummary && fallbackSummary !== title
                           ? fallbackSummary
                           : null
-                      const hasDuplicateProjectTag = item.repositories.some(repo =>
-                        repo.repositoryName.trim().toLocaleLowerCase() === item.projectName.trim().toLocaleLowerCase(),
-                      )
 
                       return (
-                        <li key={item.ticketId} className="flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4">
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{item.ticketId}</span>
-                                {!hasDuplicateProjectTag && <Tag tone="outline">{item.projectName}</Tag>}
-                                <Tag tone={deliveryMeta.tone}>{t(deliveryMeta.label)}</Tag>
-                                {item.repositories.map((repo) => {
-                                  const statusMeta = REPO_STATUS_META[repo.status]
-                                  const isNoChanges = repo.status === 'closed' && repo.mergeMethod === 'no_changes'
-                                  return (
-                                    <span
-                                      key={repo.repositoryId}
-                                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs"
-                                    >
-                                      <GitBranchIcon width={12} height={12} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
-                                      <span className="truncate font-medium text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
-                                      {repo.branch && (
-                                        <span className="hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline">
-                                          {repo.branch}
-                                        </span>
-                                      )}
-                                      <Tag tone={repo.mergeError ? 'danger' : statusMeta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
-                                        {t(repo.mergeError ? 'ticketBoardMergeErrorBadge' : isNoChanges ? 'resultPageRepoNoChanges' : statusMeta.label)}
-                                      </Tag>
-                                    </span>
-                                  )
-                                })}
-                                {item.hasMergeError && <Tag tone="danger">{t('ticketBoardMergeErrorBadge')}</Tag>}
-                              </div>
-                              <h3 className="m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                                {item.title}
-                              </h3>
+                        <li key={item.ticketId} className="@container flex min-w-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4">
+                          <div className="flex min-w-0 flex-col gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-(--dsw-alias-label-tertiary)">
+                              <span className="font-mono">{item.ticketId}</span>
+                              {projectLabel && <span className="min-w-0 truncate" title={projectLabel}>{projectLabel}</span>}
                             </div>
-                            <div className="flex shrink-0 flex-wrap items-center gap-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                onClick={() => openResult(item.ticketId)}
-                              >
-                                {t('actionCenterViewResult')}
-                              </Button>
-                              {hasMergeableRepos
-                                ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={busy}
-                                      onClick={() => void handleQuickMerge(item.ticketId)}
-                                    >
-                                      {t(busy ? 'actionCenterQuickMerging' : 'actionCenterQuickMerge')}
-                                    </Button>
-                                  )
+                            <h3 className="m-0 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                              <button type="button" title={t('actionCenterOpenTicket')} onClick={() => openTicket(item.ticketId)} className="max-w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-inherit [overflow-wrap:anywhere] hover:underline">{item.title}</button>
+                            </h3>
+                            {summary && <p className="m-0 line-clamp-2 whitespace-pre-wrap text-[13px] leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]">{summary}</p>}
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden">
+                              {item.repositories.map(repo => repo.prUrl && /^https?:\/\//i.test(repo.prUrl) && URL.canParse(repo.prUrl)
+                                ? <PrStatus key={repo.repositoryId} prSummary={repo} compact />
                                 : (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={busy}
-                                      onClick={() => void handleQuickAccept(item.ticketId)}
-                                    >
-                                      {t(busy ? 'actionCenterQuickAccepting' : 'actionCenterQuickAccept')}
-                                    </Button>
-                                  )}
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => openTicket(item.ticketId)}
-                              >
-                                {t('actionCenterOpenTicket')}
-                              </Button>
+                                    <span key={repo.repositoryId} className={COMPACT_CHIP} title={repo.branch || repo.repositoryName}>
+                                      <GitBranchIcon width={12} height={12} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
+                                      <span className="truncate">{repo.repositoryName}</span>
+                                    </span>
+                                  ))}
+                              {item.hasMergeError && <Tag tone="danger" className={PREVIEW_TAG}>{t('ticketBoardMergeErrorBadge')}</Tag>}
                             </div>
                           </div>
-
-                          {deliverables
-                            ? (
-                                <div className="flex flex-col gap-2.5">
-                                  {summary && (
-                                    <p className="m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-                                      {summary}
-                                    </p>
-                                  )}
-
-                                  {(previewRadar.length > 0 || changedModuleCount > 0) && (
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {previewRadar.map((dim, index) => {
-                                        const meta = RADAR_PREVIEW_META[dim.status]
-                                        return (
-                                          <span key={`${index}:${dim.key}:${dim.label}`} title={dim.detail}>
-                                            <Tag tone={meta.tone} className="px-1.5! py-0! text-[10px]! leading-4!">
-                                              {`${dim.label} · ${t(meta.label)}`}
-                                            </Tag>
-                                          </span>
-                                        )
-                                      })}
-                                      {changedModuleCount > 0 && (
-                                        <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">
-                                          {t('actionCenterChangedModulesCount', { count: changedModuleCount })}
+                          {deliverables && (
+                            <div className="flex min-w-0 flex-col gap-2.5">
+                              {(previewRadar.length > 0 || changedModuleCount > 0) && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {previewRadar.map((dim, index) => {
+                                    const meta = RADAR_PREVIEW_META[dim.status]
+                                    return (
+                                      <span key={`${index}:${dim.key}:${dim.label}`} title={dim.detail} className="flex min-w-0 max-w-full">
+                                        <Tag tone={meta.tone} className={PREVIEW_TAG}>
+                                          {`${dim.label} · ${t(meta.label)}`}
                                         </Tag>
-                                      )}
-                                    </div>
+                                      </span>
+                                    )
+                                  })}
+                                  {changedModuleCount > 0 && (
+                                    <Tag tone="neutral" className={PREVIEW_TAG}>
+                                      {t('actionCenterChangedModulesCount', { count: changedModuleCount })}
+                                    </Tag>
                                   )}
-
-                                  {previewMetrics.length > 0 && (
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {previewMetrics.map((metric, index) => (
-                                        <span
-                                          key={`${index}:${metric.label}`}
-                                          className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-xs"
-                                        >
-                                          <span className="min-w-0 truncate text-(--dsw-alias-label-secondary)" title={metric.label}>{`${metric.label}:`}</span>
-                                          <span className="min-w-0 truncate font-semibold tabular-nums text-(--dsw-alias-label-primary)" title={metric.value}>{metric.value}</span>
-                                          {metric.delta && (
-                                            <span className={`shrink-0 tabular-nums ${metricDeltaClass(metric.tone)}`}>
-                                              {`(${metric.delta})`}
-                                            </span>
-                                          )}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {previewThumbnails.length > 0 && (
-                                    <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-                                      {previewThumbnails.map((thumb, index) => (
-                                        <button
-                                          key={`${index}:${thumb.url}`}
-                                          type="button"
-                                          onClick={() => setImagePreview({ title: thumb.title, url: thumb.url })}
-                                          className="group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)"
-                                        >
-                                          <img
-                                            src={thumb.url}
-                                            alt={thumb.title}
-                                            loading="lazy"
-                                            className="h-full w-full object-cover"
-                                          />
-                                          <span className="absolute inset-x-0 bottom-0 truncate border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/90 px-1.5 py-0.5 text-left text-[10px] leading-4 text-(--dsw-alias-label-primary)">
-                                            {thumb.title}
-                                          </span>
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
-
                                 </div>
-                              )
-                            : (
-                                <p className="m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">
-                                  {summary || t('actionCenterNoSummary')}
-                                </p>
                               )}
 
-                          {feedback && (
-                            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)">
-                              <span>{feedback.text}</span>
-                              <Button size="sm" variant="outline" onClick={() => openResult(item.ticketId)}>
-                                {t('actionCenterViewResult')}
-                              </Button>
+                              {previewMetrics.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {previewMetrics.map((metric, index) => (
+                                    <span
+                                      key={`${index}:${metric.label}`}
+                                      className={COMPACT_CHIP}
+                                    >
+                                      <span className="min-w-0 truncate text-(--dsw-alias-label-secondary)" title={metric.label}>{`${metric.label}:`}</span>
+                                      <span className="min-w-0 truncate font-semibold tabular-nums text-(--dsw-alias-label-primary)" title={metric.value}>{metric.value}</span>
+                                      {metric.delta && (
+                                        <span className={`shrink-0 tabular-nums ${metricDeltaClass(metric.tone)}`}>
+                                          {`(${metric.delta})`}
+                                        </span>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              {previewThumbnails.length > 0 && (
+                                <div className="flex min-w-0 snap-x snap-proximity items-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+                                  {previewThumbnails.map((thumb, index) => (
+                                    <button
+                                      key={`${index}:${thumb.url}`}
+                                      type="button"
+                                      onClick={() => setGallery({ images: previewThumbnails, index })}
+                                      className="group relative aspect-[8/5] w-44 max-w-full shrink-0 snap-start cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)"
+                                    >
+                                      <img
+                                        src={thumb.url}
+                                        alt={thumb.title}
+                                        loading="lazy"
+                                        className="h-full w-full object-cover"
+                                      />
+                                      <span className="absolute inset-x-0 bottom-0 truncate border-t border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)/90 px-1.5 py-0.5 text-left text-[10px] leading-4 text-(--dsw-alias-label-primary)">
+                                        {thumb.title}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
                             </div>
                           )}
+
+                          {feedback && (
+                            <div role="alert" className="rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary) [overflow-wrap:anywhere]">{feedback.text}</div>
+                          )}
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {hasMergeableRepos
+                              ? (
+                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickMerge(item.ticketId)}>
+                                    {t(busy ? 'actionCenterQuickMerging' : 'actionCenterQuickMerge')}
+                                  </Button>
+                                )
+                              : (
+                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleQuickAccept(item.ticketId)}>
+                                    {t(busy ? 'actionCenterQuickAccepting' : 'actionCenterQuickAccept')}
+                                  </Button>
+                                )}
+                            <Button type="button" size="sm" variant="primary" onClick={() => openResult(item.ticketId)}>
+                              {t('actionCenterViewResult')}
+                            </Button>
+                          </div>
                         </li>
                       )
                     })}
@@ -397,20 +338,44 @@ export function ReadyResultsCard({
       </div>
       <Modal
         open={Boolean(imagePreview)}
-        onClose={() => setImagePreview(null)}
+        onClose={() => setGallery(null)}
         title={imagePreview?.title ?? ''}
         closeLabel={t('resultPageCloseLightbox')}
         className="w-[min(92vw,1080px)]! max-w-5xl!"
-        footer={imagePreview && (
-          <div className="flex w-full justify-end">
-            <Button type="button" size="sm" variant="outline" onClick={() => setImagePreview(null)}>
+        footer={gallery && (
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {gallery.images.length > 1 && (
+              <div className="mr-auto flex items-center gap-2">
+                <Button type="button" size="sm" variant="ghost" disabled={gallery.index === 0} onClick={() => stepImage(-1)}>{t('previewPreviousImage')}</Button>
+                <span aria-live="polite" className="text-xs tabular-nums text-(--dsw-alias-label-secondary)">{`${gallery.index + 1} / ${gallery.images.length}`}</span>
+                <Button type="button" size="sm" variant="ghost" disabled={gallery.index === gallery.images.length - 1} onClick={() => stepImage(1)}>{t('previewNextImage')}</Button>
+              </div>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={() => setGallery(null)}>
               {t('resultPageCloseLightbox')}
             </Button>
           </div>
         )}
       >
         {imagePreview && (
-          <div className="flex items-center justify-center">
+          <div
+            className="flex touch-pan-y touch-pinch-zoom items-center justify-center"
+            onTouchStart={(event) => {
+              const touch = event.touches[0]
+              swipeStart.current = touch && event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null
+            }}
+            onTouchCancel={() => { swipeStart.current = null }}
+            onTouchEnd={(event) => {
+              const start = swipeStart.current
+              swipeStart.current = null
+              const touch = event.changedTouches[0]
+              if (!start || !touch || event.touches.length)
+                return
+              const dx = touch.clientX - start.x
+              if (Math.abs(dx) > Math.max(40, Math.abs(touch.clientY - start.y)))
+                stepImage(dx < 0 ? 1 : -1)
+            }}
+          >
             <img
               src={imagePreview.url}
               alt={imagePreview.title}

@@ -8890,6 +8890,8 @@ const dicts = {
 		resultPageZoomImage: "放大查看",
 		resultPageDownloadOriginal: "下载原图",
 		resultPageCloseLightbox: "关闭预览",
+		previewPreviousImage: "上一张",
+		previewNextImage: "下一张",
 		resultPageMermaidShowSource: "查看源码",
 		resultPageMermaidShowDiagram: "查看图示",
 		resultPageMermaidCopy: "复制源码",
@@ -10423,6 +10425,8 @@ const dicts = {
 		resultPageZoomImage: "Zoom",
 		resultPageDownloadOriginal: "Download original",
 		resultPageCloseLightbox: "Close preview",
+		previewPreviousImage: "Previous image",
+		previewNextImage: "Next image",
 		resultPageMermaidShowSource: "View source",
 		resultPageMermaidShowDiagram: "View diagram",
 		resultPageMermaidCopy: "Copy source",
@@ -74804,13 +74808,22 @@ function AskCard({ asks, loading, error }) {
 					const ChannelIcon = approval && channelMeta(approval.channelId).icon;
 					const channelLabel = approval && t(channelMeta(approval.channelId).label);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-						className: "flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4",
+						className: "@container flex min-w-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4 [overflow-wrap:anywhere]",
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center justify-between gap-2",
+								className: "flex min-w-0 flex-col gap-2",
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center gap-2",
+									className: "flex min-w-0 flex-wrap items-center gap-2",
 									children: [
+										message.ticketId && (message.ticketTitle ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
+											children: message.ticketId
+										}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+											type: "button",
+											className: "cursor-pointer border-0 bg-transparent p-0 font-mono text-xs text-(--dsw-alias-state-business-primary) hover:underline",
+											onClick: () => openTicket(message.ticketId),
+											children: message.ticketId
+										})),
 										isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 											tone: "info",
 											children: t("repoAddBadge")
@@ -74830,32 +74843,39 @@ function AskCard({ asks, loading, error }) {
 												height: 14
 											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: channelLabel })]
 										}),
-										message.projectName && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "outline",
+										message.projectName && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "min-w-0 truncate text-xs text-(--dsw-alias-label-tertiary)",
+											title: message.projectName,
 											children: message.projectName
 										}),
-										message.ticketId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+											dateTime: message.createdAt,
+											className: "ml-auto text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
+											children: new Date(message.createdAt).toLocaleString(void 0, {
+												month: "numeric",
+												day: "numeric",
+												hour: "2-digit",
+												minute: "2-digit"
+											})
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 											type: "button",
-											onClick: () => openTicket(message.ticketId),
-											className: "cursor-pointer border-0 bg-transparent p-0 text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline",
-											children: message.ticketTitle ? `${message.ticketId} · ${message.ticketTitle}` : message.ticketId
+											size: "sm",
+											variant: "ghost",
+											disabled: busy,
+											className: "h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)!",
+											onClick: () => void submitBody(message.id, { decision: "dismiss" }),
+											children: t("askDismissButton")
 										})
 									]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-										dateTime: message.createdAt,
-										className: "text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
-										children: new Date(message.createdAt).toLocaleString()
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								}), message.ticketId && message.ticketTitle && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+									className: "m-0 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 										type: "button",
-										size: "sm",
-										variant: "ghost",
-										disabled: busy,
-										className: "h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)! hover:text-(--dsw-alias-label-primary)!",
-										onClick: () => void submitBody(message.id, { decision: "dismiss" }),
-										children: t("askDismissButton")
-									})]
+										onClick: () => openTicket(message.ticketId),
+										className: "max-w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-inherit [overflow-wrap:anywhere] hover:underline",
+										children: message.ticketTitle
+									})
 								})]
 							}),
 							isRepoAdd && repoAction && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("dl", {
@@ -74927,68 +74947,11 @@ function AskCard({ asks, loading, error }) {
 								className: "m-0 whitespace-pre-wrap text-[13px] leading-5 text-(--dsw-alias-label-primary)",
 								children: message.message
 							}),
-							isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center gap-2",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									type: "button",
-									size: "sm",
-									variant: "primary",
-									disabled: busy,
-									onClick: () => void submitBody(message.id, {
-										decision: "approve",
-										answer: "批准"
-									}),
-									children: t("repoAddApproveButton")
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									type: "button",
-									size: "sm",
-									variant: "outline",
-									disabled: busy,
-									onClick: () => void submitBody(message.id, {
-										decision: "reject",
-										answer: "拒绝"
-									}),
-									children: t("repoAddRejectButton")
-								})]
-							}),
-							!isRepoAdd && approval && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center gap-2",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "primary",
-										disabled: busy,
-										onClick: () => void submitBody(message.id, {
-											decision: "approve",
-											answer: "允许建单"
-										}),
-										children: t("askApproveButton")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "outline",
-										disabled: busy,
-										onClick: () => void submitBody(message.id, {
-											decision: "reject",
-											answer: "忽略"
-										}),
-										children: t("askRejectButton")
-									}),
-									message.threadId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "ghost",
-										onClick: () => openThread(message.threadId),
-										children: t("askOpenTopic")
-									})
-								]
-							}),
-							!isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-								className: "flex flex-wrap items-center gap-2",
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+								className: "flex min-w-0 flex-wrap items-center justify-end gap-2",
 								onSubmit: (event) => {
 									event.preventDefault();
+									if (isRepoAdd || busy) return;
 									const form = event.currentTarget;
 									const text = String(new FormData(form).get("answer") ?? "").trim();
 									if (!text) return;
@@ -74996,30 +74959,53 @@ function AskCard({ asks, loading, error }) {
 										if (ok) form.reset();
 									});
 								},
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-										name: "answer",
-										required: true,
-										"aria-label": t("askInputLabel"),
-										placeholder: t("askInputLabel"),
-										disabled: busy,
-										className: "min-w-44 flex-1 !text-xs"
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "submit",
-										size: "sm",
-										variant: approval ? "outline" : "primary",
-										disabled: busy,
-										children: t("askSubmit")
-									}),
-									!approval && message.threadId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-										type: "button",
-										size: "sm",
-										variant: "outline",
-										onClick: () => openThread(message.threadId),
-										children: t("askOpenTopic")
-									})
-								]
+								children: [!isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+									name: "answer",
+									required: true,
+									"aria-label": t("askInputLabel"),
+									placeholder: t("askInputLabel"),
+									disabled: busy,
+									className: `min-w-0 !text-xs ${approval ? "w-full" : "flex-[1_1_10rem]"}`
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-end gap-2",
+									children: [
+										!isRepoAdd && message.threadId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											type: "button",
+											size: "sm",
+											variant: "ghost",
+											onClick: () => openThread(message.threadId),
+											children: t("askOpenTopic")
+										}),
+										!isRepoAdd && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											type: "submit",
+											size: "sm",
+											variant: approval ? "outline" : "primary",
+											disabled: busy,
+											children: t("askSubmit")
+										}),
+										(isRepoAdd || approval) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											type: "button",
+											size: "sm",
+											variant: "outline",
+											disabled: busy,
+											onClick: () => void submitBody(message.id, {
+												decision: "reject",
+												answer: isRepoAdd ? "拒绝" : "忽略"
+											}),
+											children: t(isRepoAdd ? "repoAddRejectButton" : "askRejectButton")
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+											type: "button",
+											size: "sm",
+											variant: "primary",
+											disabled: busy,
+											onClick: () => void submitBody(message.id, {
+												decision: "approve",
+												answer: isRepoAdd ? "批准" : "允许建单"
+											}),
+											children: t(isRepoAdd ? "repoAddApproveButton" : "askApproveButton")
+										})] })
+									]
+								})]
 							}),
 							failure && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								role: "alert",
@@ -76954,6 +76940,79 @@ function _temp2$24() {
 function _temp$33(state) {
 	return state.graph.fullscreen;
 }
+// src/client/pages/ticket/detail/components/pr-status.tsx
+const CHECKS$1 = {
+	passing: "resultPageVerifyStatusPassed",
+	failing: "resultPageVerifyStatusFailed",
+	running: "ticketStatusRunning",
+	pending: "resultPageStepStatusPending"
+};
+const COMPACT_CHIP = "inline-flex h-5 min-w-0 max-w-full items-center gap-1 rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4 font-medium text-(--dsw-alias-label-primary)";
+function PrStatus({ prSummary, compact = false }) {
+	const { t } = useTranslation();
+	if (!prSummary.prUrl || !/^https?:\/\//i.test(prSummary.prUrl) || !URL.canParse(prSummary.prUrl)) return null;
+	const blocked = prSummary.prState === "open" && prSummary.ciState === "failing";
+	const { Icon, color, label } = {
+		open: {
+			Icon: PullRequestIcon,
+			color: "var(--dsw-alias-state-success-primary)",
+			label: "ticketPrOpen"
+		},
+		blocked: {
+			Icon: PullRequestIcon,
+			color: "var(--dsw-alias-state-warn-primary)",
+			label: "ticketPrBlocked"
+		},
+		merged: {
+			Icon: PullRequestMergedIcon,
+			color: "var(--dsw-alias-state-done-primary)",
+			label: "ticketPrMerged"
+		},
+		closed: {
+			Icon: PullRequestClosedIcon,
+			color: "var(--dsw-alias-state-error-primary)",
+			label: "ticketPrClosed"
+		},
+		unknown: {
+			Icon: PullRequestIcon,
+			color: "var(--dsw-alias-label-tertiary)",
+			label: null
+		}
+	}[blocked ? "blocked" : prSummary.prState ?? "unknown"];
+	const target = parseThreadTarget({ url: prSummary.prUrl });
+	const pull = target.type === "forge" && target.kind === "pull" ? target : null;
+	const ref = pull ? `${compact ? pull.repo : pull.symbol === "!" ? "MR " : "PR "}${pull.symbol}${pull.number}` : "PR";
+	const description = [
+		ref,
+		label ? t(label) : "",
+		prSummary.ciState ? `CI ${t(CHECKS$1[prSummary.ciState])}` : ""
+	].filter(Boolean).join(" · ");
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+		href: prSummary.prUrl,
+		target: "_blank",
+		rel: "noreferrer",
+		"aria-label": compact ? ref : t("overviewOpenPr"),
+		"aria-description": description,
+		title: description,
+		className: `${COMPACT_CHIP} shrink-0 cursor-pointer no-underline outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) active:bg-(--dsw-alias-interactive-bg-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)`,
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+				width: 12,
+				height: 12,
+				className: "shrink-0",
+				style: { color }
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: "truncate tabular-nums",
+				children: ref
+			}),
+			!compact && label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: blocked ? "text-(--dsw-alias-state-warn-primary)" : "font-normal text-(--dsw-alias-label-secondary)",
+				children: t(label)
+			})
+		]
+	});
+}
 // src/utils/ticket-state.ts
 const CI_PRIORITY = [
 	"failing",
@@ -77225,35 +77284,22 @@ function metricDeltaClass(tone) {
 	if (tone === "warn") return "text-(--dsw-alias-state-warn-primary)";
 	return "text-(--dsw-alias-label-tertiary)";
 }
-const REPO_STATUS_META = {
-	pending: {
-		label: "resultPageRepoStatusPending",
-		tone: "quiet"
-	},
-	ready: {
-		label: "resultPageRepoStatusReady",
-		tone: "warning"
-	},
-	merged: {
-		label: "resultPageRepoStatusMerged",
-		tone: "success"
-	},
-	closed: {
-		label: "resultPageRepoStatusClosed",
-		tone: "quiet"
-	},
-	rejected: {
-		label: "resultPageRepoStatusRejected",
-		tone: "danger"
-	}
-};
+const PREVIEW_TAG = "h-5! max-w-full rounded-md! px-1.5! py-0! text-[11px]! leading-4! font-medium!";
 function ReadyResultsCard({ results, loading, error }) {
 	const { t } = useTranslation();
 	const client = useQueryClient();
 	const { openResult, openTicket } = useActions();
 	const [busyTicketId, setBusyTicketId] = (0, react.useState)(null);
 	const [feedbackByTicket, setFeedbackByTicket] = (0, react.useState)({});
-	const [imagePreview, setImagePreview] = (0, react.useState)(null);
+	const [gallery, setGallery] = (0, react.useState)(null);
+	const imagePreview = gallery?.images[gallery.index];
+	const swipeStart = (0, react.useRef)(null);
+	function stepImage(delta) {
+		setGallery((current) => current && {
+			...current,
+			index: Math.max(0, Math.min(current.images.length - 1, current.index + delta))
+		});
+	}
 	const mergeAll = useMutation({
 		mutationFn: (ticketId) => postApiSupermeshTicketIdMerge({ id: encodeURIComponent(ticketId) }, {}),
 		onSettled: (_data, _err, ticketId_0) => {
@@ -77276,8 +77322,8 @@ function ReadyResultsCard({ results, loading, error }) {
 	});
 	const handleQuickMerge = async (ticketId_3) => {
 		setBusyTicketId(ticketId_3);
-		setFeedbackByTicket((current) => {
-			const next = { ...current };
+		setFeedbackByTicket((current_0) => {
+			const next = { ...current_0 };
 			delete next[ticketId_3];
 			return next;
 		});
@@ -77286,8 +77332,8 @@ function ReadyResultsCard({ results, loading, error }) {
 			if (!outcome.ok) {
 				const hasConflict = outcome.results.some((item) => item.conflict);
 				const firstError = outcome.results.find((item_0) => !item_0.ok)?.error;
-				setFeedbackByTicket((current_1) => ({
-					...current_1,
+				setFeedbackByTicket((current_2) => ({
+					...current_2,
 					[ticketId_3]: {
 						tone: hasConflict ? "warning" : "error",
 						text: hasConflict ? t("actionCenterMergeConflictNotice") : t("actionCenterMergePartialFailed", { error: firstError ?? t("commonError") })
@@ -77295,8 +77341,8 @@ function ReadyResultsCard({ results, loading, error }) {
 				}));
 			}
 		} catch (reason) {
-			setFeedbackByTicket((current_0) => ({
-				...current_0,
+			setFeedbackByTicket((current_1) => ({
+				...current_1,
 				[ticketId_3]: {
 					tone: "error",
 					text: reason instanceof Error ? reason.message : t("commonError")
@@ -77308,16 +77354,16 @@ function ReadyResultsCard({ results, loading, error }) {
 	};
 	const handleQuickAccept = async (ticketId_4) => {
 		setBusyTicketId(ticketId_4);
-		setFeedbackByTicket((current_2) => {
-			const next_0 = { ...current_2 };
+		setFeedbackByTicket((current_3) => {
+			const next_0 = { ...current_3 };
 			delete next_0[ticketId_4];
 			return next_0;
 		});
 		try {
 			await acceptTicket.mutateAsync(ticketId_4);
 		} catch (reason_0) {
-			setFeedbackByTicket((current_3) => ({
-				...current_3,
+			setFeedbackByTicket((current_4) => ({
+				...current_4,
 				[ticketId_4]: {
 					tone: "error",
 					text: reason_0 instanceof Error ? reason_0.message : t("commonError")
@@ -77371,6 +77417,7 @@ function ReadyResultsCard({ results, loading, error }) {
 						const busy = busyTicketId === item_1.ticketId && (mergeAll.isPending || acceptTicket.isPending);
 						const isTask = item_1.deliveryMode === "task";
 						const deliveryMeta = TICKET_DELIVERY_MODE_META[item_1.deliveryMode];
+						const projectLabel = [item_1.projectName?.trim(), deliveryMeta && t(deliveryMeta.label)].filter(Boolean).join(" / ");
 						const hasMergeableRepos = !isTask && item_1.repositories.some((repo) => repo.status !== "merged" && repo.status !== "closed");
 						const feedback = feedbackByTicket[item_1.ticketId];
 						const deliverables = item_1.deliverables;
@@ -77379,135 +77426,93 @@ function ReadyResultsCard({ results, loading, error }) {
 						const previewThumbnails = (deliverables?.thumbnails ?? []).map((thumb) => ({
 							title: thumb.title,
 							url: safePreviewUrl(thumb.url)
-						})).filter((thumb_0) => Boolean(thumb_0.url)).slice(0, 3);
+						})).filter((thumb_0) => Boolean(thumb_0.url));
 						const previewMetrics = (deliverables?.metrics ?? []).filter((metric) => metric.label.trim() && metric.value.trim()).slice(0, 3);
 						const title = item_1.title.trim();
 						const fallbackSummary = item_1.resultSummary?.trim() ?? "";
 						const headline = deliverables?.headline.trim() ?? "";
 						const summary = headline && headline !== title ? headline : fallbackSummary && fallbackSummary !== title ? fallbackSummary : null;
-						const hasDuplicateProjectTag = item_1.repositories.some((repo_0) => repo_0.repositoryName.trim().toLocaleLowerCase() === item_1.projectName.trim().toLocaleLowerCase());
 						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-							className: "flex flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4",
+							className: "@container flex min-w-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4",
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-start justify-between gap-3",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "min-w-0 flex-1",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-											className: "flex flex-wrap items-center gap-2",
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: "font-mono text-xs text-(--dsw-alias-label-tertiary)",
-													children: item_1.ticketId
-												}),
-												!hasDuplicateProjectTag && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: "outline",
-													children: item_1.projectName
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: deliveryMeta.tone,
-													children: t(deliveryMeta.label)
-												}),
-												item_1.repositories.map((repo_1) => {
-													const statusMeta = REPO_STATUS_META[repo_1.status];
-													const isNoChanges = repo_1.status === "closed" && repo_1.mergeMethod === "no_changes";
-													return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-														className: "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 py-1 text-xs",
-														children: [
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-																width: 12,
-																height: 12,
-																className: "shrink-0 text-(--dsw-alias-label-tertiary)"
-															}),
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-																className: "truncate font-medium text-(--dsw-alias-label-primary)",
-																children: repo_1.repositoryName
-															}),
-															repo_1.branch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-																className: "hidden truncate font-mono text-[11px] text-(--dsw-alias-label-tertiary) @min-[520px]:inline",
-																children: repo_1.branch
-															}),
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-																tone: repo_1.mergeError ? "danger" : statusMeta.tone,
-																className: "px-1.5! py-0! text-[10px]! leading-4!",
-																children: t(repo_1.mergeError ? "ticketBoardMergeErrorBadge" : isNoChanges ? "resultPageRepoNoChanges" : statusMeta.label)
-															})
-														]
-													}, repo_1.repositoryId);
-												}),
-												item_1.hasMergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-													tone: "danger",
-													children: t("ticketBoardMergeErrorBadge")
-												})
-											]
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-											className: "m-0 mt-1 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-											children: item_1.title
-										})]
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "flex shrink-0 flex-wrap items-center gap-2",
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												type: "button",
-												size: "sm",
-												variant: "primary",
-												onClick: () => openResult(item_1.ticketId),
-												children: t("actionCenterViewResult")
-											}),
-											hasMergeableRepos ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												type: "button",
-												size: "sm",
-												variant: "outline",
-												disabled: busy,
-												onClick: () => void handleQuickMerge(item_1.ticketId),
-												children: t(busy ? "actionCenterQuickMerging" : "actionCenterQuickMerge")
-											}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												type: "button",
-												size: "sm",
-												variant: "outline",
-												disabled: busy,
-												onClick: () => void handleQuickAccept(item_1.ticketId),
-												children: t(busy ? "actionCenterQuickAccepting" : "actionCenterQuickAccept")
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-												type: "button",
-												size: "sm",
-												variant: "ghost",
-												onClick: () => openTicket(item_1.ticketId),
-												children: t("actionCenterOpenTicket")
-											})
-										]
-									})]
-								}),
-								deliverables ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col gap-2.5",
+									className: "flex min-w-0 flex-col gap-2",
 									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "flex min-w-0 flex-wrap items-center gap-2 text-xs text-(--dsw-alias-label-tertiary)",
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "font-mono",
+												children: item_1.ticketId
+											}), projectLabel && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "min-w-0 truncate",
+												title: projectLabel,
+												children: projectLabel
+											})]
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+											className: "m-0 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+												type: "button",
+												title: t("actionCenterOpenTicket"),
+												onClick: () => openTicket(item_1.ticketId),
+												className: "max-w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-inherit [overflow-wrap:anywhere] hover:underline",
+												children: item_1.title
+											})
+										}),
 										summary && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-											className: "m-0 line-clamp-2 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
+											className: "m-0 line-clamp-2 whitespace-pre-wrap text-[13px] leading-5 text-(--dsw-alias-label-secondary) [overflow-wrap:anywhere]",
 											children: summary
 										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden",
+											children: [item_1.repositories.map((repo_0) => repo_0.prUrl && /^https?:\/\//i.test(repo_0.prUrl) && URL.canParse(repo_0.prUrl) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PrStatus, {
+												prSummary: repo_0,
+												compact: true
+											}, repo_0.repositoryId) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+												className: COMPACT_CHIP,
+												title: repo_0.branch || repo_0.repositoryName,
+												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+													width: 12,
+													height: 12,
+													className: "shrink-0 text-(--dsw-alias-label-tertiary)"
+												}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: "truncate",
+													children: repo_0.repositoryName
+												})]
+											}, repo_0.repositoryId)), item_1.hasMergeError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+												tone: "danger",
+												className: PREVIEW_TAG,
+												children: t("ticketBoardMergeErrorBadge")
+											})]
+										})
+									]
+								}),
+								deliverables && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex min-w-0 flex-col gap-2.5",
+									children: [
 										(previewRadar.length > 0 || changedModuleCount > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 											className: "flex flex-wrap items-center gap-1.5",
 											children: [previewRadar.map((dim, index) => {
 												const meta = RADAR_PREVIEW_META[dim.status];
 												return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													title: dim.detail,
+													className: "flex min-w-0 max-w-full",
 													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 														tone: meta.tone,
-														className: "px-1.5! py-0! text-[10px]! leading-4!",
+														className: PREVIEW_TAG,
 														children: `${dim.label} · ${t(meta.label)}`
 													})
 												}, `${index}:${dim.key}:${dim.label}`);
 											}), changedModuleCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 												tone: "neutral",
-												className: "px-1.5! py-0! text-[10px]! leading-4!",
+												className: PREVIEW_TAG,
 												children: t("actionCenterChangedModulesCount", { count: changedModuleCount })
 											})]
 										}),
 										previewMetrics.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 											className: "flex flex-wrap items-center gap-1.5",
 											children: previewMetrics.map((metric_0, index_0) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-												className: "inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2 py-0.5 text-xs",
+												className: "inline-flex h-5 min-w-0 max-w-full items-center gap-1 rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4 font-medium text-(--dsw-alias-label-primary)",
 												children: [
 													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 														className: "min-w-0 truncate text-(--dsw-alias-label-secondary)",
@@ -77527,14 +77532,14 @@ function ReadyResultsCard({ results, loading, error }) {
 											}, `${index_0}:${metric_0.label}`))
 										}),
 										previewThumbnails.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-											className: "flex items-center gap-2 overflow-x-auto pb-0.5",
+											className: "flex min-w-0 snap-x snap-proximity items-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]",
 											children: previewThumbnails.map((thumb_1, index_1) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 												type: "button",
-												onClick: () => setImagePreview({
-													title: thumb_1.title,
-													url: thumb_1.url
+												onClick: () => setGallery({
+													images: previewThumbnails,
+													index: index_1
 												}),
-												className: "group relative h-20 w-32 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)",
+												className: "group relative aspect-[8/5] w-44 max-w-full shrink-0 snap-start cursor-pointer overflow-hidden rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-0 transition-colors hover:border-(--dsw-alias-state-business-primary)",
 												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 													src: thumb_1.url,
 													alt: thumb_1.title,
@@ -77547,16 +77552,32 @@ function ReadyResultsCard({ results, loading, error }) {
 											}, `${index_1}:${thumb_1.url}`))
 										})
 									]
-								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: "m-0 line-clamp-2 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)",
-									children: summary || t("actionCenterNoSummary")
 								}),
-								feedback && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								feedback && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 									role: "alert",
-									className: "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary)",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: feedback.text }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									className: "rounded-lg border border-(--dsw-alias-state-error-primary)/40 bg-(--dsw-alias-state-error-primary)/5 px-3 py-2 text-xs text-(--dsw-alias-state-error-primary) [overflow-wrap:anywhere]",
+									children: feedback.text
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-end gap-2",
+									children: [hasMergeableRepos ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
 										size: "sm",
 										variant: "outline",
+										disabled: busy,
+										onClick: () => void handleQuickMerge(item_1.ticketId),
+										children: t(busy ? "actionCenterQuickMerging" : "actionCenterQuickMerge")
+									}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: "outline",
+										disabled: busy,
+										onClick: () => void handleQuickAccept(item_1.ticketId),
+										children: t(busy ? "actionCenterQuickAccepting" : "actionCenterQuickAccept")
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+										type: "button",
+										size: "sm",
+										variant: "primary",
 										onClick: () => openResult(item_1.ticketId),
 										children: t("actionCenterViewResult")
 									})]
@@ -77568,22 +77589,65 @@ function ReadyResultsCard({ results, loading, error }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 				open: Boolean(imagePreview),
-				onClose: () => setImagePreview(null),
+				onClose: () => setGallery(null),
 				title: imagePreview?.title ?? "",
 				closeLabel: t("resultPageCloseLightbox"),
 				className: "w-[min(92vw,1080px)]! max-w-5xl!",
-				footer: imagePreview && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "flex w-full justify-end",
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+				footer: gallery && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "flex w-full flex-wrap items-center justify-end gap-2",
+					children: [gallery.images.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: "mr-auto flex items-center gap-2",
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								type: "button",
+								size: "sm",
+								variant: "ghost",
+								disabled: gallery.index === 0,
+								onClick: () => stepImage(-1),
+								children: t("previewPreviousImage")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								"aria-live": "polite",
+								className: "text-xs tabular-nums text-(--dsw-alias-label-secondary)",
+								children: `${gallery.index + 1} / ${gallery.images.length}`
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+								type: "button",
+								size: "sm",
+								variant: "ghost",
+								disabled: gallery.index === gallery.images.length - 1,
+								onClick: () => stepImage(1),
+								children: t("previewNextImage")
+							})
+						]
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 						type: "button",
 						size: "sm",
 						variant: "outline",
-						onClick: () => setImagePreview(null),
+						onClick: () => setGallery(null),
 						children: t("resultPageCloseLightbox")
-					})
+					})]
 				}),
 				children: imagePreview && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: "flex items-center justify-center",
+					className: "flex touch-pan-y touch-pinch-zoom items-center justify-center",
+					onTouchStart: (event) => {
+						const touch = event.touches[0];
+						swipeStart.current = touch && event.touches.length === 1 ? {
+							x: touch.clientX,
+							y: touch.clientY
+						} : null;
+					},
+					onTouchCancel: () => {
+						swipeStart.current = null;
+					},
+					onTouchEnd: (event_0) => {
+						const start = swipeStart.current;
+						swipeStart.current = null;
+						const touch_0 = event_0.changedTouches[0];
+						if (!start || !touch_0 || event_0.touches.length) return;
+						const dx = touch_0.clientX - start.x;
+						if (Math.abs(dx) > Math.max(40, Math.abs(touch_0.clientY - start.y))) stepImage(dx < 0 ? 1 : -1);
+					},
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
 						src: imagePreview.url,
 						alt: imagePreview.title,
@@ -78030,7 +78094,7 @@ function Overview() {
 				children: t("commonLoading")
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "grid grid-cols-1 gap-4 @min-[920px]:grid-cols-2",
+				className: "grid grid-cols-1 items-start gap-4 @min-[920px]:grid-cols-2",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(AskCard, {
 					asks: pendingAsks,
 					loading: pending.isLoading,
@@ -78091,107 +78155,6 @@ function _temp2$22() {
 }
 function _temp$30(state) {
 	return state.overview.view;
-}
-// src/client/pages/ticket/detail/components/pr-status.tsx
-const CHECKS$1 = {
-	passing: "resultPageVerifyStatusPassed",
-	failing: "resultPageVerifyStatusFailed",
-	running: "ticketStatusRunning",
-	pending: "resultPageStepStatusPending"
-};
-function PrStatus(t0) {
-	const $ = (0, import_dist.c)(12);
-	const { prSummary } = t0;
-	const { t } = useTranslation();
-	if (!prSummary.prUrl || !/^https?:\/\//i.test(prSummary.prUrl) || !URL.canParse(prSummary.prUrl)) return null;
-	const blocked = prSummary.prState === "open" && prSummary.ciState === "failing";
-	let t1;
-	if ($[0] !== blocked || $[1] !== prSummary.ciState || $[2] !== prSummary.prState || $[3] !== prSummary.prUrl || $[4] !== t) {
-		const { Icon, color, label } = {
-			open: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-state-success-primary)",
-				label: "ticketPrOpen"
-			},
-			blocked: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-state-warn-primary)",
-				label: "ticketPrBlocked"
-			},
-			merged: {
-				Icon: PullRequestMergedIcon,
-				color: "var(--dsw-alias-state-done-primary)",
-				label: "ticketPrMerged"
-			},
-			closed: {
-				Icon: PullRequestClosedIcon,
-				color: "var(--dsw-alias-state-error-primary)",
-				label: "ticketPrClosed"
-			},
-			unknown: {
-				Icon: PullRequestIcon,
-				color: "var(--dsw-alias-label-tertiary)",
-				label: null
-			}
-		}[blocked ? "blocked" : prSummary.prState ?? "unknown"];
-		let t2;
-		if ($[6] !== prSummary.prUrl) {
-			t2 = parseThreadTarget({ url: prSummary.prUrl });
-			$[6] = prSummary.prUrl;
-			$[7] = t2;
-		} else t2 = $[7];
-		const target = t2;
-		const ref = target.type === "forge" && target.kind === "pull" ? `${target.symbol === "!" ? "MR" : "PR"} ${target.symbol}${target.number}` : "PR";
-		const description = [
-			ref,
-			label ? t(label) : "",
-			prSummary.ciState ? `CI ${t(CHECKS$1[prSummary.ciState])}` : ""
-		].filter(Boolean).join(" · ");
-		const t3 = prSummary.prUrl;
-		let t4;
-		if ($[8] !== t) {
-			t4 = t("overviewOpenPr");
-			$[8] = t;
-			$[9] = t4;
-		} else t4 = $[9];
-		let t5;
-		if ($[10] !== ref) {
-			t5 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "tabular-nums",
-				children: ref
-			});
-			$[10] = ref;
-			$[11] = t5;
-		} else t5 = $[11];
-		t1 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-			href: t3,
-			target: "_blank",
-			rel: "noreferrer",
-			"aria-label": t4,
-			"aria-description": description,
-			title: description,
-			className: "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4 font-medium text-(--dsw-alias-label-primary) no-underline outline-none transition-colors hover:bg-(--dsw-alias-interactive-bg-hover) active:bg-(--dsw-alias-interactive-bg-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--dsw-alias-state-business-primary)",
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-					width: 12,
-					height: 12,
-					style: { color }
-				}),
-				t5,
-				label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: blocked ? "text-(--dsw-alias-state-warn-primary)" : "font-normal text-(--dsw-alias-label-secondary)",
-					children: t(label)
-				})
-			]
-		});
-		$[0] = blocked;
-		$[1] = prSummary.ciState;
-		$[2] = prSummary.prState;
-		$[3] = prSummary.prUrl;
-		$[4] = t;
-		$[5] = t1;
-	} else t1 = $[5];
-	return t1;
 }
 // src/client/components/ticket-header.tsx
 function TicketHeader({ ticketId, ticket, pr, sessionId, badges, children, actions = [] }) {

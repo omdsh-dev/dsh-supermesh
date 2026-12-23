@@ -30,6 +30,15 @@ afterAll(async () => {
 })
 
 describe('可视化交付成果托管与 HTML 导出渲染', () => {
+  it('验收预览按交付顺序保留第三张以后的图片', async () => {
+    const workspaceDir = mkdtempSync(join(sandboxRoot, 'gallery-'))
+    const names = ['首页', '列表', '详情', '设置', '导出']
+    const visuals = names.map((title, i) => ({ kind: 'image' as const, title, path: `${i}.png` }))
+    await Promise.all(visuals.map(visual => writeFile(join(workspaceDir, visual.path), ONE_PIXEL_PNG)))
+    const pkg = await deliverable.save(`T-${randomUUID()}`, '验收截图', { visuals }, { workspaceDir, renderExports: false })
+    expect(summarizeDeliveryPreview(pkg)?.thumbnails.map(item => item.title)).toEqual(names)
+  })
+
   it('deliverable.save 持久化托管图片/前后对比/Mermaid/报告产物，拦截敏感文件与路径穿越', async () => {
     const workspaceDir = join(sandboxRoot, 'workspace')
     mkdirSync(workspaceDir, { recursive: true })

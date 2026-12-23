@@ -602,8 +602,6 @@ export function summarizeDeliveryPreview(pkg: DeliveryPackage | null): DeliveryP
     return null
   const thumbnails: Array<{ title: string, url: string }> = []
   for (const visual of pkg.visuals) {
-    if (thumbnails.length >= 3)
-      break
     if (visual.kind === 'image')
       thumbnails.push({ title: visual.title, url: visual.url })
     else if (visual.kind === 'compare')

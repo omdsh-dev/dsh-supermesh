@@ -115,9 +115,12 @@ export function AskCard({
                       const channelLabel = approval && t(channelMeta(approval.channelId).label)
 
                       return (
-                        <li key={message.id} className="flex flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
+                        <li key={message.id} className="@container flex min-w-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4 [overflow-wrap:anywhere]">
+                          <div className="flex min-w-0 flex-col gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              {message.ticketId && (message.ticketTitle
+                                ? <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{message.ticketId}</span>
+                                : <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-mono text-xs text-(--dsw-alias-state-business-primary) hover:underline" onClick={() => openTicket(message.ticketId!)}>{message.ticketId}</button>)}
                               {isRepoAdd && <Tag tone="info">{t('repoAddBadge')}</Tag>}
                               {repoAction && <Tag tone="neutral">{t(REPO_SOURCE_KEYS[repoAction.sourceKind])}</Tag>}
                               {approval && <Tag tone="warning">{t('askApprovalBadge')}</Tag>}
@@ -127,32 +130,21 @@ export function AskCard({
                                   <span>{channelLabel}</span>
                                 </span>
                               )}
-                              {message.projectName && <Tag tone="outline">{message.projectName}</Tag>}
-                              {message.ticketId && (
-                                <button
-                                  type="button"
-                                  onClick={() => openTicket(message.ticketId!)}
-                                  className="cursor-pointer border-0 bg-transparent p-0 text-xs text-(--dsw-alias-state-business-primary) underline-offset-4 hover:underline"
-                                >
-                                  {message.ticketTitle ? `${message.ticketId} · ${message.ticketTitle}` : message.ticketId}
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <time dateTime={message.createdAt} className="text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
-                                {new Date(message.createdAt).toLocaleString()}
+                              {message.projectName && <span className="min-w-0 truncate text-xs text-(--dsw-alias-label-tertiary)" title={message.projectName}>{message.projectName}</span>}
+                              <time dateTime={message.createdAt} className="ml-auto text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
+                                {new Date(message.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                               </time>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                disabled={busy}
-                                className="h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)! hover:text-(--dsw-alias-label-primary)!"
-                                onClick={() => void submitBody(message.id, { decision: 'dismiss' })}
-                              >
+                              <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => void submitBody(message.id, { decision: 'dismiss' })}>
                                 {t('askDismissButton')}
                               </Button>
                             </div>
+                            {message.ticketId && message.ticketTitle && (
+                              <h3 className="m-0 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+                                <button type="button" onClick={() => openTicket(message.ticketId!)} className="max-w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-inherit [overflow-wrap:anywhere] hover:underline">
+                                  {message.ticketTitle}
+                                </button>
+                              </h3>
+                            )}
                           </div>
 
                           {isRepoAdd && repoAction && (
@@ -203,81 +195,42 @@ export function AskCard({
 
                           <p className="m-0 whitespace-pre-wrap text-[13px] leading-5 text-(--dsw-alias-label-primary)">{message.message}</p>
 
-                          {isRepoAdd && (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                disabled={busy}
-                                onClick={() => void submitBody(message.id, { decision: 'approve', answer: '批准' })}
-                              >
-                                {t('repoAddApproveButton')}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => void submitBody(message.id, { decision: 'reject', answer: '拒绝' })}
-                              >
-                                {t('repoAddRejectButton')}
-                              </Button>
-                            </div>
-                          )}
-
-                          {!isRepoAdd && approval && (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                disabled={busy}
-                                onClick={() => void submitBody(message.id, { decision: 'approve', answer: '允许建单' })}
-                              >
-                                {t('askApproveButton')}
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() => void submitBody(message.id, { decision: 'reject', answer: '忽略' })}
-                              >
-                                {t('askRejectButton')}
-                              </Button>
-                              {message.threadId && (
+                          <form
+                            className="flex min-w-0 flex-wrap items-center justify-end gap-2"
+                            onSubmit={(event) => {
+                              event.preventDefault()
+                              if (isRepoAdd || busy)
+                                return
+                              const form = event.currentTarget
+                              const text = String(new FormData(form).get('answer') ?? '').trim()
+                              if (!text)
+                                return
+                              void submitBody(message.id, { answer: text }).then((ok) => {
+                                if (ok)
+                                  form.reset()
+                              })
+                            }}
+                          >
+                            {!isRepoAdd && <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className={`min-w-0 !text-xs ${approval ? 'w-full' : 'flex-[1_1_10rem]'}`} />}
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              {!isRepoAdd && message.threadId && (
                                 <Button type="button" size="sm" variant="ghost" onClick={() => openThread(message.threadId!)}>
                                   {t('askOpenTopic')}
                                 </Button>
                               )}
-                            </div>
-                          )}
-
-                          {!isRepoAdd && (
-                            <form
-                              className="flex flex-wrap items-center gap-2"
-                              onSubmit={(event) => {
-                                event.preventDefault()
-                                const form = event.currentTarget
-                                const text = String(new FormData(form).get('answer') ?? '').trim()
-                                if (!text)
-                                  return
-                                void submitBody(message.id, { answer: text }).then((ok) => {
-                                  if (ok)
-                                    form.reset()
-                                })
-                              }}
-                            >
-                              <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className="min-w-44 flex-1 !text-xs" />
-                              <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>
-                              {!approval && message.threadId && (
-                                <Button type="button" size="sm" variant="outline" onClick={() => openThread(message.threadId!)}>
-                                  {t('askOpenTopic')}
-                                </Button>
+                              {!isRepoAdd && <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>}
+                              {(isRepoAdd || approval) && (
+                                <>
+                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void submitBody(message.id, { decision: 'reject', answer: isRepoAdd ? '拒绝' : '忽略' })}>
+                                    {t(isRepoAdd ? 'repoAddRejectButton' : 'askRejectButton')}
+                                  </Button>
+                                  <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void submitBody(message.id, { decision: 'approve', answer: isRepoAdd ? '批准' : '允许建单' })}>
+                                    {t(isRepoAdd ? 'repoAddApproveButton' : 'askApproveButton')}
+                                  </Button>
+                                </>
                               )}
-                            </form>
-                          )}
+                            </div>
+                          </form>
 
                           {failure && (
                             <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
