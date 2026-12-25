@@ -184,7 +184,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-client-file-upload', {}],
     ['dsh-agent-preset-registry', { default: 'standard' }],
     ['dsh-api-session-controller', {}],
-    ...caseName === 'shell' ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
+    ...caseName === 'shell' || caseName === 'resultHumanMerge' ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
     ...caseName === 'niubWorkerShell' || caseName === 'runCodeWorkerShell'
       ? [
           ['dsh-working-directory', {}],
@@ -4822,6 +4822,187 @@ const cases = {
     const resumed = await call('dispatch_ticket', { ticketId: ticket.id })
     assert.equal(resumed.isError, false, `dispatch must succeed after reconfirmation: ${JSON.stringify(resumed)}`)
     assert.equal((await authorization.list(ticket.id)).at(-1).recheckResult, 'allowed')
+  },
+  async resultHumanMerge() {
+    const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
+    const { shell } = await import('@/service/shell.ts')
+    const { startGithubMergeEndpoint, writeHostGithubLogin } = await import('./github-merge-endpoint.mjs')
+    const hostToken = 'supermesh-synthetic-host-merge-token'
+    const botToken = 'supermesh-synthetic-bot-merge-token'
+    const ambientToken = 'ambient-token-must-not-be-used'
+    const hostLogin = 'host-merge-owner'
+    const botLogin = 'hairyfbot'
+    const metadata = { commitName: 'Supermesh isolated bot', commitEmail: 'supermesh-bot@example.invalid' }
+    await runtime.ctx.credentials.set(credentialRef('SUPERMESH_GITHUB_TOKEN'), botToken)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', true, metadata, { name: botLogin, avatar: null })
+    await mkdir(process.env.GH_CONFIG_DIR, { recursive: true })
+    await writeFile(join(process.env.GH_CONFIG_DIR, 'hosts.yml'), JSON.stringify({ 'github.com': { oauth_token: ambientToken, user: 'ambient-account', git_protocol: 'https' } }), { mode: 0o600 })
+    await writeHostGithubLogin(process.env.HOME, hostToken, hostLogin)
+    const endpoint = await startGithubMergeEndpoint({
+      directory: join(process.cwd(), 'merge-endpoint'),
+      hostToken,
+      hostLogin,
+      botToken,
+      botLogin,
+    })
+    process.env.HTTPS_PROXY = endpoint.proxyUrl
+    process.env.NO_PROXY = ''
+    process.env.no_proxy = ''
+    process.env.SSL_CERT_FILE = endpoint.caFile
+    const previousToken = process.env.GH_TOKEN
+    const previousHost = process.env.GH_HOST
+    process.env.GH_TOKEN = ambientToken
+    process.env.GH_HOST = 'ambient-host.invalid'
+    let stop
+    try {
+      stop = await shell.start()
+      const { H3 } = await import('h3')
+      const { default: mergeRoute } = await import('@/server/routes/ticket.[id].merge.post.ts')
+      const app = new H3()
+      app.post('/api/supermesh/ticket/:id/merge', mergeRoute)
+      const postMerge = async (ticketId, body) => {
+        const response = await app.fetch(new Request(`http://127.0.0.1/api/supermesh/ticket/${ticketId}/merge`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }))
+        const text = await response.text()
+        assert.equal(response.status, 200, text)
+        return JSON.parse(text)
+      }
+      const createRepository = async (label, sourceKind, options = {}) => {
+        const directory = join(process.cwd(), `${label}-repository`)
+        const origin = join(process.cwd(), `${label}-origin.git`)
+        await mkdir(directory)
+        await git('git', ['init', '--bare', origin], { cwd: process.cwd() })
+        await git('git', ['init'], { cwd: directory })
+        await git('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: directory })
+        await git('git', ['-c', 'user.name=Initial author', '-c', 'user.email=initial@example.invalid', '-c', 'core.hooksPath=', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'Initialize isolated test repository'], { cwd: directory })
+        await git('git', ['remote', 'add', 'origin', origin], { cwd: directory })
+        await git('git', ['push', '-u', 'origin', 'HEAD'], { cwd: directory })
+        if (options.branch) {
+          await git('git', ['checkout', '-b', options.branch], { cwd: directory })
+          await writeFile(join(directory, 'delivered.txt'), `${label}\n`)
+          await git('git', ['add', '.'], { cwd: directory })
+          await git('git', ['-c', 'user.name=Worker', '-c', 'user.email=worker@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-m', 'feat: deliver local change'], { cwd: directory })
+          await git('git', ['checkout', 'main'], { cwd: directory })
+        }
+        const projectId = `project-${label}`
+        await db.project.createProject({ id: projectId, name: `Project ${label}`, createdAt: now, updatedAt: now })
+        const repositoryId = `repo-${label}`
+        await db.repository.create({
+          id: repositoryId,
+          projectId,
+          name: `owner/${label}`,
+          slug: label,
+          directory,
+          remoteUrl: options.remoteUrl ?? null,
+          sourceKind,
+          defaultBranch: 'main',
+          createdAt: now,
+          updatedAt: now,
+        })
+        return { directory, projectId, repositoryId }
+      }
+      const createTicket = async (ticketId, projectId, repositories) => {
+        await db.ticket.create({ id: ticketId, projectId, channelId: 'github', title: ticketId, status: 'ready', createdAt: now, updatedAt: now })
+        await db.ticketRepository.attachMany(ticketId, repositories.map(item => item.repositoryId), now)
+        for (const item of repositories)
+          await db.ticketRepository.setStatus(ticketId, item.repositoryId, 'ready', now)
+      }
+
+      const single = await createRepository('single-pr', 'local')
+      const singleTicket = 'ticket-human-merge-single'
+      await createTicket(singleTicket, single.projectId, [single])
+      await db.ticketRepository.setPullRequest(singleTicket, single.repositoryId, endpoint.url, 'open', null, now)
+      const singleResponse = await postMerge(singleTicket, { repositoryId: single.repositoryId, method: 'pr' })
+      assert.equal(singleResponse.ok, true, JSON.stringify(singleResponse))
+      assert.equal(singleResponse.results[0].ok, true, JSON.stringify(singleResponse))
+      assert.equal(singleResponse.results[0].method, 'pr')
+      assert.equal(singleResponse.ticketDone, true)
+      assert.equal(endpoint.attempts.at(-1)?.login, hostLogin, JSON.stringify(endpoint.attempts))
+      assert.equal(endpoint.attempts.at(-1)?.allowed, true)
+      assert.equal(endpoint.attempts.at(-1)?.input?.mergeMethod, 'MERGE')
+      assert.equal(endpoint.attempts.length, 1)
+      assert.equal((await db.ticketRepository.find(singleTicket, single.repositoryId))?.status, 'merged')
+      assert.equal((await db.ticket.findById(singleTicket))?.status, 'done')
+
+      const clone = await createRepository('clone-pr', 'clone', { remoteUrl: 'https://github.com/owner/clone-pr' })
+      const cloneTicket = 'ticket-human-merge-clone'
+      await createTicket(cloneTicket, clone.projectId, [clone])
+      await db.ticketRepository.setPullRequest(cloneTicket, clone.repositoryId, endpoint.url, 'open', null, now)
+      const cloneResponse = await postMerge(cloneTicket, { repositoryId: clone.repositoryId, method: 'squash' })
+      assert.equal(cloneResponse.ok, true, JSON.stringify(cloneResponse))
+      assert.equal(cloneResponse.results[0].method, 'squash')
+      assert.equal(endpoint.attempts.at(-1)?.login, hostLogin, JSON.stringify(endpoint.attempts))
+      assert.equal(endpoint.attempts.at(-1)?.input?.mergeMethod, 'SQUASH')
+      assert.equal(endpoint.attempts.length, 2)
+      assert.equal((await db.ticketRepository.find(cloneTicket, clone.repositoryId))?.status, 'merged')
+
+      const allPr = await createRepository('all-pr', 'local')
+      const allLocal = await createRepository('all-local', 'local', { branch: 'dsh/all-local' })
+      const allTicket = 'ticket-human-merge-all'
+      await createTicket(allTicket, allPr.projectId, [allPr, allLocal])
+      await db.ticketRepository.setPullRequest(allTicket, allPr.repositoryId, endpoint.url, 'open', null, now)
+      await db.ticketRepository.setWorktree(allTicket, allLocal.repositoryId, { worktreePath: null, branch: 'dsh/all-local', baseBranch: 'main' }, now)
+      const allResponse = await postMerge(allTicket, {})
+      assert.equal(allResponse.ok, true, JSON.stringify(allResponse))
+      assert.equal(allResponse.ticketDone, true)
+      assert.equal(allResponse.results.length, 2)
+      assert.equal(allResponse.results.every(item => item.ok), true, JSON.stringify(allResponse))
+      assert.equal(endpoint.attempts.at(-1)?.login, hostLogin, JSON.stringify(endpoint.attempts))
+      assert.equal(endpoint.attempts.at(-1)?.input?.mergeMethod, 'MERGE')
+      assert.equal(endpoint.attempts.length, 3)
+      assert.equal(await readFile(join(allLocal.directory, 'delivered.txt'), 'utf8'), 'all-local\n')
+      assert.equal((await db.ticketRepository.find(allTicket, allPr.repositoryId))?.status, 'merged')
+      assert.equal((await db.ticketRepository.find(allTicket, allLocal.repositoryId))?.status, 'merged')
+
+      const guarded = await createRepository('worker-guard', 'local')
+      const guardTicket = 'ticket-worker-merge-guard'
+      await createTicket(guardTicket, guarded.projectId, [guarded])
+      await db.ticketRepository.setPullRequest(guardTicket, guarded.repositoryId, endpoint.url, 'open', null, now)
+      const { agent: workerAgent } = await createRoleWorkerSession(guarded.projectId, 'ticket-worker-session', guarded.directory)
+      let sequence = 0
+      const callShell = async (command) => {
+        const batch = await runtime.ctx.tools.execute({
+          calls: [{ type: 'tool-call', id: `merge-guard-${++sequence}`, name: dialect, arguments: JSON.stringify({ command, description: 'Verify Worker merge boundary', workdir: guarded.directory }) }],
+          signal: AbortSignal.timeout(30000),
+          agent: workerAgent,
+        })
+        return batch.results[0].result
+      }
+      const beforeGuard = endpoint.attempts.length
+      const directDefault = await callShell('gh-default pr merge 1 --merge --repo owner/worker-guard')
+      assert.equal(directDefault.isError, false, JSON.stringify(directDefault.error ?? directDefault))
+      assert.notEqual(directDefault.value.exitCode, 0)
+      assert.match(`${directDefault.value.stdout.text}${directDefault.value.stderr.text}`, /only allows auto-merge/)
+      const directSquash = await callShell('gh-default pr merge 1 --squash --repo owner/worker-guard')
+      assert.equal(directSquash.isError, false, JSON.stringify(directSquash.error ?? directSquash))
+      assert.notEqual(directSquash.value.exitCode, 0)
+      assert.match(`${directSquash.value.stdout.text}${directSquash.value.stderr.text}`, /only allows auto-merge/)
+      const directBot = await callShell(`gh pr merge ${endpoint.url} --merge`)
+      assert.equal(directBot.isError, false, JSON.stringify(directBot.error ?? directBot))
+      assert.notEqual(directBot.value.exitCode, 0)
+      assert.match(`${directBot.value.stdout.text}${directBot.value.stderr.text}`, /hairyfbot does not have the correct permissions to execute `MergePullRequest`/)
+      assert.equal(endpoint.attempts.length, beforeGuard + 1, JSON.stringify(endpoint.attempts))
+      assert.equal(endpoint.attempts.at(-1)?.token, botToken)
+      assert.equal(endpoint.attempts.at(-1)?.login, botLogin)
+      assert.equal(endpoint.attempts.at(-1)?.allowed, false)
+      assert.equal((await db.ticketRepository.find(guardTicket, guarded.repositoryId))?.status, 'ready')
+    }
+    finally {
+      if (stop)
+        await stop()
+      await endpoint.close()
+      if (previousToken === undefined)
+        delete process.env.GH_TOKEN
+      else
+        process.env.GH_TOKEN = previousToken
+      if (previousHost === undefined)
+        delete process.env.GH_HOST
+      else
+        process.env.GH_HOST = previousHost
+    }
   },
   async chatEnvironment() {
     const { recordChatRoomMeta } = await import('@/channel/chat/archive.ts')
