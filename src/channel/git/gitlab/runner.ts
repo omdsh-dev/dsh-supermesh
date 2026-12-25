@@ -1,4 +1,4 @@
-import type { GitRequest, GitRunner } from '@/channel/git/types'
+import type { GitMetadataResponse, GitRequest, GitRunner } from '@/channel/git/types'
 import process from 'node:process'
 import { createRouteDispatcher } from '@deepseek-ai/dsh-http-proxy'
 import { fetch } from 'undici'
@@ -51,7 +51,7 @@ export class FetchGitLabRunner implements GitRunner {
       }
       if (response.status === 304) {
         await response.body?.cancel()
-        return { body: null, etag: response.headers.get('etag') ?? null, notModified: true }
+        return metadata(null, response.headers.get('etag'), true)
       }
       if (!response.ok) {
         await response.body?.cancel()
@@ -79,10 +79,14 @@ export class FetchGitLabRunner implements GitRunner {
       catch {
         throw new GitLabError('invalid_response')
       }
-      return request.withEtag ? { body, etag: response.headers.get('etag') ?? null } : body
+      return request.withEtag ? metadata(body, response.headers.get('etag'), false) : body
     }
     finally {
       await dispatcher.close()
     }
   }
+}
+
+function metadata(body: unknown, etag: string | null, notModified: boolean): GitMetadataResponse {
+  return { body, etag, pollInterval: null, oauthScopes: null, notModified }
 }
