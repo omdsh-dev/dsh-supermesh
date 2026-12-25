@@ -50,6 +50,7 @@ const cleared = [
   'GIT_COMMITTER_NAME',
   'GIT_COMMITTER_EMAIL',
 ]
+const HOST_DEFAULT_UNSET = ['GH_CONFIG_DIR', 'GH_HOST', ...tokens]
 const ROLE_MARKER = 'DSH_SUPERMESH_ROLE'
 const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.'
 const ROLE_ENV_REJECT = 'Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.'
@@ -145,11 +146,21 @@ export const shell = defineService({
   commandEnvironment(): NodeJS.ProcessEnv {
     return { ...process.env }
   },
+  hostDefaultCommandEnvironment(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    for (const key of HOST_DEFAULT_UNSET)
+      delete env[key]
+    env.PATH = effectiveBasePath()
+    return env
+  },
+  async hostDefaultCli(cli: string): Promise<string | undefined> {
+    return nativeCli(cli, effectiveBasePath())
+  },
   botCommandEnvironment(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env }
     for (const key of tokens)
       delete env[key]
-    const currentPath = basePath || (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
+    const currentPath = effectiveBasePath()
     env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin
     env[ROLE_MARKER] = 'worker'
     env.GIT_CONFIG_GLOBAL = gitconfig
@@ -342,7 +353,7 @@ function unavailablePublishIdentity(command: string): string | undefined {
 
 async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promise<void> {
   const native = await nativeCli(cli)
-  const escaping = ['GH_CONFIG_DIR', 'GH_HOST', ...tokens]
+  const escaping = HOST_DEFAULT_UNSET
   // Only allow auto-merge commands on the host default login so Worker never publishes under a human account.
   const shGuard = [
     'gh_allowed=',
@@ -577,8 +588,12 @@ function shellPathOf(value: string): string {
   return value.split(delimiter).map(path => path.replaceAll('\\', '/').replace(/^([a-z]):/i, (_, drive: string) => `/${drive.toLowerCase()}`)).join(':')
 }
 
-async function nativeCli(cli: string): Promise<string | undefined> {
-  for (const folder of basePath.split(delimiter)) {
+function effectiveBasePath(): string {
+  return basePath || (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
+}
+
+async function nativeCli(cli: string, searchPath = basePath): Promise<string | undefined> {
+  for (const folder of searchPath.split(delimiter)) {
     if (!folder)
       continue
     const executable = join(folder, process.platform === 'win32' ? `${cli}.exe` : cli)

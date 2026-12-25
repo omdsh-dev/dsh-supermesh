@@ -331,14 +331,16 @@ function looksLikeConflict(text: string): boolean {
 async function mergePullRequest(repo: TicketRepositoryWithRepo, strategy: 'merge' | 'squash' = 'merge'): Promise<void> {
   if (!repo.prUrl)
     throw new Error('pull_request_url_missing')
-  const env = shell.botCommandEnvironment()
   const isGithub = /github\.com/i.test(repo.prUrl)
   if (isGithub) {
-    await execute('gh', ['pr', 'merge', repo.prUrl, strategy === 'squash' ? '--squash' : '--merge'], {
+    const gh = await shell.hostDefaultCli('gh')
+    if (!gh)
+      throw new Error('gh_cli_not_found')
+    await execute(gh, ['pr', 'merge', repo.prUrl, strategy === 'squash' ? '--squash' : '--merge'], {
       cwd: repo.directory,
       timeout: 60_000,
       windowsHide: true,
-      env,
+      env: shell.hostDefaultCommandEnvironment(),
     })
     await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
     return
@@ -353,7 +355,7 @@ async function mergePullRequest(repo: TicketRepositoryWithRepo, strategy: 'merge
     cwd: repo.directory,
     timeout: 60_000,
     windowsHide: true,
-    env,
+    env: shell.botCommandEnvironment(),
   })
   await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
 }
