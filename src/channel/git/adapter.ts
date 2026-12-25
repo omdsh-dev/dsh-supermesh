@@ -80,7 +80,7 @@ export class GitChannel implements GitChannelInstance {
     })
     if (!value || typeof value !== 'object')
       throw new ChannelError('invalid_response')
-    if (!('body' in value) || !('notModified' in value)) {
+    if (!('body' in value) || !('etag' in value || 'notModified' in value || 'pollInterval' in value || 'oauthScopes' in value)) {
       return {
         body: value,
         etag: null,
@@ -92,9 +92,9 @@ export class GitChannel implements GitChannelInstance {
     const meta = value as { body?: unknown, etag?: string | null, pollInterval?: number | null, oauthScopes?: string | null, notModified?: boolean }
     return {
       body: meta.body ?? null,
-      etag: meta.etag ?? null,
-      pollInterval: meta.pollInterval ?? null,
-      oauthScopes: meta.oauthScopes ?? null,
+      etag: typeof meta.etag === 'string' ? meta.etag : null,
+      pollInterval: typeof meta.pollInterval === 'number' ? meta.pollInterval : null,
+      oauthScopes: typeof meta.oauthScopes === 'string' ? meta.oauthScopes : meta.oauthScopes === null ? null : undefined,
       notModified: meta.notModified === true,
     }
   }

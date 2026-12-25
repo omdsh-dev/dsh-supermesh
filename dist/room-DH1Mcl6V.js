@@ -23736,7 +23736,7 @@ var GitChannel = class {
 			...signal ? { signal } : {}
 		});
 		if (!value || typeof value !== "object") throw new ChannelError("invalid_response");
-		if (!("body" in value) || !("notModified" in value)) return {
+		if (!("body" in value) || !("etag" in value || "notModified" in value || "pollInterval" in value || "oauthScopes" in value)) return {
 			body: value,
 			etag: null,
 			pollInterval: null,
@@ -23746,9 +23746,9 @@ var GitChannel = class {
 		const meta = value;
 		return {
 			body: meta.body ?? null,
-			etag: meta.etag ?? null,
-			pollInterval: meta.pollInterval ?? null,
-			oauthScopes: meta.oauthScopes ?? null,
+			etag: typeof meta.etag === "string" ? meta.etag : null,
+			pollInterval: typeof meta.pollInterval === "number" ? meta.pollInterval : null,
+			oauthScopes: typeof meta.oauthScopes === "string" ? meta.oauthScopes : meta.oauthScopes === null ? null : void 0,
 			notModified: meta.notModified === true
 		};
 	}
@@ -25940,7 +25940,7 @@ var ExecFileGhRunner = class {
 					parsed = parseResponse(stdout);
 				} catch {}
 				if (parsed?.status === 304) {
-					resolve(metadata(parsed, true));
+					resolve(metadata$1(parsed, true));
 					return;
 				}
 				if (error) {
@@ -25954,13 +25954,13 @@ var ExecFileGhRunner = class {
 					reject(new GhError("invalid_response", void 0, location));
 					return;
 				}
-				resolve(request.withEtag ? metadata(parsed, false) : parsed.body);
+				resolve(request.withEtag ? metadata$1(parsed, false) : parsed.body);
 			});
 			if (request.body) child.stdin.end(JSON.stringify(request.body));
 		});
 	}
 };
-function metadata(parsed, notModified) {
+function metadata$1(parsed, notModified) {
 	const poll = parsed.headers["x-poll-interval"];
 	return {
 		body: notModified ? null : parsed.body,
@@ -26538,11 +26538,7 @@ var FetchGitLabRunner = class {
 			}
 			if (response.status === 304) {
 				await response.body?.cancel();
-				return {
-					body: null,
-					etag: response.headers.get("etag") ?? null,
-					notModified: true
-				};
+				return metadata(null, response.headers.get("etag"), true);
 			}
 			if (!response.ok) {
 				await response.body?.cancel();
@@ -26556,15 +26552,21 @@ var FetchGitLabRunner = class {
 			} catch {
 				throw new GitLabError("invalid_response");
 			}
-			return request.withEtag ? {
-				body,
-				etag: response.headers.get("etag") ?? null
-			} : body;
+			return request.withEtag ? metadata(body, response.headers.get("etag"), false) : body;
 		} finally {
 			await dispatcher.close();
 		}
 	}
 };
+function metadata(body, etag, notModified) {
+	return {
+		body,
+		etag,
+		pollInterval: null,
+		oauthScopes: null,
+		notModified
+	};
+}
 // src/channel/git/gitlab/provider.ts
 const INITIAL_CURSOR = { since: "1970-01-01T00:00:00.000Z" };
 const CAPABILITIES = /* @__PURE__ */ new Set([
@@ -28414,7 +28416,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CbdeuPaF.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Bog-xUk4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28462,7 +28464,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CzCkcys2.js");
+					const { chat } = await import("./chat-C04SGD5w.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28482,10 +28484,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CzCkcys2.js");
+			const { chat } = await import("./chat-C04SGD5w.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CbdeuPaF.js");
+			const { bot } = await import("./bot-Bog-xUk4.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -36495,12 +36497,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CbdeuPaF.js");
+			const { bot } = await import("./bot-Bog-xUk4.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-CzCkcys2.js");
+			const { chat } = await import("./chat-C04SGD5w.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36559,7 +36561,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-CzCkcys2.js");
+	const { chat } = await import("./chat-C04SGD5w.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38239,7 +38241,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-CzCkcys2.js");
+	const { chat } = await import("./chat-C04SGD5w.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38334,7 +38336,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-CzCkcys2.js");
+		const { chat } = await import("./chat-C04SGD5w.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
