@@ -275,10 +275,10 @@ describe('source revision and disabled project contracts', () => {
 })
 
 describe('workspace fact synchronization', () => {
-  it('workspace refresh keeps the stored remote, disabled choice and project manager session', async () => {
+  it('workspace refresh keeps the stored remote, display name, default branch, disabled choice and project manager session', async () => {
     await models.repository.setEnabled('r-p1', false, now)
     const row = await models.repository.upsertWorkspace({ id: 'candidate-other-id', projectId: 'p1', workspaceId: 'workspace-p1', name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/renamed.git' }, '2026-01-02T00:00:00.000Z')
-    expect(row).toMatchObject({ id: 'r-p1', projectId: 'p1', workspaceId: 'workspace-p1', enabled: 0, name: 'Renamed workspace', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/p1.git', createdAt: now })
+    expect(row).toMatchObject({ id: 'r-p1', projectId: 'p1', workspaceId: 'workspace-p1', enabled: 0, name: 'p1', defaultBranch: 'main', directory: '/isolated/renamed', remoteUrl: 'https://github.com/org/p1.git', createdAt: now })
     expect(await models.project.findById('p1')).toMatchObject({ orchestratorSessionId: 'manager-p1' })
     expect(await models.repository.findById('candidate-other-id')).toBeUndefined()
     expect(await models.repository.listAll()).toHaveLength(2)

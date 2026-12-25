@@ -65,7 +65,65 @@ describe('workspace synchronization persistence', () => {
     await seedWorkspace('manual')
     await repository.setEnabled('manual', false, now)
     await repository.upsertWorkspace({ ...workspace('manual'), name: 'Renamed' }, now)
-    expect(await repository.findById('manual')).toMatchObject({ enabled: 0, name: 'Renamed' })
+    expect(await repository.findById('manual')).toMatchObject({ enabled: 0, name: 'Same display title' })
+  })
+
+  it('manual default branch and display name survive later workspace synchronization without touching other repositories', async () => {
+    const edited = await seedWorkspace('edited')
+    const other = await seedWorkspace('other')
+    await repository.save(other.id, { name: 'Other repository', defaultBranch: 'trunk', updatedAt: '2026-11-18T00:00:00.000Z' })
+    await repository.save(edited.id, { name: 'My repository', defaultBranch: 'release/1.0', updatedAt: '2026-11-18T00:00:00.000Z' })
+    const synced = await repository.upsertWorkspace({ ...workspace('edited'), name: 'Workspace title', defaultBranch: 'main' }, '2026-11-19T00:00:00.000Z')
+    expect(synced).toMatchObject({ id: edited.id, name: 'My repository', defaultBranch: 'release/1.0', enabled: 1 })
+    expect(await repository.findById(other.id)).toMatchObject({ id: other.id, name: 'Other repository', defaultBranch: 'trunk', enabled: 1, updatedAt: '2026-11-18T00:00:00.000Z' })
+    const syncedAgain = await repository.upsertWorkspace({ ...workspace('edited'), name: 'Another workspace title', defaultBranch: 'develop' }, '2026-11-20T00:00:00.000Z')
+    expect(syncedAgain).toMatchObject({ id: edited.id, name: 'My repository', defaultBranch: 'release/1.0' })
+    expect(await repository.findById(other.id)).toMatchObject({ name: 'Other repository', defaultBranch: 'trunk', updatedAt: '2026-11-18T00:00:00.000Z' })
+  })
+
+  it('a custom default branch saved before any detection is not replaced by the detected branch', async () => {
+    const original = await seedWorkspace('custom')
+    expect(original.defaultBranch).toBeNull()
+    await repository.save(original.id, { defaultBranch: 'develop', updatedAt: '2026-11-18T00:00:00.000Z' })
+    const synced = await repository.upsertWorkspace({ ...workspace('custom'), defaultBranch: 'main' }, '2026-11-19T00:00:00.000Z')
+    expect(synced).toMatchObject({ id: original.id, defaultBranch: 'develop' })
+  })
+
+  it('blank display name and default branch fall back to workspace facts until manually set', async () => {
+    const original = await seedWorkspace('blank')
+    await repository.save(original.id, { name: '   ', defaultBranch: '   ', updatedAt: '2026-11-18T00:00:00.000Z' })
+    const filled = await repository.upsertWorkspace({ ...workspace('blank'), name: ' Detected name ', defaultBranch: ' main ' }, '2026-11-19T00:00:00.000Z')
+    expect(filled).toMatchObject({ id: original.id, name: 'Detected name', defaultBranch: 'main' })
+    await repository.save(original.id, { name: 'Manual name', defaultBranch: 'release', updatedAt: '2026-11-20T00:00:00.000Z' })
+    const preserved = await repository.upsertWorkspace({ ...workspace('blank'), name: 'Other name', defaultBranch: 'trunk' }, '2026-11-21T00:00:00.000Z')
+    expect(preserved).toMatchObject({ id: original.id, name: 'Manual name', defaultBranch: 'release' })
+  })
+
+  it('clearing a default branch leaves it unset until the next workspace sync fills the detected branch', async () => {
+    const original = await seedWorkspace('cleared')
+    const initialized = await repository.upsertWorkspace({ ...workspace('cleared'), defaultBranch: 'main' }, '2026-11-18T00:00:00.000Z')
+    expect(initialized).toMatchObject({ id: original.id, defaultBranch: 'main' })
+    const cleared = await repository.save(original.id, { defaultBranch: null, updatedAt: '2026-11-19T00:00:00.000Z' })
+    expect(cleared).toMatchObject({ defaultBranch: null, name: 'Same display title' })
+    const synced = await repository.upsertWorkspace({ ...workspace('cleared'), defaultBranch: 'main' }, '2026-11-20T00:00:00.000Z')
+    expect(synced).toMatchObject({ id: original.id, defaultBranch: 'main' })
+    const clearedAgain = await repository.save(original.id, { defaultBranch: '   ', updatedAt: '2026-11-21T00:00:00.000Z' })
+    expect(clearedAgain).toMatchObject({ defaultBranch: null })
+    const withoutDetection = await repository.upsertWorkspace({ ...workspace('cleared'), defaultBranch: null }, '2026-11-22T00:00:00.000Z')
+    expect(withoutDetection).toMatchObject({ id: original.id, defaultBranch: null })
+  })
+
+  it('detected default branch fills only a newly discovered or still unset repository', async () => {
+    const discovered = await seedWorkspace('detected')
+    expect(discovered.defaultBranch).toBeNull()
+    const filled = await repository.upsertWorkspace({ ...workspace('detected'), defaultBranch: 'main' }, '2026-11-18T00:00:00.000Z')
+    expect(filled).toMatchObject({ id: discovered.id, defaultBranch: 'main' })
+    const laterProbe = await repository.upsertWorkspace({ ...workspace('detected'), defaultBranch: 'trunk' }, '2026-11-19T00:00:00.000Z')
+    expect(laterProbe).toMatchObject({ id: discovered.id, defaultBranch: 'main' })
+    await project.createProject({ id: 'explicit', name: 'Explicit', createdAt: now, updatedAt: now })
+    const explicit = await repository.upsertWorkspace({ ...workspace('explicit'), defaultBranch: 'develop' }, '2026-11-18T00:00:00.000Z')
+    const refreshed = await repository.upsertWorkspace({ ...workspace('explicit'), defaultBranch: 'main' }, '2026-11-19T00:00:00.000Z')
+    expect(refreshed).toMatchObject({ id: explicit.id, defaultBranch: 'develop' })
   })
 
   it('missing workspace identities are disabled while same-name active workspaces and every history row survive', async () => {
