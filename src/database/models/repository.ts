@@ -350,14 +350,16 @@ export class Repository extends Model<DB, 'repository'> {
     const slug = normalizeRepositorySlug(value.slug || value.name, value.id)
     const sourceKind: RepositorySourceKind = value.sourceKind ?? existing?.sourceKind ?? (remoteUrl ? 'clone' : 'local')
     if (existing) {
+      const existingName = existing.name.trim()
+      const existingDefaultBranch = existing.defaultBranch?.trim()
       return this.db
         .updateTable('repository')
         .set({
-          name: value.name,
+          name: existingName ? existing.name : value.name.trim(),
           workspaceId: value.workspaceId,
           directory: value.directory,
           remoteUrl,
-          ...(value.defaultBranch !== undefined ? { defaultBranch: value.defaultBranch?.trim() || null } : {}),
+          defaultBranch: existingDefaultBranch || value.defaultBranch?.trim() || null,
           updatedAt,
         })
         .where('id', '=', existing.id)
