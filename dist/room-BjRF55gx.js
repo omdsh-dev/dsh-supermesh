@@ -3047,14 +3047,18 @@ var Repository = class Repository extends Model {
 		const remoteUrl = !incomingRemote ? null : existing?.remoteUrl?.trim() ? existing.remoteUrl : incomingRemote;
 		const slug = normalizeRepositorySlug(value.slug || value.name, value.id);
 		const sourceKind = value.sourceKind ?? existing?.sourceKind ?? (remoteUrl ? "clone" : "local");
-		if (existing) return this.db.updateTable("repository").set({
-			name: value.name,
-			workspaceId: value.workspaceId,
-			directory: value.directory,
-			remoteUrl,
-			...value.defaultBranch !== void 0 ? { defaultBranch: value.defaultBranch?.trim() || null } : {},
-			updatedAt
-		}).where("id", "=", existing.id).returningAll().executeTakeFirstOrThrow();
+		if (existing) {
+			const existingName = existing.name.trim();
+			const existingDefaultBranch = existing.defaultBranch?.trim();
+			return this.db.updateTable("repository").set({
+				name: existingName ? existing.name : value.name.trim(),
+				workspaceId: value.workspaceId,
+				directory: value.directory,
+				remoteUrl,
+				defaultBranch: existingDefaultBranch || value.defaultBranch?.trim() || null,
+				updatedAt
+			}).where("id", "=", existing.id).returningAll().executeTakeFirstOrThrow();
+		}
 		return this.db.insertInto("repository").values({
 			id: value.id,
 			projectId: value.projectId,
@@ -24761,6 +24765,11 @@ const cleared = [
 	"GIT_COMMITTER_NAME",
 	"GIT_COMMITTER_EMAIL"
 ];
+const HOST_DEFAULT_UNSET = [
+	"GH_CONFIG_DIR",
+	"GH_HOST",
+	...tokens
+];
 const ROLE_MARKER = "DSH_SUPERMESH_ROLE";
 const AUTO_MERGE_REJECT = "gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.";
 const ROLE_ENV_REJECT = "Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.";
@@ -24847,10 +24856,19 @@ const shell = defineService({
 	commandEnvironment() {
 		return { ...process.env };
 	},
+	hostDefaultCommandEnvironment() {
+		const env = { ...process.env };
+		for (const key of HOST_DEFAULT_UNSET) delete env[key];
+		env.PATH = effectiveBasePath();
+		return env;
+	},
+	async hostDefaultCli(cli) {
+		return nativeCli(cli, effectiveBasePath());
+	},
 	botCommandEnvironment() {
 		const env = { ...process.env };
 		for (const key of tokens) delete env[key];
-		const currentPath = basePath || (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
+		const currentPath = effectiveBasePath();
 		env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin;
 		env[ROLE_MARKER] = "worker";
 		env.GIT_CONFIG_GLOBAL = gitconfig;
@@ -24999,11 +25017,7 @@ function unavailablePublishIdentity(command) {
 }
 async function writeAutoMergeDefaultShim(cli, shellPath) {
 	const native = await nativeCli(cli);
-	const escaping = [
-		"GH_CONFIG_DIR",
-		"GH_HOST",
-		...tokens
-	];
+	const escaping = HOST_DEFAULT_UNSET;
 	const shGuard = [
 		"gh_allowed=",
 		"if [ \"$1\" = pr ] && [ \"$2\" = merge ]; then",
@@ -25252,8 +25266,11 @@ function shellPathOf(value) {
 	if (process.platform !== "win32") return value;
 	return value.split(delimiter).map((path) => path.replaceAll("\\", "/").replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`)).join(":");
 }
-async function nativeCli(cli) {
-	for (const folder of basePath.split(delimiter)) {
+function effectiveBasePath() {
+	return basePath || (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
+}
+async function nativeCli(cli, searchPath = basePath) {
+	for (const folder of searchPath.split(delimiter)) {
 		if (!folder) continue;
 		const executable = join(folder, process.platform === "win32" ? `${cli}.exe` : cli);
 		try {
@@ -28416,7 +28433,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Bog-xUk4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DQyfWA_-.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28464,7 +28481,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-C04SGD5w.js");
+					const { chat } = await import("./chat-BjSPPiVO.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28484,10 +28501,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-C04SGD5w.js");
+			const { chat } = await import("./chat-BjSPPiVO.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Bog-xUk4.js");
+			const { bot } = await import("./bot-DQyfWA_-.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -35664,9 +35681,10 @@ function looksLikeConflict(text) {
 }
 async function mergePullRequest(repo, strategy = "merge") {
 	if (!repo.prUrl) throw new Error("pull_request_url_missing");
-	const env = shell.botCommandEnvironment();
 	if (/github\.com/i.test(repo.prUrl)) {
-		await execute("gh", [
+		const gh = await shell.hostDefaultCli("gh");
+		if (!gh) throw new Error("gh_cli_not_found");
+		await execute(gh, [
 			"pr",
 			"merge",
 			repo.prUrl,
@@ -35675,7 +35693,7 @@ async function mergePullRequest(repo, strategy = "merge") {
 			cwd: repo.directory,
 			timeout: 6e4,
 			windowsHide: true,
-			env
+			env: shell.hostDefaultCommandEnvironment()
 		});
 		await git(repo.directory, ["fetch", "origin"]).catch(() => void 0);
 		return;
@@ -35693,7 +35711,7 @@ async function mergePullRequest(repo, strategy = "merge") {
 		cwd: repo.directory,
 		timeout: 6e4,
 		windowsHide: true,
-		env
+		env: shell.botCommandEnvironment()
 	});
 	await git(repo.directory, ["fetch", "origin"]).catch(() => void 0);
 }
@@ -36497,12 +36515,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Bog-xUk4.js");
+			const { bot } = await import("./bot-DQyfWA_-.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-C04SGD5w.js");
+			const { chat } = await import("./chat-BjSPPiVO.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36561,7 +36579,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-C04SGD5w.js");
+	const { chat } = await import("./chat-BjSPPiVO.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38241,7 +38259,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-C04SGD5w.js");
+	const { chat } = await import("./chat-BjSPPiVO.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38336,7 +38354,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-C04SGD5w.js");
+		const { chat } = await import("./chat-BjSPPiVO.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

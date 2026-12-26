@@ -10,7 +10,6 @@ import { keys } from '@/client/config/query-keys'
 import { useDebouncedValue } from '@/client/hooks/use-debounced-value'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
-import { StatusTag } from '@/client/pages/overview/components/status-tag'
 import { BoardColumn } from '@/client/pages/ticket/components/board-column'
 import { Filters } from '@/client/pages/ticket/components/filters'
 import { TicketListView } from '@/client/pages/ticket/components/list-view'
@@ -32,8 +31,8 @@ export function TicketWorkspace(): ReactNode {
   const viewTabsId = useId().replaceAll(':', '')
 
   const viewTabs: [SegmentedTab<TicketViewMode>, SegmentedTab<TicketViewMode>] = [
-    { value: 'list', label: t('ticketViewList'), id: `${viewTabsId}-list`, panelId: `${viewTabsId}-list-panel` },
     { value: 'board', label: t('ticketViewBoard'), id: `${viewTabsId}-board`, panelId: `${viewTabsId}-board-panel` },
+    { value: 'list', label: t('ticketViewList'), id: `${viewTabsId}-list`, panelId: `${viewTabsId}-list-panel` },
   ]
 
   // keep:effect 全屏时监听 Escape 键退出全屏
@@ -113,19 +112,25 @@ export function TicketWorkspace(): ReactNode {
 
   return (
     <section className={sectionClass} aria-label={t('tabTickets')}>
-      <header className="flex flex-none flex-wrap items-center justify-between gap-3">
-        <SegmentedTabs
-          size="sm"
-          value={viewMode}
-          onChange={setTicketViewMode}
-          items={viewTabs}
-          label={t('ticketViewModeLabel')}
-          className="w-fit shrink-0"
-        />
-        <div className="flex items-center gap-2">
-          <StatusTag />
+      <header className="flex flex-none flex-col gap-4">
+        {!fullscreen && (
+          <div>
+            <h2 className="m-0 text-base leading-6 font-medium">{t(viewMode === 'board' ? 'ticketBoardTitle' : 'ticketTitle')}</h2>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t(viewMode === 'board' ? 'ticketBoardDescription' : 'ticketListDescription')}</p>
+          </div>
+        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SegmentedTabs
+            size="sm"
+            value={viewMode}
+            onChange={setTicketViewMode}
+            items={viewTabs}
+            label={t('ticketViewModeLabel')}
+            className="w-fit shrink-0"
+          />
+          {!fullscreen && <Filters cancelledCount={counts.data?.cancelled} />}
           <Button
-            className="supermesh-icon-button"
+            className="supermesh-icon-button ml-auto"
             size="sm"
             variant="outline"
             title={t(fullscreen ? 'ticketExitFullscreen' : 'ticketFullscreen')}
@@ -137,20 +142,13 @@ export function TicketWorkspace(): ReactNode {
         </div>
       </header>
 
-      {!fullscreen && viewMode === 'list' && (
-        <div className="flex flex-col gap-5">
-          <div>
-            <h2 className="m-0 text-base leading-6 font-medium">{t('ticketTitle')}</h2>
-            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('ticketListDescription')}</p>
-          </div>
-          {counts.isLoading && <p role="status" className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>}
-          {counts.data && <TicketSummary counts={counts.data} />}
-        </div>
+      {!fullscreen && viewMode === 'list' && counts.isLoading && (
+        <p role="status" className="m-0 flex-none text-xs text-(--dsw-alias-label-secondary)">{t('commonLoading')}</p>
       )}
 
-      {!fullscreen && (
+      {!fullscreen && viewMode === 'list' && counts.data && (
         <div className="flex-none">
-          <Filters cancelledCount={counts.data?.cancelled} />
+          <TicketSummary counts={counts.data} />
         </div>
       )}
 

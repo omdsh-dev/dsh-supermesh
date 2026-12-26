@@ -8585,8 +8585,8 @@ const dicts = {
 		ticketBoardTimelineProgress: "进度 {done}/{total}",
 		ticketBoardTimelineActive: "当前：{title}",
 		ticketViewModeLabel: "工单视图",
-		ticketViewBoard: "工单看板",
-		ticketViewList: "工单列表",
+		ticketViewBoard: "看板",
+		ticketViewList: "列表",
 		ticketWorkerWaitingHuman: "等待人工回复",
 		ticketWorkerFailedPending: "执行失败待处理",
 		ticketWorkerWaitingRecovery: "等待恢复",
@@ -10121,8 +10121,8 @@ const dicts = {
 		ticketBoardTimelineProgress: "Progress {done}/{total}",
 		ticketBoardTimelineActive: "Active: {title}",
 		ticketViewModeLabel: "Ticket view",
-		ticketViewBoard: "Ticket board",
-		ticketViewList: "Ticket list",
+		ticketViewBoard: "Board",
+		ticketViewList: "List",
 		ticketWorkerWaitingHuman: "Awaiting human reply",
 		ticketWorkerFailedPending: "Execution failed",
 		ticketWorkerWaitingRecovery: "Awaiting recovery",
@@ -91747,7 +91747,7 @@ function _temp$9(last) {
 }
 // src/client/pages/ticket/components/filters.tsx
 function Filters(t0) {
-	const $ = (0, import_dist.c)(56);
+	const $ = (0, import_dist.c)(54);
 	const { cancelledCount } = t0;
 	const { t } = useTranslation();
 	const { filters, openFilter } = useStore(_temp$8);
@@ -91775,7 +91775,6 @@ function Filters(t0) {
 	let t3;
 	let t4;
 	let t5;
-	let t6;
 	if ($[7] !== active || $[8] !== filters || $[9] !== openFilter || $[10] !== projects.data || $[11] !== resetTicketFilters || $[12] !== setTicketFilterMenu || $[13] !== setTicketFilters || $[14] !== t) {
 		const projectItems = [{
 			id: "all",
@@ -91790,54 +91789,53 @@ function Filters(t0) {
 			label: t("triggerChannelFilter"),
 			items: channelFilterItems(t)
 		}];
-		t3 = "flex flex-wrap items-center gap-2";
-		const t7 = filters.query;
+		const t6 = filters.query;
+		let t7;
+		if ($[18] !== setTicketFilters) {
+			t7 = (event) => setTicketFilters({ query: event.currentTarget.value });
+			$[18] = setTicketFilters;
+			$[19] = t7;
+		} else t7 = $[19];
 		let t8;
-		if ($[19] !== setTicketFilters) {
-			t8 = (event) => setTicketFilters({ query: event.currentTarget.value });
-			$[19] = setTicketFilters;
-			$[20] = t8;
-		} else t8 = $[20];
+		if ($[20] !== t) {
+			t8 = t("ticketSearch");
+			$[20] = t;
+			$[21] = t8;
+		} else t8 = $[21];
 		let t9;
-		if ($[21] !== t) {
+		if ($[22] !== t) {
 			t9 = t("ticketSearch");
-			$[21] = t;
-			$[22] = t9;
-		} else t9 = $[22];
-		let t10;
-		if ($[23] !== t) {
-			t10 = t("ticketSearch");
-			$[23] = t;
-			$[24] = t10;
-		} else t10 = $[24];
-		if ($[25] !== filters.query || $[26] !== t10 || $[27] !== t8 || $[28] !== t9) {
-			t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+			$[22] = t;
+			$[23] = t9;
+		} else t9 = $[23];
+		if ($[24] !== filters.query || $[25] !== t7 || $[26] !== t8 || $[27] !== t9) {
+			t3 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 				type: "text",
-				value: t7,
-				onChange: t8,
-				placeholder: t9,
-				"aria-label": t10,
+				value: t6,
+				onChange: t7,
+				placeholder: t8,
+				"aria-label": t9,
 				className: "min-w-44 flex-1 !text-xs"
 			});
-			$[25] = filters.query;
-			$[26] = t10;
-			$[27] = t8;
-			$[28] = t9;
-			$[29] = t4;
-		} else t4 = $[29];
-		if ($[30] !== active || $[31] !== resetTicketFilters || $[32] !== t) {
-			t5 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			$[24] = filters.query;
+			$[25] = t7;
+			$[26] = t8;
+			$[27] = t9;
+			$[28] = t3;
+		} else t3 = $[28];
+		if ($[29] !== active || $[30] !== resetTicketFilters || $[31] !== t) {
+			t4 = active && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 				size: "sm",
 				variant: "ghost",
 				onClick: resetTicketFilters,
 				children: t("triggerReset")
 			});
-			$[30] = active;
-			$[31] = resetTicketFilters;
-			$[32] = t;
-			$[33] = t5;
-		} else t5 = $[33];
-		t6 = menus.map((menu) => {
+			$[29] = active;
+			$[30] = resetTicketFilters;
+			$[31] = t;
+			$[32] = t4;
+		} else t4 = $[32];
+		t5 = menus.map((menu) => {
 			const currentLabel = menu.items.find((item_1) => item_1.id === filters[menu.key])?.label ?? menu.items[0]?.label ?? "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
 				open: openFilter === menu.key,
@@ -91871,81 +91869,75 @@ function Filters(t0) {
 		$[15] = t3;
 		$[16] = t4;
 		$[17] = t5;
-		$[18] = t6;
 	} else {
 		t3 = $[15];
 		t4 = $[16];
 		t5 = $[17];
-		t6 = $[18];
 	}
-	let t7;
-	if ($[34] !== t) {
-		t7 = t("ticketBoardShowCancelled");
-		$[34] = t;
-		$[35] = t7;
-	} else t7 = $[35];
-	const t8 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
-	let t9;
-	if ($[36] !== t7 || $[37] !== t8) {
-		t9 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t7, t8] });
+	let t6;
+	if ($[33] !== t) {
+		t6 = t("ticketBoardShowCancelled");
+		$[33] = t;
+		$[34] = t6;
+	} else t6 = $[34];
+	const t7 = cancelledCount !== void 0 && cancelledCount > 0 ? ` (${cancelledCount})` : "";
+	let t8;
+	if ($[35] !== t6 || $[36] !== t7) {
+		t8 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t6, t7] });
+		$[35] = t6;
 		$[36] = t7;
 		$[37] = t8;
-		$[38] = t9;
-	} else t9 = $[38];
-	const t10 = filters.showCancelled;
+	} else t8 = $[37];
+	const t9 = filters.showCancelled;
+	let t10;
+	if ($[38] !== t) {
+		t10 = t("ticketBoardShowCancelled");
+		$[38] = t;
+		$[39] = t10;
+	} else t10 = $[39];
 	let t11;
-	if ($[39] !== t) {
-		t11 = t("ticketBoardShowCancelled");
-		$[39] = t;
-		$[40] = t11;
-	} else t11 = $[40];
+	if ($[40] !== setTicketFilters) {
+		t11 = (showCancelled) => setTicketFilters({ showCancelled });
+		$[40] = setTicketFilters;
+		$[41] = t11;
+	} else t11 = $[41];
 	let t12;
-	if ($[41] !== setTicketFilters) {
-		t12 = (showCancelled) => setTicketFilters({ showCancelled });
-		$[41] = setTicketFilters;
-		$[42] = t12;
-	} else t12 = $[42];
-	let t13;
-	if ($[43] !== filters.showCancelled || $[44] !== t11 || $[45] !== t12) {
-		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-			checked: t10,
-			label: t11,
-			onChange: t12
+	if ($[42] !== filters.showCancelled || $[43] !== t10 || $[44] !== t11) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+			checked: t9,
+			label: t10,
+			onChange: t11
 		});
-		$[43] = filters.showCancelled;
+		$[42] = filters.showCancelled;
+		$[43] = t10;
 		$[44] = t11;
 		$[45] = t12;
-		$[46] = t13;
-	} else t13 = $[46];
-	let t14;
-	if ($[47] !== t13 || $[48] !== t9) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+	} else t12 = $[45];
+	let t13;
+	if ($[46] !== t12 || $[47] !== t8) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex h-8 items-center gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-2.5 text-xs text-(--dsw-alias-label-secondary)",
-			children: [t9, t13]
+			children: [t8, t12]
 		});
-		$[47] = t13;
-		$[48] = t9;
-		$[49] = t14;
-	} else t14 = $[49];
-	let t15;
-	if ($[50] !== t14 || $[51] !== t3 || $[52] !== t4 || $[53] !== t5 || $[54] !== t6) {
-		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: t3,
-			children: [
-				t4,
-				t5,
-				t6,
-				t14
-			]
-		});
-		$[50] = t14;
-		$[51] = t3;
-		$[52] = t4;
-		$[53] = t5;
-		$[54] = t6;
-		$[55] = t15;
-	} else t15 = $[55];
-	return t15;
+		$[46] = t12;
+		$[47] = t8;
+		$[48] = t13;
+	} else t13 = $[48];
+	let t14;
+	if ($[49] !== t13 || $[50] !== t3 || $[51] !== t4 || $[52] !== t5) {
+		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			t3,
+			t4,
+			t5,
+			t13
+		] });
+		$[49] = t13;
+		$[50] = t3;
+		$[51] = t4;
+		$[52] = t5;
+		$[53] = t14;
+	} else t14 = $[53];
+	return t14;
 }
 function _temp4$1(item_0) {
 	return {
@@ -92421,7 +92413,7 @@ const BOARD_COLUMNS = [
 	}
 ];
 function TicketWorkspace() {
-	const $ = (0, import_dist.c)(82);
+	const $ = (0, import_dist.c)(92);
 	const { t } = useTranslation();
 	const { filters, viewMode: storedViewMode, fullscreen } = useStore(_temp$6);
 	const viewMode = storedViewMode === "list" ? "list" : "board";
@@ -92443,16 +92435,16 @@ function TicketWorkspace() {
 	const viewTabsId = t2;
 	let t3;
 	if ($[4] !== t) {
-		t3 = t("ticketViewList");
+		t3 = t("ticketViewBoard");
 		$[4] = t;
 		$[5] = t3;
 	} else t3 = $[5];
-	const t4 = `${viewTabsId}-list`;
-	const t5 = `${viewTabsId}-list-panel`;
+	const t4 = `${viewTabsId}-board`;
+	const t5 = `${viewTabsId}-board-panel`;
 	let t6;
 	if ($[6] !== t3 || $[7] !== t4 || $[8] !== t5) {
 		t6 = {
-			value: "list",
+			value: "board",
 			label: t3,
 			id: t4,
 			panelId: t5
@@ -92464,16 +92456,16 @@ function TicketWorkspace() {
 	} else t6 = $[9];
 	let t7;
 	if ($[10] !== t) {
-		t7 = t("ticketViewBoard");
+		t7 = t("ticketViewList");
 		$[10] = t;
 		$[11] = t7;
 	} else t7 = $[11];
-	const t8 = `${viewTabsId}-board`;
-	const t9 = `${viewTabsId}-board-panel`;
+	const t8 = `${viewTabsId}-list`;
+	const t9 = `${viewTabsId}-list-panel`;
 	let t10;
 	if ($[12] !== t7 || $[13] !== t8 || $[14] !== t9) {
 		t10 = {
-			value: "board",
+			value: "list",
 			label: t7,
 			id: t8,
 			panelId: t9
@@ -92587,170 +92579,185 @@ function TicketWorkspace() {
 		$[33] = t23;
 	} else t23 = $[33];
 	let t24;
-	if ($[34] !== t) {
-		t24 = t("ticketViewModeLabel");
-		$[34] = t;
-		$[35] = t24;
-	} else t24 = $[35];
+	if ($[34] !== fullscreen || $[35] !== t || $[36] !== viewMode) {
+		t24 = !fullscreen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+			className: "m-0 text-base leading-6 font-medium",
+			children: t(viewMode === "board" ? "ticketBoardTitle" : "ticketTitle")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t(viewMode === "board" ? "ticketBoardDescription" : "ticketListDescription")
+		})] });
+		$[34] = fullscreen;
+		$[35] = t;
+		$[36] = viewMode;
+		$[37] = t24;
+	} else t24 = $[37];
 	let t25;
-	if ($[36] !== setTicketViewMode || $[37] !== t24 || $[38] !== viewMode || $[39] !== viewTabs) {
-		t25 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
+	if ($[38] !== t) {
+		t25 = t("ticketViewModeLabel");
+		$[38] = t;
+		$[39] = t25;
+	} else t25 = $[39];
+	let t26;
+	if ($[40] !== setTicketViewMode || $[41] !== t25 || $[42] !== viewMode || $[43] !== viewTabs) {
+		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SegmentedTabs, {
 			size: "sm",
 			value: viewMode,
 			onChange: setTicketViewMode,
 			items: viewTabs,
-			label: t24,
+			label: t25,
 			className: "w-fit shrink-0"
 		});
-		$[36] = setTicketViewMode;
-		$[37] = t24;
-		$[38] = viewMode;
-		$[39] = viewTabs;
-		$[40] = t25;
-	} else t25 = $[40];
-	let t26;
-	if ($[41] === Symbol.for("react.memo_cache_sentinel")) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StatusTag, {});
-		$[41] = t26;
-	} else t26 = $[41];
-	const t27 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
-	let t28;
-	if ($[42] !== t || $[43] !== t27) {
-		t28 = t(t27);
-		$[42] = t;
-		$[43] = t27;
-		$[44] = t28;
-	} else t28 = $[44];
-	const t29 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
-	let t30;
-	if ($[45] !== t || $[46] !== t29) {
-		t30 = t(t29);
-		$[45] = t;
-		$[46] = t29;
-		$[47] = t30;
-	} else t30 = $[47];
+		$[40] = setTicketViewMode;
+		$[41] = t25;
+		$[42] = viewMode;
+		$[43] = viewTabs;
+		$[44] = t26;
+	} else t26 = $[44];
+	let t27;
+	if ($[45] !== counts.data?.cancelled || $[46] !== fullscreen) {
+		t27 = !fullscreen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Filters, { cancelledCount: counts.data?.cancelled });
+		$[45] = counts.data?.cancelled;
+		$[46] = fullscreen;
+		$[47] = t27;
+	} else t27 = $[47];
+	const t28 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
+	let t29;
+	if ($[48] !== t || $[49] !== t28) {
+		t29 = t(t28);
+		$[48] = t;
+		$[49] = t28;
+		$[50] = t29;
+	} else t29 = $[50];
+	const t30 = fullscreen ? "ticketExitFullscreen" : "ticketFullscreen";
 	let t31;
-	if ($[48] !== fullscreen || $[49] !== setTicketFullscreen) {
-		t31 = () => setTicketFullscreen(!fullscreen);
-		$[48] = fullscreen;
-		$[49] = setTicketFullscreen;
-		$[50] = t31;
-	} else t31 = $[50];
+	if ($[51] !== t || $[52] !== t30) {
+		t31 = t(t30);
+		$[51] = t;
+		$[52] = t30;
+		$[53] = t31;
+	} else t31 = $[53];
 	let t32;
-	if ($[51] !== fullscreen) {
-		t32 = fullscreen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MinimizeIcon, {
+	if ($[54] !== fullscreen || $[55] !== setTicketFullscreen) {
+		t32 = () => setTicketFullscreen(!fullscreen);
+		$[54] = fullscreen;
+		$[55] = setTicketFullscreen;
+		$[56] = t32;
+	} else t32 = $[56];
+	let t33;
+	if ($[57] !== fullscreen) {
+		t33 = fullscreen ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MinimizeIcon, {
 			width: 15,
 			height: 15
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(MaximizeIcon, {
 			width: 15,
 			height: 15
 		});
-		$[51] = fullscreen;
-		$[52] = t32;
-	} else t32 = $[52];
-	let t33;
-	if ($[53] !== fullscreen || $[54] !== t28 || $[55] !== t30 || $[56] !== t31 || $[57] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center gap-2",
-			children: [t26, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-				className: "supermesh-icon-button",
-				size: "sm",
-				variant: "outline",
-				title: t28,
-				"aria-label": t30,
-				"aria-pressed": fullscreen,
-				onClick: t31,
-				icon: t32
-			})]
-		});
-		$[53] = fullscreen;
-		$[54] = t28;
-		$[55] = t30;
-		$[56] = t31;
-		$[57] = t32;
+		$[57] = fullscreen;
 		$[58] = t33;
 	} else t33 = $[58];
 	let t34;
-	if ($[59] !== t25 || $[60] !== t33) {
-		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-			className: "flex flex-none flex-wrap items-center justify-between gap-3",
-			children: [t25, t33]
+	if ($[59] !== fullscreen || $[60] !== t29 || $[61] !== t31 || $[62] !== t32 || $[63] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			className: "supermesh-icon-button ml-auto",
+			size: "sm",
+			variant: "outline",
+			title: t29,
+			"aria-label": t31,
+			"aria-pressed": fullscreen,
+			onClick: t32,
+			icon: t33
 		});
-		$[59] = t25;
-		$[60] = t33;
-		$[61] = t34;
-	} else t34 = $[61];
+		$[59] = fullscreen;
+		$[60] = t29;
+		$[61] = t31;
+		$[62] = t32;
+		$[63] = t33;
+		$[64] = t34;
+	} else t34 = $[64];
 	let t35;
-	if ($[62] !== counts.data || $[63] !== counts.isLoading || $[64] !== fullscreen || $[65] !== t || $[66] !== viewMode) {
-		t35 = !fullscreen && viewMode === "list" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-5",
+	if ($[65] !== t26 || $[66] !== t27 || $[67] !== t34) {
+		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-wrap items-center gap-2",
 			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-					className: "m-0 text-base leading-6 font-medium",
-					children: t("ticketTitle")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: "m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-					children: t("ticketListDescription")
-				})] }),
-				counts.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					role: "status",
-					className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
-					children: t("commonLoading")
-				}),
-				counts.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { counts: counts.data })
+				t26,
+				t27,
+				t34
 			]
 		});
-		$[62] = counts.data;
-		$[63] = counts.isLoading;
-		$[64] = fullscreen;
-		$[65] = t;
-		$[66] = viewMode;
-		$[67] = t35;
-	} else t35 = $[67];
+		$[65] = t26;
+		$[66] = t27;
+		$[67] = t34;
+		$[68] = t35;
+	} else t35 = $[68];
 	let t36;
-	if ($[68] !== counts.data?.cancelled || $[69] !== fullscreen) {
-		t36 = !fullscreen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "flex-none",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Filters, { cancelledCount: counts.data?.cancelled })
+	if ($[69] !== t24 || $[70] !== t35) {
+		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+			className: "flex flex-none flex-col gap-4",
+			children: [t24, t35]
 		});
-		$[68] = counts.data?.cancelled;
-		$[69] = fullscreen;
-		$[70] = t36;
-	} else t36 = $[70];
+		$[69] = t24;
+		$[70] = t35;
+		$[71] = t36;
+	} else t36 = $[71];
 	let t37;
-	if ($[71] !== counts.error || $[72] !== t) {
-		t37 = counts.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+	if ($[72] !== counts.isLoading || $[73] !== fullscreen || $[74] !== t || $[75] !== viewMode) {
+		t37 = !fullscreen && viewMode === "list" && counts.isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "status",
+			className: "m-0 flex-none text-xs text-(--dsw-alias-label-secondary)",
+			children: t("commonLoading")
+		});
+		$[72] = counts.isLoading;
+		$[73] = fullscreen;
+		$[74] = t;
+		$[75] = viewMode;
+		$[76] = t37;
+	} else t37 = $[76];
+	let t38;
+	if ($[77] !== counts.data || $[78] !== fullscreen || $[79] !== viewMode) {
+		t38 = !fullscreen && viewMode === "list" && counts.data && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: "flex-none",
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSummary, { counts: counts.data })
+		});
+		$[77] = counts.data;
+		$[78] = fullscreen;
+		$[79] = viewMode;
+		$[80] = t38;
+	} else t38 = $[80];
+	let t39;
+	if ($[81] !== counts.error || $[82] !== t) {
+		t39 = counts.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 flex-none text-xs text-(--dsw-alias-state-error-primary)",
 			children: counts.error instanceof Error ? counts.error.message : t("commonError")
 		});
-		$[71] = counts.error;
-		$[72] = t;
-		$[73] = t37;
-	} else t37 = $[73];
-	let t38;
-	if ($[74] !== content || $[75] !== sectionClass || $[76] !== t23 || $[77] !== t34 || $[78] !== t35 || $[79] !== t36 || $[80] !== t37) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[81] = counts.error;
+		$[82] = t;
+		$[83] = t39;
+	} else t39 = $[83];
+	let t40;
+	if ($[84] !== content || $[85] !== sectionClass || $[86] !== t23 || $[87] !== t36 || $[88] !== t37 || $[89] !== t38 || $[90] !== t39) {
+		t40 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: sectionClass,
 			"aria-label": t23,
 			children: [
-				t34,
-				t35,
 				t36,
 				t37,
+				t38,
+				t39,
 				content
 			]
 		});
-		$[74] = content;
-		$[75] = sectionClass;
-		$[76] = t23;
-		$[77] = t34;
-		$[78] = t35;
-		$[79] = t36;
-		$[80] = t37;
-		$[81] = t38;
-	} else t38 = $[81];
-	return t38;
+		$[84] = content;
+		$[85] = sectionClass;
+		$[86] = t23;
+		$[87] = t36;
+		$[88] = t37;
+		$[89] = t38;
+		$[90] = t39;
+		$[91] = t40;
+	} else t40 = $[91];
+	return t40;
 }
 function _temp2$5(entry) {
 	return Boolean(entry[1]);
@@ -94986,7 +94993,7 @@ const store = (0, _deepseek_ai_dsh_client_store.defineStore)({
 				invalid: false
 			},
 			ticket: {
-				viewMode: "list",
+				viewMode: "board",
 				fullscreen: false,
 				openFilter: null,
 				filters: {

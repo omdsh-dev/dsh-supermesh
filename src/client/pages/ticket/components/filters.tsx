@@ -30,7 +30,7 @@ export function Filters({
   ]
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <>
       <Input
         type="text"
         value={filters.query}
@@ -81,6 +81,6 @@ export function Filters({
           onChange={showCancelled => setTicketFilters({ showCancelled })}
         />
       </div>
-    </div>
+    </>
   )
 }

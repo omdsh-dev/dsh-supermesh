@@ -69,7 +69,7 @@ export const store = defineStore({
       },
       setting: { section: (route.section === 'projects' ? 'projects' : 'general') as Section, saved, draft: { ...saved }, notice: null as 'saved' | 'reset' | null, invalid: false },
       ticket: {
-        viewMode: 'list' as TicketViewMode,
+        viewMode: 'board' as TicketViewMode,
         fullscreen: false,
         openFilter: null as 'channel' | 'projectId' | null,
         filters: { query: '', channel: 'all', projectId: 'all', status: 'all', showCancelled: false } as TicketFilters,
