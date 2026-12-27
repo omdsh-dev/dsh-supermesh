@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { relayChatAskToReception, relayChatReplyToReception } from '@/ai/_shared/tools/channel.utils'
+import { looksLikeUncardedQuestion, relayChatAskToReception, relayChatReplyToReception } from '@/ai/_shared/tools/channel.utils'
 import {
   decideTicketApproval,
   normalizeChatConfig,
@@ -118,6 +118,14 @@ async function seedChatThreadAndTrigger(channelId: 'feishu', chatId: string, msg
 }
 
 describe('v2 refinements: single outbound voice relay protocol', () => {
+  it('detects question-like chat text that must use ask_user cards instead of send_channel', () => {
+    expect(looksLikeUncardedQuestion('PR #1510 的只读评审已完成，要不要建单跟进并把评审结论反馈到群里？')).toBe(true)
+    expect(looksLikeUncardedQuestion('这次修复你想走哪个方案？\n单选：\n1. 回滚\n2. 热修复')).toBe(true)
+    expect(looksLikeUncardedQuestion('需要修改/确认：\n1）base 是 main，按仓库规则应改基 dev\n2）漏了 0.4 服务键冒号迁移')).toBe(true)
+    expect(looksLikeUncardedQuestion('已完成后端接口字段扩展与前端联调，全部单元测试通过。\n1. 调整字段\n2. 补充验证')).toBe(false)
+    expect(looksLikeUncardedQuestion('收到，我来看下这几个问题，稍后同步结论。')).toBe(false)
+  })
+
   it('relays orchestrator/manager chat replies into reception inbox without enqueueing user rows', async () => {
     const suffix = randomUUID().slice(0, 8)
     const biz = await mainAgent.create({ id: `biz-${suffix}`, name: `业务-${suffix}` })
@@ -147,6 +155,7 @@ describe('v2 refinements: single outbound voice relay protocol', () => {
     expect(first.row.kind).toBe('notice')
     expect(first.row.mainAgentId).toBe(biz.id)
     expect(first.row.message).toContain('后台中继待转述')
+    expect(first.row.message).toContain('ask_user 交互卡片')
     expect(first.row.message).toContain('ou_alice')
 
     const userRows = (await db.inbox.listOutgoing()).filter(row => row.triggerId === triggerId)
@@ -175,6 +184,8 @@ describe('v2 refinements: single outbound voice relay protocol', () => {
     expect(row.origin).toBe('orchestrator')
     expect(row.kind).toBe('ask')
     expect(row.mainAgentId).toBe(agentId)
+    expect(row.message).toContain('必须调用 ask_user')
+    expect(row.message).toContain('交互卡片')
 
     const nowIso = new Date().toISOString()
     await db.inbox.answerScoped(row.id, '选热修复', { type: 'reception', mainAgentId: agentId }, nowIso)

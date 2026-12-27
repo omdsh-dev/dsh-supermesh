@@ -565,8 +565,9 @@ describe('飞书 Timeline 可视化进度卡片、阶段报告折叠与 60s 心�
     }
     expect(reportPanel).toBeDefined()
     expect(reportPanel.expanded).toBe(false)
+    expect(reportPanel.header.title.content).toContain('▸ 点击展开/收起')
     expect(reportPanel.header.title.content).toContain('阶段播报（1）')
-    expect(reportPanel.header.title.content).toContain('已完成后端接口字段扩展与树形缩进改造')
+    expect(reportPanel.header.title.content).not.toContain('…')
     expect(reportPanel.elements[0]!.content).toContain('已完成后端接口字段扩展与树形缩进改造')
     expect(reportPanel.elements[0]!.content).not.toContain('报告未生成')
 
@@ -592,6 +593,54 @@ describe('飞书 Timeline 可视化进度卡片、阶段报告折叠与 60s 心�
     const digestChanged = progressDigestOf({ ...data, description: '更新后的工单描述' })
     expect(digest1).toBe(digestLater)
     expect(digest1).not.toBe(digestChanged)
+  })
+
+  it('进度卡完整展示长描述与全部步骤，完成后不再用省略号截断或显示启动中占位', () => {
+    const description = '管理员已批准建单：请将 PR #1510 的完整只读评审结论反馈到飞书来源话题，并跟进后续。评审结论要点：方向正确、DSH 0.4.0-rc.1 下 CI 三路全绿，但当前不建议直接合入——1) base 是 main，按仓库规则应改基 dev 并合回 dev；2) 漏了 0.4 服务键冒号迁移（connection:authentication、remote:desktopFiles、remote:sidechat、remote:pluginManager），测试夹具与 scripts/check-clue-artifact.mjs 也要同步；3) README/docs 与 Node 基线未对齐；4) 与 PR #1501 高度收敛；完整结尾标记。'
+    const tasks = Array.from({ length: 16 }, (_, index) => ({
+      id: `t-${index + 1}`,
+      parent: null,
+      title: `步骤 ${index + 1}`,
+      description: '',
+      status: 'done' as const,
+      done: [1, 1] as [number, number],
+      timeShare: 0.05,
+      remaining: 0,
+      mode: 'serial' as const,
+      note: '',
+      details: '',
+      priority: null,
+    }))
+    const doneWithoutTimeline = buildFeishuProgressCard(sampleProgressData({
+      status: 'done',
+      description,
+      timeline: null,
+    }))
+    const doneBody = doneWithoutTimeline.body.elements.find(el => el.element_id === FEISHU_PROGRESS_ELEMENT_ID) as { content: string }
+    expect(doneBody.content).toContain('remote:desktopFiles')
+    expect(doneBody.content).toContain('完整结尾标记')
+    expect(doneBody.content).not.toContain('Worker 已启动')
+    expect(doneBody.content).not.toContain('…')
+
+    const card = buildFeishuProgressCard(sampleProgressData({
+      status: 'done',
+      description,
+      timeline: {
+        available: true,
+        activeTreeId: 'tree-long',
+        progress: [16, 16],
+        trees: [],
+        tasks,
+        reports: [],
+        annotations: [],
+        error: null,
+      },
+    }))
+    const body = card.body.elements.find(el => el.element_id === FEISHU_PROGRESS_ELEMENT_ID) as { content: string }
+    expect(body.content).toContain('步骤 1')
+    expect(body.content).toContain('步骤 16')
+    expect(body.content).not.toContain('…')
+    expect(body.content).not.toContain('另有')
   })
 
   it('notifyFeishuTicketCreated 建单即发卡、支持审批卡原地演进，后续 startFeishuProgressCard 复用同一张卡', async () => {
@@ -794,7 +843,7 @@ describe('飞书结果卡打回表单、自然回复与话题内 ask 自动消�
       header: { title: { content: string } }
       elements: Record<string, unknown>[]
     }>
-    expect(panels.some(panel => panel.header.title.content.startsWith('查看改动明细与验证') && panel.expanded === false)).toBe(true)
+    expect(panels.some(panel => panel.header.title.content.startsWith('▸ 点击展开/收起 · 查看改动明细与验证') && panel.expanded === false)).toBe(true)
     expect(panels.some(panel => JSON.stringify(panel.elements).includes('"tag":"form"'))).toBe(false)
     const topForms = card.body.elements.filter(el => el.tag === 'form')
     expect(topForms).toHaveLength(1)

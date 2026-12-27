@@ -194,6 +194,23 @@ export async function markThread(exec: { agent?: { session?: object } }, threadI
   observe(exec, threadId, await latestVersion(threadId))
 }
 
+const NUMBERED_ITEM_RE = /^\s*(?:\d+[.)、）]|[A-D][.)、])\s*\S/i
+const CONFIRMATION_HEADING_RE = /^\s*[^\n]{0,24}(?:需要|待|请)[^\n]{0,8}(?:确认|修改|决定|选择)[^\n]{0,12}[：:]\s*$/m
+const EXPLICIT_CHOICE_RE = /^\s*(?:单选|多选)(?:[，,]\s*也可自填)?\s*[：:]/m
+
+export function looksLikeUncardedQuestion(text: string): boolean {
+  const normalized = text.trim()
+  if (!normalized)
+    return false
+  if (EXPLICIT_CHOICE_RE.test(normalized))
+    return true
+  const lines = normalized.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  if (lines.some(line => /[？?]$/.test(line)))
+    return true
+  const numbered = lines.filter(line => NUMBERED_ITEM_RE.test(line)).length
+  return numbered >= 2 && CONFIRMATION_HEADING_RE.test(normalized)
+}
+
 /**
  * 聊天渠道单口出声中继：后台主编排 / 项目编排对聊天话题的对外发言不直接发往平台，
  * 而是中继给同一主代理的前台接待（reception），由前台按单群人设与近期上下文统一转述，
@@ -218,7 +235,7 @@ export async function relayChatReplyToReception(input: {
   const body = [
     `[后台中继待转述] 来源：${input.origin === 'manager' ? '项目编排' : '后台主编排'}`,
     ...(hints.length ? [hints.join(' · ')] : []),
-    '请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）：',
+    '请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）；若内容包含需要用户回答或确认的问题，不要混在正文里，改用 ask_user 交互卡片提问（保留 options/allowCustom 与 detail）：',
     '',
     input.text,
   ].join('\n')
@@ -263,7 +280,7 @@ export async function relayChatAskToReception(input: {
         allowCustom: input.allowCustom,
       })
   const lines = [
-    `[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则调用 ask_user(triggerId="${input.triggerId}") 向用户提问并在收到答复后 answer(askId) 回传后台。`,
+    `[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则必须调用 ask_user(triggerId="${input.triggerId}") 发送交互卡片向用户提问（保留 options/allowCustom 与 detail；带 [建单审批信息] 时原样传 approval 参数），并在收到答复后 answer(askId) 回传后台，禁止把问题写成普通文本发送。`,
     ...(input.approval
       ? [`[建单审批信息] ${JSON.stringify(input.approval)}`]
       : []),

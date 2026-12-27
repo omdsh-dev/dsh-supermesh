@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshDeliveryBlockedResponse } from '@/client/apis/index.type'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getApiSupermeshDeliveryBlocked, postApiSupermeshDeliveryAck } from '@/client/apis'
@@ -132,7 +132,13 @@ export function BlockedCard(): ReactNode {
                   <div className="flex shrink-0 items-center gap-2">
                     {group.targets.length > 1 && <Tag tone="danger">{t('overviewDeliveryTargetCount', { count: group.targets.length })}</Tag>}
                     {group.targets.length > 1 && (
-                      <Button size="sm" variant="ghost" aria-expanded={expanded === group.key} onClick={() => setExpanded(value => value === group.key ? null : group.key)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-expanded={expanded === group.key}
+                        icon={<IconChevronDownOutlineRegular size={15} className={`transition-transform duration-120 ${expanded === group.key ? 'rotate-180' : ''}`} />}
+                        onClick={() => setExpanded(value => value === group.key ? null : group.key)}
+                      >
                         {t(expanded === group.key ? 'triggerCollapseBody' : 'triggerExpandBody')}
                       </Button>
                     )}

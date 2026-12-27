@@ -11,6 +11,8 @@ description: 用机器人身份读写飞书消息、话题串、周边上下文�
 
 先处理真人 @ 和私聊，再处理旁听。聊天渠道由同主代理前台接待（Reception）单口对外发声；编排层用原 `triggerId` 调 `send_channel`（确认 `ack`、回答已有问题 `answer`、最终结果 `result`、主动单向通知用环境 `target` 与 `notice`）或 `ask_user` 会自动中继给前台按人设统一转述或发卡。原私聊或话题串内确认保持简短，不回复机器人。`queued` 不是已送达，失败在邮箱处理。
 
+需要用户回答、确认或选择的问题（含评审里的待确认项）一律通过 `ask_user` 交互卡片发出（可带 `options`/`allowCustom`/`detail`），不要写进 `send_channel` 正文；聊天渠道 `send_channel` 文本含待确认问题会被拒绝，飞书提问也不会降级成纯文本。
+
 来自飞书的工单进入 `ready`（或非代码交付完成）时，**系统自动推送 V2 交互结果卡片**（含交付摘要、分仓改动统计、PR / Web 结果页直达链接及「查看结果」「一键合入」「放弃」按钮，回调执行后原地刷新）；编排与前台无需重复手发长结果报告。
 
 旁听无需跟进就静默。需要跟进且策略 `require_approval` 时，主编排或前台用 `ask_user` 传原 `triggerId` 和 `approval: { title, projectId, summary }`。用户可在群内建单确认卡片或 Web 行动中心选「允许建单」或「忽略」，也可引用回复「同意」或「忽略」；获准后再 `dispatch_ticket`，忽略即止，不追问。

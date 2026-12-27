@@ -216,13 +216,6 @@ const KNOWN_VERIFICATION_RUNNERS = new Set([
   'make',
 ])
 
-function clampSingleLine(value: string, maxLen: number): string {
-  const normalized = value.replace(/\s+/g, ' ').trim()
-  if (normalized.length <= maxLen)
-    return normalized
-  return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`
-}
-
 function cleanVerificationName(raw: string): string {
   let cleaned = raw.replace(/\s+/g, ' ').trim()
   while (/^cd\s+\S+\s*&&\s*/i.test(cleaned))
@@ -258,7 +251,7 @@ function cleanVerificationName(raw: string): string {
       cleaned = base
   }
 
-  return clampSingleLine(cleaned, 28)
+  return cleaned
 }
 
 function sanitizeMetrics(items: readonly DeliveryMetric[] | undefined): DeliveryMetric[] {
@@ -271,10 +264,10 @@ function sanitizeMetrics(items: readonly DeliveryMetric[] | undefined): Delivery
     if (!label || !value)
       continue
     result.push({
-      label: clampSingleLine(label, 24),
-      value: clampSingleLine(value, 32),
-      ...(item.before?.trim() ? { before: clampSingleLine(item.before, 24) } : {}),
-      ...(item.delta?.trim() ? { delta: clampSingleLine(item.delta, 20) } : {}),
+      label,
+      value,
+      ...(item.before?.trim() ? { before: item.before.trim() } : {}),
+      ...(item.delta?.trim() ? { delta: item.delta.trim() } : {}),
       ...(item.tone === 'good' || item.tone === 'warn' || item.tone === 'neutral' ? { tone: item.tone } : {}),
     })
   }
@@ -286,7 +279,7 @@ function extractHeadlineFallback(summary: string): string {
     .split(/\r?\n/)
     .map(line => line.replace(/^[#>*\-\s]+/, '').trim())
     .find(Boolean)
-  return (firstLine ?? summary.trim()).slice(0, 220)
+  return firstLine ?? summary.trim()
 }
 
 function sanitizeSteps(items: readonly VisualPlanStep[] | undefined): VisualPlanStep[] {
@@ -298,8 +291,8 @@ function sanitizeSteps(items: readonly VisualPlanStep[] | undefined): VisualPlan
     if (!title)
       continue
     result.push({
-      title: title.slice(0, 140),
-      ...(item.detail?.trim() ? { detail: item.detail.trim().slice(0, 320) } : {}),
+      title,
+      ...(item.detail?.trim() ? { detail: item.detail.trim() } : {}),
       ...(item.status && VALID_STEP_STATUSES.has(item.status) ? { status: item.status } : {}),
     })
   }
@@ -318,7 +311,7 @@ function sanitizeChangeOverview(input: DeliveryChangeOverview | undefined): Deli
         continue
       const key: ChangeRadarDimensionKey = VALID_RADAR_KEYS.has(item.key) ? item.key : 'config'
       const status: ChangeRadarStatus = VALID_RADAR_STATUSES.has(item.status) ? item.status : 'unchanged'
-      dimensions.push({ key, label: label.slice(0, 32), status, detail: detail.slice(0, 120) })
+      dimensions.push({ key, label, status, detail })
     }
   }
   const modules: ChangeModuleItem[] = []
@@ -329,7 +322,7 @@ function sanitizeChangeOverview(input: DeliveryChangeOverview | undefined): Deli
       if (!area || !summary)
         continue
       const action: ChangeModuleAction = VALID_MODULE_ACTIONS.has(item.action) ? item.action : 'modified'
-      modules.push({ area: area.slice(0, 64), action, summary: summary.slice(0, 180) })
+      modules.push({ area, action, summary })
     }
   }
   const verifications: VerificationBadge[] = []
@@ -345,7 +338,7 @@ function sanitizeChangeOverview(input: DeliveryChangeOverview | undefined): Deli
       verifications.push({
         name,
         status,
-        ...(item.detail?.trim() ? { detail: clampSingleLine(item.detail, 40) } : {}),
+        ...(item.detail?.trim() ? { detail: item.detail.trim() } : {}),
       })
     }
   }

@@ -314,6 +314,38 @@ describe('飞书 V2 结果卡片与仓库变更确认卡片', () => {
     expect(rejectedCard.header?.template).toBe('grey')
     expect(failedCard.header?.template).toBe('red')
   })
+
+  it('结果卡完整展示摘要、要点、验证与改动明细，不以省略号截断且折叠入口带点击展开标识', () => {
+    const summary = '已按管理员批准将 PR #1510 的完整只读评审结论反馈到飞书来源话题。方向正确但当前不建议直接合入，需改基 dev、补齐 0.4 冒号服务键迁移、README/docs/changelog 与 Node 基线，并与 PR #1501 收敛。本工单不涉及代码修改，已结案。'
+    const summaryCard = buildFeishuResultCard(sampleResultCardData({ summary }))
+    const summarySerialized = JSON.stringify(summaryCard.body.elements.filter(el => el.tag !== 'form'))
+    expect(summarySerialized).toContain('本工单不涉及代码修改，已结案。')
+    expect(summarySerialized).not.toContain('…')
+
+    const longHighlight = '同步完成全部回归验证，并确认飞书进度卡与结果卡在长描述、长报告和多个验证项下都完整展示，不再以省略号截断任何正文内容。'
+    const longVerification = '真实飞书卡片回调与桌面端展示核对完整通过，覆盖长文本折叠展开、结果摘要与验证记录。'
+    const longDimension = '仅调整飞书卡片构建与折叠面板标题，不改变宿主 DSH 接口、数据库结构或消息回调协议。'
+    const longModule = '同步补齐长内容折叠入口标识与完整内容展示回归测试，覆盖进度卡、结果卡和普通长回复。'
+    const richCard = buildFeishuResultCard(sampleResultCardData({
+      deliverables: sampleDeliverables({
+        headline: '长内容完整展示与折叠标识上线',
+        highlights: [longHighlight, '构建耗时由 11.2s 降至 3.7s', '同步输出 PDF 验收报告', '额外保留第四条完整要点'],
+        changeOverview: {
+          dimensions: [{ key: 'ui', label: '界面与交互', status: 'changed', detail: longDimension }],
+          modules: [{ area: '飞书卡片完整展示', action: 'modified', summary: longModule }],
+          verifications: [{ name: longVerification, status: 'passed', detail: '全部用例通过且无需截断提示' }],
+        },
+      }),
+    }))
+    const serialized = JSON.stringify(richCard.body.elements.filter(el => el.tag !== 'form'))
+    expect(serialized).toContain('额外保留第四条完整要点')
+    expect(serialized).toContain(longVerification)
+    expect(serialized).toContain(longDimension)
+    expect(serialized).toContain(longModule)
+    expect(serialized).not.toContain('…')
+    const panel = richCard.body.elements.find(el => el.tag === 'collapsible_panel') as { header: { title: { content: string } } }
+    expect(panel.header.title.content).toContain('▸ 点击展开/收起')
+  })
 })
 
 describe('qq 结果卡片 Markdown / InlineKeyboard / 降级纯文本与回调解析', () => {

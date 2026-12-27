@@ -69,7 +69,14 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {bodyText && (
-              <Button size="sm" variant="ghost" aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(value => !value)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={expanded}
+                aria-controls={bodyId}
+                icon={<IconChevronDownOutlineRegular size={13} className={`transition-transform duration-120 ${expanded ? 'rotate-180' : ''}`} />}
+                onClick={() => setExpanded(value => !value)}
+              >
                 {t(expanded ? 'triggerCollapseBody' : 'triggerExpandBody')}
               </Button>
             )}

@@ -1,5 +1,6 @@
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { getApiSupermeshSessionIdMailbox, getApiSupermeshSessionRole } from '@/client/apis'
@@ -117,6 +118,7 @@ export function Panel({ sessionId }: Pick<PropsRuntime<'conversation.input.dock'
                         <details className="group ml-6 min-w-0 text-xs">
                           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] text-(--dsw-alias-label-tertiary) [&::-webkit-details-marker]:hidden">
                             <span>{t('mailboxContexts', { count: message.contexts.length })}</span>
+                            <IconChevronDownOutlineRegular size={12} className="shrink-0 transition-transform group-open:rotate-180" />
                           </summary>
                           <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
                             {message.contexts.map((context) => {

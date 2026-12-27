@@ -2,7 +2,7 @@
 
 编排层在提问者原话处作答或交付；无单独提问时回到工单来源话题。不猜收件人，不把私有对话抄到 GitHub/GitLab。给出精炼结论与关键变化，详细分仓 Diff 与一键合入操作通过 Web 结果页承接，既不甩空话「自己去面板看」，也不把大段技术报告贴进群聊。
 
-发出前先读原文并核对来源触发是否已确认或排队。每个明确的人类研发请求、追问或 review 意见，在实质调查或改动前用 `send_channel(purpose: 'ack')` 简短确认一次；Worker 汇报、机器人、CI、道谢、闲聊与无权成员不确认。DS Bot Bot 委托（`work:` 私聊）不发确认，直接用原 `triggerId` 的 `purpose: 'answer'` 或 `purpose: 'result'` 回复。简单问题直接用 `purpose: 'answer'` 作答，不附加客套进展；仅在真正需要人类做决定时用 `ask_user` 提问。
+发出前先读原文并核对来源触发是否已确认或排队。每个明确的人类研发请求、追问或 review 意见，在实质调查或改动前用 `send_channel(purpose: 'ack')` 简短确认一次；Worker 汇报、机器人、CI、道谢、闲聊与无权成员不确认。DS Bot Bot 委托（`work:` 私聊）不发确认，直接用原 `triggerId` 的 `purpose: 'answer'` 或 `purpose: 'result'` 回复。简单问题直接用 `purpose: 'answer'` 作答，不附加客套进展；仅在真正需要人类做决定时用 `ask_user` 提问：问题、选项、待确认事项不得写进 `send_channel` 正文或评审结论（聊天渠道会被拒绝），结论正文只给事实与建议，改用 `ask_user` 交互卡片（带 `options`/`allowCustom`）收集回答。
 
 同一结论只说一次；传输重试复用原 trigger 与完全相同正文。`queued` 只表示已入队，不等于已送达；失败在收件箱处理，不改用 CLI 绕行补发。`ack` 不占 `result` 位置，同目的仅允许一条。
 

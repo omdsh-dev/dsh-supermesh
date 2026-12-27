@@ -28,6 +28,7 @@ import {
   filterContextThreadsForRole,
   filterTicketThreadsForRole,
   isThreadSubscribedForTrigger,
+  looksLikeUncardedQuestion,
   markThread,
   relayChatReplyToReception,
   replyKey,
@@ -668,6 +669,8 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
   const target = resolved.target
   if (!isMessagingChannelId(target.channelId))
     throw new Error('notice 只能发往聊天渠道目标')
+  if (looksLikeUncardedQuestion(args.text))
+    throw new Error('检测到正文包含需要用户回答或确认的问题：聊天渠道提问必须使用 ask_user 交互卡片（options/allowCustom），send_channel 只发结论或通知，不能夹带问题。')
   const idempotency = args.idempotencyKey?.trim()
   const dedupeKey = replyKey(JSON.stringify([
     target.channelId,
@@ -770,6 +773,8 @@ export const send_channel = defineTool({
       throw new Error('该触发没有可回复地址')
 
     requireObserved(exec, thread.id, 'reply')
+    if (thread.kind === 'chat' && isMessagingChannelId(thread.channelId) && looksLikeUncardedQuestion(args.text))
+      throw new Error('检测到正文包含需要用户回答或确认的问题：聊天渠道提问必须使用 ask_user 交互卡片（options/allowCustom），send_channel 只发结论或通知，不能夹带问题。请把结论与问题拆开，问题改用 ask_user（项目编排经 escalate/ask 上送）。')
 
     if (identity.role === 'manager' && thread.projectId !== identity.projectId) {
       const tickets = await Promise.all((await db.ticketThread.listByThread(thread.id))

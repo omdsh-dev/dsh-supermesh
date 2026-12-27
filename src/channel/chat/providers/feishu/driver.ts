@@ -558,6 +558,7 @@ async function sendOutboundRequest(
 
   let sent: FeishuSendResponse
   let usedFallback = false
+  const cardOnlyKind = request.kind === 'ask' || request.kind === 'approval' || request.kind === 'repo_add'
   try {
     sent = await dispatchOnce(msgType, content, request.inboxId)
     rememberFeishuOwnMessage(sent.messageId)
@@ -585,6 +586,9 @@ async function sendOutboundRequest(
       if (retried) {
         sent = retried
       }
+      else if (cardOnlyKind) {
+        throw error
+      }
       else {
         sent = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
         rememberFeishuOwnMessage(sent.messageId)
@@ -597,6 +601,8 @@ async function sendOutboundRequest(
       && error instanceof FeishuApiError
       && error.feishuCode === FEISHU_FORMAT_ERROR_CODE
     ) {
+      if (cardOnlyKind)
+        throw error
       sent = await dispatchOnce('text', { text: request.text }, `${request.inboxId}:txt`)
       rememberFeishuOwnMessage(sent.messageId)
       await sendFallbackImages()

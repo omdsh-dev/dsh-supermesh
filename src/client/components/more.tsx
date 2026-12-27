@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
 
@@ -52,8 +53,11 @@ export function More({ children, height = 120 }: { children: ReactNode, height?:
       </div>
       {long && (
         <div className={clipped ? 'pointer-events-none absolute inset-x-0 bottom-1 flex justify-center' : 'mt-2 flex justify-center'}>
-          <button type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className={`pointer-events-auto cursor-pointer border-0 bg-transparent px-2 py-1 text-[13px] leading-5 text-(--dsw-alias-state-business-primary) underline-offset-4 focus-visible:underline ${clipped ? 'group-hover/more:underline' : 'hover:underline'}`}>
-            {t(expanded ? 'commonCollapse' : 'ticketExpandMessage')}
+          <button type="button" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className={`pointer-events-auto cursor-pointer border-0 bg-transparent px-2 py-1 text-[13px] leading-5 text-(--dsw-alias-state-business-primary) underline underline-offset-4 focus-visible:underline ${clipped ? 'group-hover/more:underline' : 'hover:underline'}`}>
+            <span className="inline-flex items-center gap-1">
+              {t(expanded ? 'commonCollapse' : 'ticketExpandMessage')}
+              <IconChevronDownOutlineRegular size={13} className={`transition-transform duration-120 ${expanded ? 'rotate-180' : ''}`} />
+            </span>
           </button>
         </div>
       )}

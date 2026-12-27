@@ -701,7 +701,7 @@ describe('feishu Open API HTTP client against local node:http server', () => {
     expect(tokenIssueCount).toBe(2)
   })
 
-  it('sends and replies with deterministic uuid idempotency, interactive card fallback, image download, and message history', async () => {
+  it('sends and replies with deterministic uuid idempotency, keeps ask/approval cards interactive, image download, and message history', async () => {
     const longInboxId = 'feishu:oc_grp_long_identifier_1234567890:batch:om_message_9876543210:inbox:user'
     const derived = deriveFeishuUuid(longInboxId)
     expect(derived.length).toBeLessThanOrEqual(50)
@@ -746,7 +746,8 @@ describe('feishu Open API HTTP client against local node:http server', () => {
     })).rejects.toSatisfy((err: unknown) => isFeishuGoneError(err))
 
     failNextInteractiveFormat = true
-    const fallbackSent = await feishuDriver.send(
+    recordedRequests.length = 0
+    await expect(feishuDriver.send(
       {
         inboxId: 'ask_card_fb_1',
         kind: 'approval',
@@ -768,8 +769,8 @@ describe('feishu Open API HTTP client against local node:http server', () => {
         },
       },
       creds(),
-    )
-    expect(fallbackSent).toMatchObject({ usedFallback: true })
+    )).rejects.toMatchObject({ feishuCode: 230001 })
+    expect(recordedRequests.some(req => req.body?.msg_type === 'text')).toBe(false)
 
     const directImg = await downloadFeishuAttachment(creds(), 'om_img_1', 'img_direct')
     expect(directImg).toEqual(PNG_BYTES)

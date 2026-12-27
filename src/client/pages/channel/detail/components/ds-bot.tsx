@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
 import type { ChatMemberOption } from '@/client/pages/channel/detail/components/chat-user-list'
-import { Button, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
@@ -436,7 +436,10 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
                   className="flex cursor-pointer items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-sm font-medium text-(--dsw-alias-label-primary) outline-none"
                 >
                   <span>{t('channelDsBotAdvanced')}</span>
-                  <span className="text-xs font-normal text-(--dsw-alias-label-tertiary)">{t(advancedOpen ? 'channelChatHide' : 'channelChatShow')}</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-normal text-(--dsw-alias-label-tertiary)">
+                    {t(advancedOpen ? 'channelChatHide' : 'channelChatShow')}
+                    <IconChevronDownOutlineRegular size={12} className={`transition-transform duration-120 ${advancedOpen ? 'rotate-180' : ''}`} />
+                  </span>
                 </button>
                 {advancedOpen && (
                   <div className="flex flex-col gap-4 border-t border-(--dsw-alias-border-l3) pt-4">

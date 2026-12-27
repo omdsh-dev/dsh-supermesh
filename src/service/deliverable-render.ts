@@ -29,8 +29,12 @@ export interface RenderedVisualOutputs {
   exportedImageFile?: string
 }
 
+function normalizeText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
 function clampText(value: string, maxLen: number): string {
-  const normalized = value.replace(/\s+/g, ' ').trim()
+  const normalized = normalizeText(value)
   if (normalized.length <= maxLen)
     return normalized
   return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`
@@ -67,10 +71,10 @@ function buildPosterStatItems(pkg: DeliveryPackage): PosterStatItem[] {
   const stats: PosterStatItem[] = []
   for (const metric of pkg.metrics.slice(0, 3)) {
     stats.push({
-      label: clampText(metric.label, 20),
-      value: clampText(metric.value, 24),
-      ...(metric.before ? { before: clampText(metric.before, 16) } : {}),
-      ...(metric.delta ? { delta: clampText(metric.delta, 16) } : {}),
+      label: normalizeText(metric.label),
+      value: normalizeText(metric.value),
+      ...(metric.before ? { before: normalizeText(metric.before) } : {}),
+      ...(metric.delta ? { delta: normalizeText(metric.delta) } : {}),
       tone: metric.tone ?? 'neutral',
     })
   }
@@ -95,7 +99,7 @@ function buildPosterStatItems(pkg: DeliveryPackage): PosterStatItem[] {
     if (risks.length > 0) {
       stats.push({
         label: '风险提示',
-        value: clampText(risks[0]!.label, 18),
+        value: normalizeText(risks[0]!.label),
         delta: `${risks.length} 项关注`,
         tone: 'warn',
       })
@@ -131,7 +135,7 @@ export async function buildDeliveryReportHtml(
   filesDir: string,
   meta: RenderMeta,
 ): Promise<string> {
-  const headline = clampText(pkg.headline.trim() || meta.summary?.trim() || meta.title, 200)
+  const headline = normalizeText(pkg.headline.trim() || meta.summary?.trim() || meta.title)
   const statItems = buildPosterStatItems(pkg)
   const statColsClass = statItems.length === 1 ? 'cols-1' : statItems.length === 2 ? 'cols-2' : 'cols-3'
   const statCards = statItems.map((item) => {
@@ -164,8 +168,7 @@ export async function buildDeliveryReportHtml(
   }).join('')
 
   const highlightItems = pkg.highlights
-    .slice(0, 6)
-    .map(item => `<li>${escapeHtml(clampText(item, 120))}</li>`)
+    .map(item => `<li>${escapeHtml(normalizeText(item))}</li>`)
     .join('')
 
   const changeOverview = pkg.changeOverview
@@ -187,7 +190,7 @@ export async function buildDeliveryReportHtml(
     return `<span class="radar-pill ${cls}">${prefix}${escapeHtml(dim.label)}${suffix}</span>`
   }).join('')
 
-  const moduleRows = changeOverview?.modules.slice(0, 8).map((mod) => {
+  const moduleRows = changeOverview?.modules.map((mod) => {
     const actionLabel = mod.action === 'added'
       ? '新增'
       : mod.action === 'refactored'
@@ -200,23 +203,23 @@ export async function buildDeliveryReportHtml(
     return `
       <div class="module-row">
         <span class="module-action action-${escapeHtml(mod.action)}">${actionLabel}</span>
-        <span class="module-area">${escapeHtml(clampText(mod.area, 40))}</span>
-        <span class="module-summary">${escapeHtml(clampText(mod.summary, 96))}</span>
+        <span class="module-area">${escapeHtml(normalizeText(mod.area))}</span>
+        <span class="module-summary">${escapeHtml(normalizeText(mod.summary))}</span>
       </div>
     `
   }).join('') ?? ''
 
-  const verifyBadges = changeOverview?.verifications.slice(0, 8).map((item) => {
+  const verifyBadges = changeOverview?.verifications.map((item) => {
     const cls = item.status === 'passed'
       ? 'tone-good'
       : item.status === 'failed'
         ? 'tone-risk'
         : 'tone-neutral'
     const icon = item.status === 'passed' ? '✓' : item.status === 'failed' ? '✕' : '○'
-    return `<span class="verify-pill ${cls}">${icon} ${escapeHtml(clampText(item.name, 28))}${item.detail ? ` · ${escapeHtml(clampText(item.detail, 40))}` : ''}</span>`
+    return `<span class="verify-pill ${cls}">${icon} ${escapeHtml(normalizeText(item.name))}${item.detail ? ` · ${escapeHtml(normalizeText(item.detail))}` : ''}</span>`
   }).join('') ?? ''
 
-  const stepItems = (pkg.steps ?? []).slice(0, 8).map((step, index) => {
+  const stepItems = (pkg.steps ?? []).map((step, index) => {
     const statusCls = step.status === 'done'
       ? 'step-done'
       : step.status === 'active'
@@ -228,8 +231,8 @@ export async function buildDeliveryReportHtml(
       <div class="step-row">
         <span class="step-num ${statusCls}">${index + 1}</span>
         <div class="step-body">
-          <div class="step-title">${escapeHtml(clampText(step.title, 80))}</div>
-          ${step.detail ? `<div class="step-detail">${escapeHtml(clampText(step.detail, 140))}</div>` : ''}
+          <div class="step-title">${escapeHtml(normalizeText(step.title))}</div>
+          ${step.detail ? `<div class="step-detail">${escapeHtml(normalizeText(step.detail))}</div>` : ''}
         </div>
       </div>
     `
@@ -237,7 +240,7 @@ export async function buildDeliveryReportHtml(
 
   const compareBlocks: string[] = []
   const singleVisualCards: string[] = []
-  for (const visual of pkg.visuals.slice(0, 6)) {
+  for (const visual of pkg.visuals) {
     if (visual.kind === 'compare') {
       const [beforeUri, afterUri] = await Promise.all([
         toDataUri(filesDir, visual.beforeFileName, visual.beforeMimeType),
@@ -247,7 +250,7 @@ export async function buildDeliveryReportHtml(
         continue
       compareBlocks.push(`
         <figure class="visual-card">
-          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
           <div class="compare-grid">
             <div class="compare-pane">
               <div class="compare-label">${escapeHtml(visual.beforeLabel)}</div>
@@ -267,7 +270,7 @@ export async function buildDeliveryReportHtml(
         continue
       singleVisualCards.push(`
         <figure class="visual-card">
-          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
           <img class="visual-img" src="${dataUri}" alt="${escapeHtml(visual.title)}" />
         </figure>
       `)
@@ -279,7 +282,7 @@ export async function buildDeliveryReportHtml(
       if (renderedUri) {
         singleVisualCards.push(`
           <figure class="visual-card">
-            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+            <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
             <img class="visual-img" src="${renderedUri}" alt="${escapeHtml(visual.title)}" />
           </figure>
         `)
@@ -287,8 +290,8 @@ export async function buildDeliveryReportHtml(
       else {
         singleVisualCards.push(`
           <figure class="visual-card">
-            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
-            <pre class="diagram-code">${escapeHtml(visual.diagram.slice(0, 1200))}</pre>
+            <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
+            <pre class="diagram-code">${escapeHtml(visual.diagram)}</pre>
           </figure>
         `)
       }
@@ -1109,7 +1112,7 @@ export async function renderCompositeSummaryImage(
     for (const item of (items ?? []).slice(0, maxCount)) {
       const uri = await filePathToDataUri(item.path)
       if (uri)
-        result.push({ dataUri: uri, label: clampText(item.label?.trim() || '', 48) })
+        result.push({ dataUri: uri, label: normalizeText(item.label?.trim() || '') })
     }
     return result
   }
@@ -1173,9 +1176,9 @@ export async function renderCompositeSummaryImage(
       <span class="badge-mode">${escapeHtml(modeLabel)}</span>
     </header>
     <div class="body">
-      <h1>${escapeHtml(clampText(input.title, 120))}</h1>
-      <p class="headline">${escapeHtml(clampText(input.headline, 240))}</p>
-      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map(item => `<li>${escapeHtml(clampText(item, 120))}</li>`).join('')}</ul></section>` : ''}
+      <h1>${escapeHtml(normalizeText(input.title))}</h1>
+      <p class="headline">${escapeHtml(normalizeText(input.headline))}</p>
+      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map(item => `<li>${escapeHtml(normalizeText(item))}</li>`).join('')}</ul></section>` : ''}
       ${renderGallery('交付成果图', outputs)}
       ${renderGallery('工单发起图片', inputs)}
     </div>

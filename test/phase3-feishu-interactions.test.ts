@@ -59,6 +59,15 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
       channelId: 'feishu',
     })
 
+    const described = parseFeishuAskOptions([
+      '评审里的待确认项要怎么处理？',
+      '单选，也可自填：',
+      '1. 用卡片逐条确认 (Recommended)：发送交互卡片，支持点选或补充说明',
+      '2. 先只回复结论：暂不收集确认项',
+    ].join('\n'))
+    expect(described.options.map(option => option.label)).toEqual(['用卡片逐条确认 (推荐)', '先只回复结论'])
+    expect(described.options[0]!.value).toBe('用卡片逐条确认：发送交互卡片，支持点选或补充说明')
+
     const plainCard = buildFeishuAskCard('ask-plain', '请问这个问题在哪个环境复现？')
     expect(plainCard).not.toBeNull()
     const plainActions = plainCard!.elements?.find(el => el.tag === 'action') as { actions: { value: { action: string, askId: string } }[] }
@@ -81,6 +90,7 @@ describe('phase 3: Feishu interactive cards, reactions, mentions, names & file a
     expect(card.body!.elements[1]).toMatchObject({
       tag: 'collapsible_panel',
       expanded: false,
+      header: { title: { content: '▸ 点击展开/收起完整详情' } },
     })
   })
 

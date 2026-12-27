@@ -7579,8 +7579,11 @@ async function uploadFeishuImage(credentials, data, signal, fileName = "image.pn
 	throw new FeishuApiError(path, -1, 401, "token_refresh_exhausted", "not_logged_in");
 }
 // src/service/deliverable-render.ts
+function normalizeText(value) {
+	return value.replace(/\s+/g, " ").trim();
+}
 function clampText(value, maxLen) {
-	const normalized = value.replace(/\s+/g, " ").trim();
+	const normalized = normalizeText(value);
 	if (normalized.length <= maxLen) return normalized;
 	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
 }
@@ -7597,10 +7600,10 @@ async function toDataUri(filesDir, fileName, mimeType) {
 function buildPosterStatItems(pkg) {
 	const stats = [];
 	for (const metric of pkg.metrics.slice(0, 3)) stats.push({
-		label: clampText(metric.label, 20),
-		value: clampText(metric.value, 24),
-		...metric.before ? { before: clampText(metric.before, 16) } : {},
-		...metric.delta ? { delta: clampText(metric.delta, 16) } : {},
+		label: normalizeText(metric.label),
+		value: normalizeText(metric.value),
+		...metric.before ? { before: normalizeText(metric.before) } : {},
+		...metric.delta ? { delta: normalizeText(metric.delta) } : {},
 		tone: metric.tone ?? "neutral"
 	});
 	const verifications = pkg.changeOverview?.verifications ?? [];
@@ -7621,7 +7624,7 @@ function buildPosterStatItems(pkg) {
 		const changed = dimensions.filter((d) => d.status === "changed");
 		if (risks.length > 0) stats.push({
 			label: "风险提示",
-			value: clampText(risks[0].label, 18),
+			value: normalizeText(risks[0].label),
 			delta: `${risks.length} 项关注`,
 			tone: "warn"
 		});
@@ -7644,7 +7647,7 @@ function buildPosterStatItems(pkg) {
 	return stats;
 }
 async function buildDeliveryReportHtml(pkg, filesDir, meta) {
-	const headline = clampText(pkg.headline.trim() || meta.summary?.trim() || meta.title, 200);
+	const headline = normalizeText(pkg.headline.trim() || meta.summary?.trim() || meta.title);
 	const statItems = buildPosterStatItems(pkg);
 	const statColsClass = statItems.length === 1 ? "cols-1" : statItems.length === 2 ? "cols-2" : "cols-3";
 	const statCards = statItems.map((item) => {
@@ -7663,7 +7666,7 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
       </div>
     `;
 	}).join("");
-	const highlightItems = pkg.highlights.slice(0, 6).map((item) => `<li>${escapeHtml(clampText(item, 120))}</li>`).join("");
+	const highlightItems = pkg.highlights.map((item) => `<li>${escapeHtml(normalizeText(item))}</li>`).join("");
 	const changeOverview = pkg.changeOverview;
 	const radarChips = (changeOverview ? [
 		...changeOverview.dimensions.filter((d) => d.status === "risk"),
@@ -7675,38 +7678,38 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
 		const suffix = dim.status === "unchanged" ? "未变" : "";
 		return `<span class="radar-pill ${cls}">${prefix}${escapeHtml(dim.label)}${suffix}</span>`;
 	}).join("");
-	const moduleRows = changeOverview?.modules.slice(0, 8).map((mod) => {
+	const moduleRows = changeOverview?.modules.map((mod) => {
 		const actionLabel = mod.action === "added" ? "新增" : mod.action === "refactored" ? "重构" : mod.action === "removed" ? "移除" : mod.action === "fixed" ? "修复" : "修改";
 		return `
       <div class="module-row">
         <span class="module-action action-${escapeHtml(mod.action)}">${actionLabel}</span>
-        <span class="module-area">${escapeHtml(clampText(mod.area, 40))}</span>
-        <span class="module-summary">${escapeHtml(clampText(mod.summary, 96))}</span>
+        <span class="module-area">${escapeHtml(normalizeText(mod.area))}</span>
+        <span class="module-summary">${escapeHtml(normalizeText(mod.summary))}</span>
       </div>
     `;
 	}).join("") ?? "";
-	const verifyBadges = changeOverview?.verifications.slice(0, 8).map((item) => {
-		return `<span class="verify-pill ${item.status === "passed" ? "tone-good" : item.status === "failed" ? "tone-risk" : "tone-neutral"}">${item.status === "passed" ? "✓" : item.status === "failed" ? "✕" : "○"} ${escapeHtml(clampText(item.name, 28))}${item.detail ? ` · ${escapeHtml(clampText(item.detail, 40))}` : ""}</span>`;
+	const verifyBadges = changeOverview?.verifications.map((item) => {
+		return `<span class="verify-pill ${item.status === "passed" ? "tone-good" : item.status === "failed" ? "tone-risk" : "tone-neutral"}">${item.status === "passed" ? "✓" : item.status === "failed" ? "✕" : "○"} ${escapeHtml(normalizeText(item.name))}${item.detail ? ` · ${escapeHtml(normalizeText(item.detail))}` : ""}</span>`;
 	}).join("") ?? "";
-	const stepItems = (pkg.steps ?? []).slice(0, 8).map((step, index) => {
+	const stepItems = (pkg.steps ?? []).map((step, index) => {
 		return `
       <div class="step-row">
         <span class="step-num ${step.status === "done" ? "step-done" : step.status === "active" ? "step-active" : step.status === "risk" ? "step-risk" : "step-pending"}">${index + 1}</span>
         <div class="step-body">
-          <div class="step-title">${escapeHtml(clampText(step.title, 80))}</div>
-          ${step.detail ? `<div class="step-detail">${escapeHtml(clampText(step.detail, 140))}</div>` : ""}
+          <div class="step-title">${escapeHtml(normalizeText(step.title))}</div>
+          ${step.detail ? `<div class="step-detail">${escapeHtml(normalizeText(step.detail))}</div>` : ""}
         </div>
       </div>
     `;
 	}).join("");
 	const compareBlocks = [];
 	const singleVisualCards = [];
-	for (const visual of pkg.visuals.slice(0, 6)) if (visual.kind === "compare") {
+	for (const visual of pkg.visuals) if (visual.kind === "compare") {
 		const [beforeUri, afterUri] = await Promise.all([toDataUri(filesDir, visual.beforeFileName, visual.beforeMimeType), toDataUri(filesDir, visual.afterFileName, visual.afterMimeType)]);
 		if (!beforeUri && !afterUri) continue;
 		compareBlocks.push(`
         <figure class="visual-card">
-          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
           <div class="compare-grid">
             <div class="compare-pane">
               <div class="compare-label">${escapeHtml(visual.beforeLabel)}</div>
@@ -7724,7 +7727,7 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
 		if (!dataUri) continue;
 		singleVisualCards.push(`
         <figure class="visual-card">
-          <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+          <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
           <img class="visual-img" src="${dataUri}" alt="${escapeHtml(visual.title)}" />
         </figure>
       `);
@@ -7732,14 +7735,14 @@ async function buildDeliveryReportHtml(pkg, filesDir, meta) {
 		const renderedUri = visual.renderedFileName ? await toDataUri(filesDir, visual.renderedFileName, "image/png") : null;
 		if (renderedUri) singleVisualCards.push(`
           <figure class="visual-card">
-            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
+            <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
             <img class="visual-img" src="${renderedUri}" alt="${escapeHtml(visual.title)}" />
           </figure>
         `);
 		else singleVisualCards.push(`
           <figure class="visual-card">
-            <figcaption class="visual-title">${escapeHtml(clampText(visual.title, 60))}</figcaption>
-            <pre class="diagram-code">${escapeHtml(visual.diagram.slice(0, 1200))}</pre>
+            <figcaption class="visual-title">${escapeHtml(normalizeText(visual.title))}</figcaption>
+            <pre class="diagram-code">${escapeHtml(visual.diagram)}</pre>
           </figure>
         `);
 	}
@@ -8511,7 +8514,7 @@ async function renderCompositeSummaryImage(input, outPngPath, timeoutMs = 15e3) 
 			const uri = await filePathToDataUri(item.path);
 			if (uri) result.push({
 				dataUri: uri,
-				label: clampText(item.label?.trim() || "", 48)
+				label: normalizeText(item.label?.trim() || "")
 			});
 		}
 		return result;
@@ -8569,9 +8572,9 @@ async function renderCompositeSummaryImage(input, outPngPath, timeoutMs = 15e3) 
       <span class="badge-mode">${escapeHtml(modeLabel)}</span>
     </header>
     <div class="body">
-      <h1>${escapeHtml(clampText(input.title, 120))}</h1>
-      <p class="headline">${escapeHtml(clampText(input.headline, 240))}</p>
-      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map((item) => `<li>${escapeHtml(clampText(item, 120))}</li>`).join("")}</ul></section>` : ""}
+      <h1>${escapeHtml(normalizeText(input.title))}</h1>
+      <p class="headline">${escapeHtml(normalizeText(input.headline))}</p>
+      ${highlights.length ? `<section class="section"><h2 class="section-title">核心要点</h2><ul class="highlights">${highlights.map((item) => `<li>${escapeHtml(normalizeText(item))}</li>`).join("")}</ul></section>` : ""}
       ${renderGallery("交付成果图", outputs)}
       ${renderGallery("工单发起图片", inputs)}
     </div>
@@ -9027,11 +9030,6 @@ const KNOWN_VERIFICATION_RUNNERS = /* @__PURE__ */ new Set([
 	"zsh",
 	"make"
 ]);
-function clampSingleLine$1(value, maxLen) {
-	const normalized = value.replace(/\s+/g, " ").trim();
-	if (normalized.length <= maxLen) return normalized;
-	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
-}
 function cleanVerificationName(raw) {
 	let cleaned = raw.replace(/\s+/g, " ").trim();
 	while (/^cd\s+\S+\s*&&\s*/i.test(cleaned)) cleaned = cleaned.replace(/^cd\s+\S+\s*&&\s*/i, "").trim();
@@ -9054,7 +9052,7 @@ function cleanVerificationName(raw) {
 		const base = basename(cleaned);
 		if (base) cleaned = base;
 	}
-	return clampSingleLine$1(cleaned, 28);
+	return cleaned;
 }
 function sanitizeMetrics(items) {
 	if (!Array.isArray(items)) return [];
@@ -9064,17 +9062,17 @@ function sanitizeMetrics(items) {
 		const value = item?.value?.trim();
 		if (!label || !value) continue;
 		result.push({
-			label: clampSingleLine$1(label, 24),
-			value: clampSingleLine$1(value, 32),
-			...item.before?.trim() ? { before: clampSingleLine$1(item.before, 24) } : {},
-			...item.delta?.trim() ? { delta: clampSingleLine$1(item.delta, 20) } : {},
+			label,
+			value,
+			...item.before?.trim() ? { before: item.before.trim() } : {},
+			...item.delta?.trim() ? { delta: item.delta.trim() } : {},
 			...item.tone === "good" || item.tone === "warn" || item.tone === "neutral" ? { tone: item.tone } : {}
 		});
 	}
 	return result;
 }
 function extractHeadlineFallback(summary) {
-	return (summary.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? summary.trim()).slice(0, 220);
+	return summary.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? summary.trim();
 }
 function sanitizeSteps(items) {
 	if (!Array.isArray(items)) return [];
@@ -9083,8 +9081,8 @@ function sanitizeSteps(items) {
 		const title = item?.title?.trim();
 		if (!title) continue;
 		result.push({
-			title: title.slice(0, 140),
-			...item.detail?.trim() ? { detail: item.detail.trim().slice(0, 320) } : {},
+			title,
+			...item.detail?.trim() ? { detail: item.detail.trim() } : {},
 			...item.status && VALID_STEP_STATUSES.has(item.status) ? { status: item.status } : {}
 		});
 	}
@@ -9101,9 +9099,9 @@ function sanitizeChangeOverview(input) {
 		const status = VALID_RADAR_STATUSES.has(item.status) ? item.status : "unchanged";
 		dimensions.push({
 			key,
-			label: label.slice(0, 32),
+			label,
 			status,
-			detail: detail.slice(0, 120)
+			detail
 		});
 	}
 	const modules = [];
@@ -9113,9 +9111,9 @@ function sanitizeChangeOverview(input) {
 		if (!area || !summary) continue;
 		const action = VALID_MODULE_ACTIONS.has(item.action) ? item.action : "modified";
 		modules.push({
-			area: area.slice(0, 64),
+			area,
 			action,
-			summary: summary.slice(0, 180)
+			summary
 		});
 	}
 	const verifications = [];
@@ -9128,7 +9126,7 @@ function sanitizeChangeOverview(input) {
 		verifications.push({
 			name,
 			status,
-			...item.detail?.trim() ? { detail: clampSingleLine$1(item.detail, 40) } : {}
+			...item.detail?.trim() ? { detail: item.detail.trim() } : {}
 		});
 	}
 	if (!dimensions.length && !modules.length && !verifications.length) return void 0;
@@ -11988,6 +11986,17 @@ async function latestVersion(threadId) {
 async function markThread(exec, threadId) {
 	observe(exec, threadId, await latestVersion(threadId));
 }
+const NUMBERED_ITEM_RE = /^\s*(?:\d+[.)、）]|[A-D][.)、])\s*\S/i;
+const CONFIRMATION_HEADING_RE = /^\s*[^\n]{0,24}(?:需要|待|请)[^\n]{0,8}(?:确认|修改|决定|选择)[^\n]{0,12}[：:]\s*$/m;
+const EXPLICIT_CHOICE_RE = /^\s*(?:单选|多选)(?:[，,]\s*也可自填)?\s*[：:]/m;
+function looksLikeUncardedQuestion(text) {
+	const normalized = text.trim();
+	if (!normalized) return false;
+	if (EXPLICIT_CHOICE_RE.test(normalized)) return true;
+	const lines = normalized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	if (lines.some((line) => /[？?]$/.test(line))) return true;
+	return lines.filter((line) => NUMBERED_ITEM_RE.test(line)).length >= 2 && CONFIRMATION_HEADING_RE.test(normalized);
+}
 /**
 * 聊天渠道单口出声中继：后台主编排 / 项目编排对聊天话题的对外发言不直接发往平台，
 * 而是中继给同一主代理的前台接待（reception），由前台按单群人设与近期上下文统一转述，
@@ -12001,7 +12010,7 @@ async function relayChatReplyToReception(input) {
 	const body = [
 		`[后台中继待转述] 来源：${input.origin === "manager" ? "项目编排" : "后台主编排"}`,
 		...hints.length ? [hints.join(" · ")] : [],
-		"请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）：",
+		"请结合近期聊天上下文与当前生效人设，用统一自然口吻通过 send_channel 向群/私聊转述以下内容（避免原样泄露内部仓库名或重复寒暄）；若内容包含需要用户回答或确认的问题，不要混在正文里，改用 ask_user 交互卡片提问（保留 options/allowCustom 与 detail）：",
 		"",
 		input.text
 	].join("\n");
@@ -12033,7 +12042,7 @@ async function relayChatAskToReception(input) {
 		allowCustom: input.allowCustom
 	});
 	const lines = [
-		`[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则调用 ask_user(triggerId="${input.triggerId}") 向用户提问并在收到答复后 answer(askId) 回传后台。`,
+		`[后台提问待转交] 请以统一口吻向用户确认；若你已从上下文或记忆中确知答案可直接 answer(askId)，否则必须调用 ask_user(triggerId="${input.triggerId}") 发送交互卡片向用户提问（保留 options/allowCustom 与 detail；带 [建单审批信息] 时原样传 approval 参数），并在收到答复后 answer(askId) 回传后台，禁止把问题写成普通文本发送。`,
 		...input.approval ? [`[建单审批信息] ${JSON.stringify(input.approval)}`] : [],
 		"",
 		formatted
@@ -13446,6 +13455,7 @@ async function sendOutboundRequest(request, credentials, signal) {
 	};
 	let sent;
 	let usedFallback = false;
+	const cardOnlyKind = request.kind === "ask" || request.kind === "approval" || request.kind === "repo_add";
 	try {
 		sent = await dispatchOnce(msgType, content, request.inboxId);
 		rememberFeishuOwnMessage(sent.messageId);
@@ -13461,6 +13471,7 @@ async function sendOutboundRequest(request, credentials, signal) {
 				if (retryError instanceof FeishuApiError) console.warn(`[feishu] stripped interactive card rejected (code=${retryError.feishuCode}, inbox=${request.inboxId}): ${retryError.message}`);
 			}
 			if (retried) sent = retried;
+			else if (cardOnlyKind) throw error;
 			else {
 				sent = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
 				rememberFeishuOwnMessage(sent.messageId);
@@ -13468,6 +13479,7 @@ async function sendOutboundRequest(request, credentials, signal) {
 				usedFallback = true;
 			}
 		} else if (msgType !== "text" && error instanceof FeishuApiError && error.feishuCode === FEISHU_FORMAT_ERROR_CODE) {
+			if (cardOnlyKind) throw error;
 			sent = await dispatchOnce("text", { text: request.text }, `${request.inboxId}:txt`);
 			rememberFeishuOwnMessage(sent.messageId);
 			await sendFallbackImages();
@@ -28433,7 +28445,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DQyfWA_-.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-dZxkILg4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28481,7 +28493,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-BjSPPiVO.js");
+					const { chat } = await import("./chat-B8VXOvBF.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28501,10 +28513,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-BjSPPiVO.js");
+			const { chat } = await import("./chat-B8VXOvBF.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-DQyfWA_-.js");
+			const { bot } = await import("./bot-dZxkILg4.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -36515,12 +36527,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-DQyfWA_-.js");
+			const { bot } = await import("./bot-dZxkILg4.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-BjSPPiVO.js");
+			const { chat } = await import("./chat-B8VXOvBF.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36579,7 +36591,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-BjSPPiVO.js");
+	const { chat } = await import("./chat-B8VXOvBF.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -36836,10 +36848,10 @@ function parseFeishuAskOptions(question) {
 		if (match && options.length < 4) {
 			const text = match[1].trim();
 			const recommended = RECOMMENDED_MARKER_RE.test(text);
-			const labelSource = text.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").trim() || text;
-			const shortLabel = labelSource.length > 12 ? `${labelSource.slice(0, 11)}…` : labelSource;
+			const labelSource = text.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").replace(/\s+([：:,，])/g, "$1").trim() || text;
+			const labelText = labelSource.split(/[：:]/, 1)[0]?.trim() || labelSource;
 			options.push({
-				label: recommended ? `${shortLabel} (推荐)` : shortLabel,
+				label: recommended ? `${labelText} (推荐)` : labelText,
 				value: labelSource,
 				recommended
 			});
@@ -37083,6 +37095,38 @@ function clampSingleLine(value, maxLen) {
 	if (normalized.length <= maxLen) return normalized;
 	return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
 }
+function normalizeInline(value) {
+	return value.replace(/\s+/g, " ").trim();
+}
+function clickablePanelTitle(label) {
+	return `▸ 点击展开/收起 · ${label}`;
+}
+function splitMarkdownChunks(text, maxChars = 4e3) {
+	const normalized = text.trim();
+	if (!normalized) return [];
+	if (normalized.length <= maxChars) return [normalized];
+	const chunks = [];
+	let current = "";
+	const pushCurrent = () => {
+		if (current) chunks.push(current);
+		current = "";
+	};
+	for (const paragraph of normalized.split(/\n{2,}/)) {
+		const candidate = current ? `${current}\n\n${paragraph}` : paragraph;
+		if (candidate.length <= maxChars) {
+			current = candidate;
+			continue;
+		}
+		pushCurrent();
+		if (paragraph.length <= maxChars) {
+			current = paragraph;
+			continue;
+		}
+		for (let index = 0; index < paragraph.length; index += maxChars) chunks.push(paragraph.slice(index, index + maxChars));
+	}
+	pushCurrent();
+	return chunks;
+}
 function renderCompactDots(done, total) {
 	if (total <= 0) return "";
 	const ratio = Math.max(0, Math.min(1, done / total));
@@ -37148,14 +37192,10 @@ function formatAttentionTag(status) {
 	if (status === "paused") return " <text_tag color='orange'>已暂停</text_tag>";
 	return "";
 }
-function formatProgressTreeLines(phases, maxItems = 14) {
+function formatProgressTreeLines(phases) {
 	const lines = [];
 	const hasAnyChildren = phases.some((phase) => phase.children.length > 0);
-	let totalItems = 0;
-	for (const phase of phases) totalItems += 1 + phase.children.length;
-	let emitted = 0;
 	for (let i = 0; i < phases.length; i += 1) {
-		if (emitted >= maxItems) break;
 		const phase = phases[i];
 		if (hasAnyChildren && i > 0) lines.push("");
 		const root = phase.root;
@@ -37165,23 +37205,19 @@ function formatProgressTreeLines(phases, maxItems = 14) {
 		const childDone = phase.children.filter((c) => c.task.status === "done").length;
 		const countSuffix = childTotal > 0 ? ` <font color="grey">(${childDone}/${childTotal})</font>` : "";
 		const tag = formatAttentionTag(root.status);
-		const rootNote = childTotal === 0 && root.note?.trim() && (root.status === "active" || root.status === "blocked" || root.status === "paused") ? ` <font color="grey">— ${clampSingleLine(root.note, 50)}</font>` : "";
+		const rootNote = childTotal === 0 && root.note?.trim() && (root.status === "active" || root.status === "blocked" || root.status === "paused") ? ` <font color="grey">— ${normalizeInline(root.note)}</font>` : "";
 		lines.push(`${icon} **${i + 1}. ${root.title}**${priority}${countSuffix}${tag}${rootNote}`);
-		emitted += 1;
 		for (const child of phase.children) {
-			if (emitted >= maxItems) break;
 			const prefix = `${child.depth > 1 ? "\xA0\xA0\xA0\xA0" : "\xA0\xA0"}${child.isLast ? "└ " : "│ "}`;
 			const t = child.task;
-			const shortNote = t.note?.trim() ? ` <font color="grey">— ${clampSingleLine(t.note, 50)}</font>` : "";
+			const shortNote = t.note?.trim() ? ` <font color="grey">— ${normalizeInline(t.note)}</font>` : "";
 			if (t.status === "done") lines.push(`${prefix}<font color="green">✓</font> <font color="grey">${t.title}</font>`);
 			else if (t.status === "active") lines.push(`${prefix}<font color="blue">●</font> **${t.title}**${shortNote}`);
 			else if (t.status === "blocked") lines.push(`${prefix}<font color="red">✕</font> <text_tag color='red'>受阻</text_tag> **${t.title}**${shortNote}`);
 			else if (t.status === "paused") lines.push(`${prefix}<font color="orange">‖</font> <text_tag color='orange'>已暂停</text_tag> **${t.title}**${shortNote}`);
 			else lines.push(`${prefix}<font color="grey">○ ${t.title}</font>`);
-			emitted += 1;
 		}
 	}
-	if (totalItems > emitted) lines.push(`<font color="grey">… 另有 ${totalItems - emitted} 个步骤</font>`);
 	return lines;
 }
 function extractAttentionItems(reports) {
@@ -37203,9 +37239,7 @@ function buildStageReportPanelTitle(reports) {
 	const base = `阶段播报（${reports.length}）`;
 	if (!latest) return base;
 	const clock = formatReportClock(latest);
-	const firstBullet = latest.summary.progress.map((item) => item.trim()).find(Boolean);
-	const suffix = [clock, firstBullet ? clampSingleLine(firstBullet, 26) : ""].filter(Boolean).join(" ");
-	return suffix ? `${base} · ${suffix}` : base;
+	return clock ? `${base} · ${clock}` : base;
 }
 function formatTimelineReportsMarkdown(reports, isFinished) {
 	const latest = reports.at(-1);
@@ -37213,16 +37247,16 @@ function formatTimelineReportsMarkdown(reports, isFinished) {
 	const lines = [];
 	const latestClock = formatReportClock(latest);
 	lines.push(latestClock ? `**最新进展** <font color="grey">· ${latestClock}</font>` : "**最新进展**");
-	for (const item of latest.summary.progress.slice(0, 3)) {
-		const cleaned = clampSingleLine(item, 90);
+	for (const item of latest.summary.progress) {
+		const cleaned = normalizeInline(item);
 		if (cleaned) lines.push(`• ${cleaned}`);
 	}
 	if (!isFinished && latest.summary.uncertainties.length > 0) {
-		const items = latest.summary.uncertainties.slice(0, 2).map((s) => clampSingleLine(s, 80)).filter(Boolean);
+		const items = latest.summary.uncertainties.map((s) => normalizeInline(s)).filter(Boolean);
 		if (items.length > 0) lines.push(`<font color="orange">风险/待确认：</font>${items.join("；")}`);
 	}
 	if (!isFinished && latest.summary.userActions.length > 0) {
-		const items = latest.summary.userActions.slice(0, 2).map((s) => clampSingleLine(s, 80)).filter(Boolean);
+		const items = latest.summary.userActions.map((s) => normalizeInline(s)).filter(Boolean);
 		if (items.length > 0) lines.push(`<font color="orange">建议关注：</font>${items.join("；")}`);
 	}
 	if (reports.length > 1) {
@@ -37234,7 +37268,7 @@ function formatTimelineReportsMarkdown(reports, isFinished) {
 			const num = earlier.length - i;
 			const clock = formatReportClock(report);
 			const firstBullet = report.summary.progress.map((item) => item.trim()).find(Boolean);
-			const teaser = firstBullet ? clampSingleLine(firstBullet, 48) : "阶段更新";
+			const teaser = firstBullet ? normalizeInline(firstBullet) : "阶段更新";
 			const prefix = clock ? `历史 #${num} · ${clock} ` : `历史 #${num} · `;
 			lines.push(`<font color="grey">${prefix}${teaser}</font>`);
 		}
@@ -37291,17 +37325,16 @@ function isProgressFinished(data) {
 function buildProgressBodyMarkdown(data, validReports) {
 	const lines = [];
 	const phases = data.timeline ? groupProgressPhases(data.timeline.tasks) : [];
+	const finished = isProgressFinished(data);
 	if (phases.length > 0) lines.push(...formatProgressTreeLines(phases));
 	else {
 		const desc = data.description?.trim();
-		if (desc) {
-			const compactDesc = desc.length > 300 ? `${desc.slice(0, 299)}…` : desc;
-			lines.push(`**${data.title}**`, compactDesc, "");
-		} else lines.push(`**${data.title}**`, "");
-		lines.push(data.status === "queued" ? "<font color=\"grey\">排队中，等待 Worker 接单执行…</font>" : "<font color=\"grey\">Worker 已启动，正在分析需求并规划执行步骤…</font>");
+		if (desc) lines.push(`**${data.title}**`, desc, "");
+		else lines.push(`**${data.title}**`, "");
+		if (!finished) lines.push(data.status === "queued" ? "<font color=\"grey\">排队中，等待 Worker 接单执行…</font>" : "<font color=\"grey\">Worker 已启动，正在分析需求并规划执行步骤…</font>");
 	}
-	const attention = isProgressFinished(data) ? [] : extractAttentionItems(validReports);
-	if (attention.length > 0) lines.push("", `<font color="orange">⚠ 待关注：${attention.slice(0, 2).map((item) => clampSingleLine(item, 80)).join("；")}</font>`);
+	const attention = finished ? [] : extractAttentionItems(validReports);
+	if (attention.length > 0) lines.push("", `<font color="orange">⚠ 待关注：${attention.map((item) => normalizeInline(item)).join("；")}</font>`);
 	if (data.note?.trim()) lines.push("", `**说明：** ${data.note.trim()}`);
 	return lines.join("\n");
 }
@@ -37364,7 +37397,7 @@ function buildFeishuProgressCard(data, _options) {
 		},
 		header: { title: {
 			tag: "plain_text",
-			content: buildStageReportPanelTitle(validReports)
+			content: clickablePanelTitle(buildStageReportPanelTitle(validReports))
 		} },
 		elements: [{
 			tag: "markdown",
@@ -37431,12 +37464,12 @@ function buildFeishuStatColumn(content) {
 	};
 }
 function formatCompactMetricColumn(metric) {
-	const lines = [`<font color="grey">${clampSingleLine(metric.label, 18)}</font>`];
-	const valuePart = metric.before ? `${clampSingleLine(metric.before, 14)} → **${clampSingleLine(metric.value, 22)}**` : `**${clampSingleLine(metric.value, 22)}**`;
+	const lines = [`<font color="grey">${normalizeInline(metric.label)}</font>`];
+	const valuePart = metric.before ? `${normalizeInline(metric.before)} → **${normalizeInline(metric.value)}**` : `**${normalizeInline(metric.value)}**`;
 	lines.push(valuePart);
 	if (metric.delta) {
 		const color = metric.tone === "good" ? "green" : metric.tone === "warn" ? "orange" : "neutral";
-		lines.push(`<text_tag color='${color}'>${clampSingleLine(metric.delta, 14)}</text_tag>`);
+		lines.push(`<text_tag color='${color}'>${normalizeInline(metric.delta)}</text_tag>`);
 	}
 	return buildFeishuStatColumn(lines.join("\n"));
 }
@@ -37457,9 +37490,9 @@ function buildDynamicStatColumns(pkg, repositories) {
 		const risk = dimensions.find((dim) => dim.status === "risk");
 		const changed = dimensions.filter((dim) => dim.status === "changed");
 		if (fw?.status === "unchanged" && deps?.status === "unchanged") columns.push(buildFeishuStatColumn("<font color=\"grey\">框架与依赖</font>\n**均未变更**"));
-		else if (risk) columns.push(buildFeishuStatColumn(`<font color="grey">风险提示</font>\n<font color="orange">**${clampSingleLine(risk.label, 14)}**</font>`));
+		else if (risk) columns.push(buildFeishuStatColumn(`<font color="grey">风险提示</font>\n<font color="orange">**${normalizeInline(risk.label)}**</font>`));
 		else if (changed.length > 0) {
-			const label = clampSingleLine(changed.slice(0, 2).map((dim) => dim.label).join(" / "), 18);
+			const label = normalizeInline(changed.map((dim) => dim.label).join(" / "));
 			columns.push(buildFeishuStatColumn(`<font color="grey">主要变更</font>\n**${label}**`));
 		}
 	}
@@ -37487,16 +37520,16 @@ function buildCompactRadarTagStrip(dimensions) {
 }
 function buildVerificationBullets(verifications) {
 	return verifications.map((item) => {
-		const detail = item.detail ? ` <font color="grey">· ${clampSingleLine(item.detail, 40)}</font>` : "";
-		if (item.status === "passed") return `<font color="green">✓</font> ${clampSingleLine(item.name, 28)}${detail}`;
-		if (item.status === "failed") return `<font color="red">✕</font> ${clampSingleLine(item.name, 28)}${detail}`;
-		return `<font color="grey">○ ${clampSingleLine(item.name, 28)}${item.detail ? ` · ${clampSingleLine(item.detail, 40)}` : ""}</font>`;
+		const detail = item.detail ? ` <font color="grey">· ${normalizeInline(item.detail)}</font>` : "";
+		if (item.status === "passed") return `<font color="green">✓</font> ${normalizeInline(item.name)}${detail}`;
+		if (item.status === "failed") return `<font color="red">✕</font> ${normalizeInline(item.name)}${detail}`;
+		return `<font color="grey">○ ${normalizeInline(item.name)}${item.detail ? ` · ${normalizeInline(item.detail)}` : ""}</font>`;
 	});
 }
 function buildRenderableVisualBlocks(visuals, imageKeys) {
 	const blocks = [];
 	for (const visual of visuals) {
-		const shortTitle = clampSingleLine(visual.title, 40);
+		const shortTitle = normalizeInline(visual.title);
 		if (visual.kind === "image") {
 			const imgKey = imageKeys[visual.fileName];
 			if (!imgKey) continue;
@@ -37530,8 +37563,8 @@ function buildRenderableVisualBlocks(visuals, imageKeys) {
 		} else if (visual.kind === "compare") {
 			const beforeKey = imageKeys[visual.beforeFileName];
 			const afterKey = imageKeys[visual.afterFileName];
-			const beforeLabel = clampSingleLine(visual.beforeLabel || "改动前", 20);
-			const afterLabel = clampSingleLine(visual.afterLabel || "改动后", 20);
+			const beforeLabel = normalizeInline(visual.beforeLabel || "改动前");
+			const afterLabel = normalizeInline(visual.afterLabel || "改动后");
 			if (beforeKey && afterKey) blocks.push([{
 				tag: "markdown",
 				content: `**${shortTitle}**`
@@ -37598,9 +37631,9 @@ function buildChangeOverviewDetailLines(overview) {
 	if (overview.dimensions.length > 0) {
 		const dimLines = ["**改动明细**"];
 		const active = overview.dimensions.filter((dim) => dim.status !== "unchanged");
-		for (const dim of active.slice(0, 6)) {
+		for (const dim of active) {
 			const prefix = dim.status === "risk" ? "<font color=\"orange\">!</font> " : "<font color=\"blue\">●</font> ";
-			dimLines.push(`${prefix}**${dim.label}**：${clampSingleLine(dim.detail, 90)}`);
+			dimLines.push(`${prefix}**${dim.label}**：${normalizeInline(dim.detail)}`);
 		}
 		const unchanged = overview.dimensions.filter((dim) => dim.status === "unchanged");
 		if (unchanged.length > 0) dimLines.push(`<font color="grey">未变更：${unchanged.map((dim) => dim.label).join("、")}</font>`);
@@ -37608,20 +37641,22 @@ function buildChangeOverviewDetailLines(overview) {
 	}
 	if (overview.modules.length > 0) {
 		const modLines = ["**涉及模块**"];
-		for (const mod of overview.modules.slice(0, 8)) {
+		for (const mod of overview.modules) {
 			const actionLabel = CHANGE_MODULE_ACTION_LABELS[mod.action] ?? mod.action;
-			modLines.push(`• [${actionLabel}] **${clampSingleLine(mod.area, 36)}** — ${clampSingleLine(mod.summary, 64)}`);
+			modLines.push(`• [${actionLabel}] **${normalizeInline(mod.area)}** — ${normalizeInline(mod.summary)}`);
 		}
 		sections.push(modLines.join("\n"));
 	}
 	if (overview.verifications.length > 0) {
-		const verifyLines = ["**验证记录**", ...buildVerificationBullets(overview.verifications.slice(0, 8))];
+		const verifyLines = ["**验证记录**", ...buildVerificationBullets(overview.verifications)];
 		sections.push(verifyLines.join("\n"));
 	}
 	return sections;
 }
 function extractHeadlineFromSummary(raw) {
-	return raw.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? raw.trim();
+	const candidate = raw.split(/\r?\n/).map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean) ?? raw.trim();
+	if (candidate.length <= 240) return candidate;
+	return /^(.{1,240}?[。！？!?])/.exec(candidate)?.[1] ?? candidate;
 }
 const VISUAL_STEP_STATUS_TAGS = {
 	pending: "<text_tag color='neutral'>待执行</text_tag>",
@@ -37654,7 +37689,7 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 				weight: 1,
 				elements: [{
 					tag: "markdown",
-					content: `**${clampSingleLine(pkg.headline, 160)}**`
+					content: `**${normalizeInline(pkg.headline)}**`
 				}]
 			}]
 		});
@@ -37662,9 +37697,9 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 			const topHighlights = pkg.highlights.slice(0, 3);
 			elements.push({
 				tag: "markdown",
-				content: topHighlights.map((item) => `• ${clampSingleLine(item, 46)}`).join("\n")
+				content: topHighlights.map((item) => `• ${normalizeInline(item)}`).join("\n")
 			});
-			if (pkg.highlights.length > 3 || topHighlights.some((item) => item.replace(/\s+/g, " ").trim().length > 46)) detailSections.push(["**全部核心要点**", ...pkg.highlights.slice(0, 8).map((item) => `• ${clampSingleLine(item, 140)}`)].join("\n"));
+			if (pkg.highlights.length > 3) detailSections.push(["**全部核心要点**", ...pkg.highlights.map((item) => `• ${normalizeInline(item)}`)].join("\n"));
 		}
 	}
 	const statColumns = buildDynamicStatColumns(pkg, []);
@@ -37689,8 +37724,8 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 		const stepLines = ["**执行步骤**"];
 		pkg.steps.forEach((step, idx) => {
 			const tag = step.status ? `${VISUAL_STEP_STATUS_TAGS[step.status]} ` : "";
-			const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : "";
-			stepLines.push(`${idx + 1}. ${tag}**${clampSingleLine(step.title, 60)}**${detail}`);
+			const detail = step.detail?.trim() ? ` — ${normalizeInline(step.detail)}` : "";
+			stepLines.push(`${idx + 1}. ${tag}**${normalizeInline(step.title)}**${detail}`);
 		});
 		elements.push({
 			tag: "markdown",
@@ -37703,9 +37738,9 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 	const extraVisualBlocks = visualBlocks.slice(1);
 	if (detailSections.length > 0 || extraVisualBlocks.length > 0) {
 		const panelElements = [];
-		if (detailSections.length > 0) panelElements.push({
+		if (detailSections.length > 0) for (const chunk of splitMarkdownChunks(detailSections.join("\n\n"))) panelElements.push({
 			tag: "markdown",
-			content: detailSections.join("\n\n")
+			content: chunk
 		});
 		for (const block of extraVisualBlocks) panelElements.push(...block);
 		elements.push({
@@ -37717,7 +37752,7 @@ function buildFeishuVisualElements(pkg, imageKeys = {}, options) {
 			},
 			header: { title: {
 				tag: "plain_text",
-				content: extraVisualBlocks.length > 0 ? "查看改动明细、验证与更多截图" : "查看改动明细与验证"
+				content: clickablePanelTitle(extraVisualBlocks.length > 0 ? "查看改动明细、验证与更多截图" : "查看改动明细与验证")
 			} },
 			elements: panelElements
 		});
@@ -37744,7 +37779,7 @@ function buildFeishuResultCard(data, options) {
 	const pkg = data.deliverables ?? null;
 	const imageKeys = data.feishuImageKeys ?? {};
 	const summaryTrimmed = (data.summary || "").trim();
-	const headlineText = clampSingleLine(pkg?.headline?.trim() || extractHeadlineFromSummary(summaryTrimmed) || "已完成执行，请查看结果详情。", 160);
+	const headlineText = normalizeInline(pkg?.headline?.trim() || extractHeadlineFromSummary(summaryTrimmed) || "已完成执行，请查看结果详情。");
 	const elements = [{
 		tag: "column_set",
 		flex_mode: "none",
@@ -37772,9 +37807,9 @@ function buildFeishuResultCard(data, options) {
 		const topHighlights = pkg.highlights.slice(0, 3);
 		elements.push({
 			tag: "markdown",
-			content: topHighlights.map((item) => `• ${clampSingleLine(item, 46)}`).join("\n")
+			content: topHighlights.map((item) => `• ${normalizeInline(item)}`).join("\n")
 		});
-		if (pkg.highlights.length > 3 || topHighlights.some((item) => item.replace(/\s+/g, " ").trim().length > 46)) detailSections.push(["**全部核心要点**", ...pkg.highlights.slice(0, 8).map((item) => `• ${clampSingleLine(item, 140)}`)].join("\n"));
+		if (pkg.highlights.length > 3) detailSections.push(["**全部核心要点**", ...pkg.highlights.map((item) => `• ${normalizeInline(item)}`)].join("\n"));
 	}
 	if (pkg && pkg.metrics.length > 2) detailSections.push(["**更多指标**", ...pkg.metrics.slice(2).map((m) => {
 		const val = m.before ? `${m.before} → ${m.value}` : m.value;
@@ -37794,19 +37829,19 @@ function buildFeishuResultCard(data, options) {
 	if (pkg?.steps?.length) {
 		const stepLines = ["**执行步骤**"];
 		pkg.steps.forEach((step, idx) => {
-			const detail = step.detail?.trim() ? ` — ${clampSingleLine(step.detail, 80)}` : "";
-			stepLines.push(`${idx + 1}. **${clampSingleLine(step.title, 60)}**${detail}`);
+			const detail = step.detail?.trim() ? ` — ${normalizeInline(step.detail)}` : "";
+			stepLines.push(`${idx + 1}. **${normalizeInline(step.title)}**${detail}`);
 		});
 		detailSections.push(stepLines.join("\n"));
 	}
-	if (summaryTrimmed && summaryTrimmed.length > headlineText.length + 12) detailSections.push(`**完整报告**\n${summaryTrimmed.slice(0, 6e3)}`);
+	if (summaryTrimmed && normalizeInline(summaryTrimmed) !== headlineText) detailSections.push(`**完整报告**\n${summaryTrimmed}`);
 	const extraVisualBlocks = visualBlocks.slice(1);
 	const foldedInputImages = visualBlocks.length > 0 ? inputImageElements : inputImageElements.slice(3);
 	if (detailSections.length > 0 || extraVisualBlocks.length > 0 || foldedInputImages.length > 0) {
 		const panelElements = [];
-		if (detailSections.length > 0) panelElements.push({
+		if (detailSections.length > 0) for (const chunk of splitMarkdownChunks(detailSections.join("\n\n"))) panelElements.push({
 			tag: "markdown",
-			content: detailSections.join("\n\n")
+			content: chunk
 		});
 		for (const block of extraVisualBlocks) panelElements.push(...block);
 		if (foldedInputImages.length > 0) panelElements.push(...foldedInputImages);
@@ -37820,7 +37855,7 @@ function buildFeishuResultCard(data, options) {
 			},
 			header: { title: {
 				tag: "plain_text",
-				content: hasMoreImages ? "查看明细、发起图片与更多截图" : "查看改动明细与验证"
+				content: clickablePanelTitle(hasMoreImages ? "查看明细、发起图片与更多截图" : "查看改动明细与验证")
 			} },
 			elements: panelElements
 		});
@@ -37833,7 +37868,7 @@ function buildFeishuResultCard(data, options) {
 		for (const repo of data.repositories) {
 			const statusTag = RESULT_REPO_STATUS_TAGS[repo.status] ?? `<text_tag color='neutral'>${REPO_STATUS_LABELS[repo.status] ?? repo.status}</text_tag>`;
 			const pr = repo.prUrl ? ` · [PR](${repo.prUrl})` : "";
-			const err = repo.mergeError ? `\n<font color="red">⚠ ${clampSingleLine(repo.mergeError, 220)}</font>` : "";
+			const err = repo.mergeError ? `\n<font color="red">⚠ ${repo.mergeError.trim()}</font>` : "";
 			tailLines.push(`• **${repo.name}** ${statusTag}${pr}${err}`);
 		}
 	}
@@ -38150,18 +38185,21 @@ function buildFeishuRichReplyCard(text, options) {
 			tag: "markdown",
 			content: summaryPart
 		});
-		if (detailPart) elements.push({
-			tag: "collapsible_panel",
-			expanded: false,
-			header: { title: {
-				tag: "plain_text",
-				content: "展开完整详情"
-			} },
-			elements: [{
+		if (detailPart) {
+			const detailElements = splitMarkdownChunks(detailPart).map((content) => ({
 				tag: "markdown",
-				content: detailPart.slice(0, 12e3)
-			}]
-		});
+				content
+			}));
+			elements.push({
+				tag: "collapsible_panel",
+				expanded: false,
+				header: { title: {
+					tag: "plain_text",
+					content: "▸ 点击展开/收起完整详情"
+				} },
+				elements: detailElements
+			});
+		}
 	} else elements.push({
 		tag: "markdown",
 		content: `${mentionLine}${text}`
@@ -38259,7 +38297,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-BjSPPiVO.js");
+	const { chat } = await import("./chat-B8VXOvBF.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38354,7 +38392,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-BjSPPiVO.js");
+		const { chat } = await import("./chat-B8VXOvBF.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -43378,4 +43416,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { markThread as $, bot as A, record$2 as At, isChannelAdministrator as B, git$1 as C, summarizeTicketPullRequests as Ct, isGitChannelId as D, digest as Dt, hasGitCapability as E, isForbiddenRepoPath as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, timestamp as Mt, worktree as N, ChannelError as Nt, githubResource as O, now as Ot, references as P, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, db as St, getGitProvider as T, DSH_PLUGIN_HOME as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, isGroupListened as _t, worker as a, questionParameters as at, resolveEffectiveTicketPolicy as b, isChatChannelId as bt, notifyTicketReady as c, ticketAuthorizationRequired as ct, server as d, singlet as dt, relayChatAskToReception as et, isMemorySection as f, deliverable as ft, findTicketApprovalGrant as g, extractChatScopeAndId as gt, consumeTicketApprovalGrant as h, CHAT_SCENARIO_PRESET_LABELS as ht, extractBotScopeAndId as i, shortKind as it, inbox as j, text as jt, project as k, number as kt, result as l, triggerRouting as lt, channel as m, defineService as mt, formatRoundContext as n, replyKey as nt, notifyFeishuTicketCreated as o, addressedToBot as ot, memory as p, ticketMedia as pt, setting as q, enqueueQuestion as r, requireObserved as rt, syncRunningFeishuProgressCards as s, ticketAllowed as st, registerDsBot as t, relayChatReplyToReception as tt, session as u, readChatArchive as ut, normalizeAndValidateTicketApproval as v, resolveEffectivePersona as vt, shell as w, isOpenAsk as wt, isBotChannelId as x, listChatChannelIds as xt, registerTicketApproval as y, resolveGroupPolicy as yt, askWait as z };
+export { looksLikeUncardedQuestion as $, bot as A, number as At, isChannelAdministrator as B, git$1 as C, db as Ct, isGitChannelId as D, isForbiddenRepoPath as Dt, hasGitCapability as E, DSH_PLUGIN_HOME as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, text as Mt, worktree as N, timestamp as Nt, githubResource as O, digest as Ot, references as P, ChannelError as Pt, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, listChatChannelIds as St, getGitProvider as T, isOpenAsk as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, extractChatScopeAndId as _t, worker as a, shortKind as at, resolveEffectiveTicketPolicy as b, resolveGroupPolicy as bt, notifyTicketReady as c, ticketAllowed as ct, server as d, readChatArchive as dt, markThread as et, isMemorySection as f, singlet as ft, findTicketApprovalGrant as g, CHAT_SCENARIO_PRESET_LABELS as gt, consumeTicketApprovalGrant as h, defineService as ht, extractBotScopeAndId as i, requireObserved as it, inbox as j, record$2 as jt, project as k, now as kt, result as l, ticketAuthorizationRequired as lt, channel as m, ticketMedia as mt, formatRoundContext as n, relayChatReplyToReception as nt, notifyFeishuTicketCreated as o, questionParameters as ot, memory as p, deliverable as pt, setting as q, enqueueQuestion as r, replyKey as rt, syncRunningFeishuProgressCards as s, addressedToBot as st, registerDsBot as t, relayChatAskToReception as tt, session as u, triggerRouting as ut, normalizeAndValidateTicketApproval as v, isGroupListened as vt, shell as w, summarizeTicketPullRequests as wt, isBotChannelId as x, isChatChannelId as xt, registerTicketApproval as y, resolveEffectivePersona as yt, askWait as z };

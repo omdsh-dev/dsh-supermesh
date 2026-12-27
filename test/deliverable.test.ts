@@ -124,6 +124,56 @@ describe('可视化交付成果托管与 HTML 导出渲染', () => {
     expect(html).toContain('-95%')
   })
 
+  it('deliverable.save 保留完整指标、验证记录、步骤与改动明细，不在落盘时用省略号截断', async () => {
+    const workspaceDir = join(sandboxRoot, 'workspace-long')
+    mkdirSync(workspaceDir, { recursive: true })
+    const headline = '已按管理员批准将 PR #1510 的完整只读评审结论反馈到飞书来源话题，方向正确但当前不建议直接合入，需改基 dev、补齐 0.4 冒号服务键迁移、README/docs/changelog 与 Node 基线，并与 PR #1501 收敛。本工单不涉及代码修改，已结案。'
+    const metricLabel = '双标签问题超时（5s）与 PTC 预算（8s）完整等待链路'
+    const metricValue = '第二标签页不再提前结算，保持等待超过 13s 后才由用户答复完成'
+    const verificationName = '真实飞书卡片回调与桌面端展示核对完整通过，覆盖长文本折叠展开、结果摘要与验证记录'
+    const verificationDetail = '全部用例通过且无需截断提示，卡片正文与面板内容保持完整可读'
+    const dimDetail = '仅调整飞书卡片构建与折叠面板标题，不改变宿主 DSH 接口、数据库结构或消息回调协议。'
+    const moduleSummary = '同步补齐长内容折叠入口标识与完整内容展示回归测试，覆盖进度卡、结果卡和普通长回复。'
+    const pkg = await deliverable.save(
+      `T-LONG-${randomUUID().slice(0, 6)}`,
+      '长内容完整展示',
+      {
+        metrics: [{ label: metricLabel, value: metricValue, before: metricLabel, delta: '保持完整等待' }],
+        steps: [{ title: verificationName, detail: dimDetail, status: 'done' }],
+        changeOverview: {
+          dimensions: [{ key: 'ui', label: '界面与交互', status: 'changed', detail: dimDetail }],
+          modules: [{ area: '飞书卡片完整展示', action: 'modified', summary: moduleSummary }],
+          verifications: [{ name: verificationName, status: 'passed', detail: verificationDetail }],
+        },
+      },
+      { workspaceDir, title: '长内容', renderExports: false },
+    )
+    expect(pkg).not.toBeNull()
+    expect(pkg!.headline).toBe('长内容完整展示')
+    expect(pkg!.metrics[0]).toMatchObject({ label: metricLabel, value: metricValue, before: metricLabel, delta: '保持完整等待' })
+    expect(pkg!.steps?.[0]).toMatchObject({ title: verificationName, detail: dimDetail })
+    expect(pkg!.changeOverview?.dimensions[0]?.detail).toBe(dimDetail)
+    expect(pkg!.changeOverview?.modules[0]?.summary).toBe(moduleSummary)
+    expect(pkg!.changeOverview?.verifications[0]).toMatchObject({ name: verificationName, detail: verificationDetail })
+    expect(JSON.stringify(pkg)).not.toContain('…')
+    const html = await buildDeliveryReportHtml(pkg!, join(ticketArtifactsDir(pkg!.ticketId), 'files'), { ticketId: pkg!.ticketId, title: '长内容' })
+    expect(html).toContain(metricLabel)
+    expect(html).toContain(metricValue)
+    expect(html).toContain(verificationName)
+    expect(html).toContain(verificationDetail)
+    expect(html).toContain(dimDetail)
+    expect(html).toContain(moduleSummary)
+    expect(html).not.toContain('…')
+
+    const fallbackHeadline = await deliverable.save(
+      `T-LONG-${randomUUID().slice(0, 6)}`,
+      headline,
+      { highlights: [headline] },
+      { workspaceDir, title: '长摘要', renderExports: false },
+    )
+    expect(fallbackHeadline?.headline).toBe(headline)
+  })
+
   it('统一可视化模块支持改动维度雷达、步骤计划与独立可视化包托管', async () => {
     const visualId = `vis-${randomUUID().slice(0, 6)}`
     const workspaceDir = join(sandboxRoot, 'workspace-visual')
