@@ -188,6 +188,7 @@ export const WorkerStatus = {
 export type WorkerStatus = (typeof WorkerStatus)[keyof typeof WorkerStatus];
 export const WorkerEndReason = {
     completed: "completed",
+    idle: "idle",
     stopped: "stopped",
     failed: "failed",
     restarted: "restarted"

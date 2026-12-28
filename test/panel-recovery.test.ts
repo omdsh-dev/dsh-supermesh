@@ -194,6 +194,53 @@ describe('面板人工兜底：Ticket Retry', () => {
     expect(detailAfter.canRetry).toBe(false)
   })
 
+  it('未汇报正常结束的 Worker 可由 Ticket Retry 继续，历史 completed+NULL 兼容且待答 ask 不会被重试覆盖', async () => {
+    const projectId = await setupProject()
+    const thread = await setupThread(projectId)
+    const ticket = await createTicket(projectId, thread.id)
+    const current = await db.worker.queue(ticket.id, projectId)
+    await db.worker.start(current.id, at)
+    await db.worker.end(current.id, 'idle', at)
+    await db.ticket.setOpenStatus(ticket.id, 'running', at)
+
+    const detailBefore = await (await ticketReadApp.fetch(jsonRequest(`/ticket/${ticket.id}`, 'GET'))).json() as { canRetry: boolean, needsHuman: boolean }
+    expect(detailBefore).toMatchObject({ canRetry: true, needsHuman: true })
+    const first = await retryApp.fetch(jsonRequest(`/ticket/${ticket.id}/retry`, 'POST'))
+    expect(first.status).toBe(200)
+    expect(await first.json()).toEqual({ ticketId: ticket.id, workerId: current.id, status: 'queued', retried: true, already: false })
+    expect(await db.worker.findById(current.id)).toMatchObject({ status: 'queued', endedReason: null, reportState: null })
+    expect(await db.ticket.findById(ticket.id)).toMatchObject({ status: 'queued', prepareError: null })
+    const detailAfter = await (await ticketReadApp.fetch(jsonRequest(`/ticket/${ticket.id}`, 'GET'))).json() as { canRetry: boolean }
+    expect(detailAfter.canRetry).toBe(false)
+
+    const legacyThread = await setupThread(projectId)
+    const legacyTicket = await createTicket(projectId, legacyThread.id)
+    const legacyWorker = await db.worker.queue(legacyTicket.id, projectId)
+    await db.worker.start(legacyWorker.id, at)
+    await db.worker.end(legacyWorker.id, 'completed', at)
+    await db.ticket.setOpenStatus(legacyTicket.id, 'running', at)
+    const legacyDetail = await (await ticketReadApp.fetch(jsonRequest(`/ticket/${legacyTicket.id}`, 'GET'))).json() as { canRetry: boolean, needsHuman: boolean }
+    expect(legacyDetail).toMatchObject({ canRetry: true, needsHuman: true })
+    const legacyRetry = await retryApp.fetch(jsonRequest(`/ticket/${legacyTicket.id}/retry`, 'POST'))
+    expect(legacyRetry.status).toBe(200)
+    expect(await legacyRetry.json()).toMatchObject({ ticketId: legacyTicket.id, workerId: legacyWorker.id, retried: true })
+    expect(await db.worker.findById(legacyWorker.id)).toMatchObject({ status: 'queued', endedReason: null, reportState: null })
+
+    const waitingThread = await setupThread(projectId)
+    const waitingTicket = await createTicket(projectId, waitingThread.id)
+    const waitingWorker = await db.worker.queue(waitingTicket.id, projectId)
+    await db.worker.start(waitingWorker.id, at)
+    await db.worker.end(waitingWorker.id, 'idle', at)
+    await db.ticket.setOpenStatus(waitingTicket.id, 'running', at)
+    await db.inbox.enqueueAsk({ type: 'manager', projectId, origin: 'worker', kind: 'ask', ticketId: waitingTicket.id, workerId: waitingWorker.id, message: '确认下一步？' })
+    const waitingDetail = await (await ticketReadApp.fetch(jsonRequest(`/ticket/${waitingTicket.id}`, 'GET'))).json() as { canRetry: boolean }
+    expect(waitingDetail.canRetry).toBe(false)
+    const waitingRetry = await retryApp.fetch(jsonRequest(`/ticket/${waitingTicket.id}/retry`, 'POST'))
+    expect(waitingRetry.status).toBe(409)
+    expect(await waitingRetry.json()).toMatchObject({ message: 'ticket_not_retryable' })
+    expect(await db.worker.findById(waitingWorker.id)).toMatchObject({ status: 'ended', endedReason: 'idle' })
+  })
+
   it('准备失败且 Worker 未开始也能重试；非失败、暂停、已结束与全局暂停分别返回明确错误', async () => {
     const projectId = await setupProject()
     const thread = await setupThread(projectId)

@@ -29,6 +29,12 @@ export interface TicketPullRequestSummary {
   prCount: number
 }
 
+export interface WorkerStateLike {
+  status: WorkerStatus
+  reportState?: ReportState | null
+  endedReason?: WorkerEndReason | null
+}
+
 const CLOSED_STATUS: readonly TicketStatus[] = ['done', 'cancelled']
 const CI_PRIORITY: readonly CiState[] = ['failing', 'running', 'pending', 'passing']
 
@@ -40,12 +46,19 @@ export function latestWorker<T extends { id: string, createdAt: string }>(worker
   return [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
 }
 
+export function workerAwaitingReport(worker?: WorkerStateLike | null): boolean {
+  if (!worker || worker.status !== 'ended' || worker.reportState != null)
+    return false
+  return worker.endedReason === 'idle' || worker.endedReason === 'completed'
+}
+
 export function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }: TicketStateInput): TicketDerivedState {
   const closed = isTicketClosed(ticket.status)
   const needsHuman = !closed && (
     pendingAsk
     || worker?.reportState === 'failed'
     || (worker?.status === 'ended' && worker.endedReason === 'failed')
+    || workerAwaitingReport(worker)
   )
   return {
     status: ticket.status,

@@ -80,8 +80,10 @@ enum WorkerStatus {
 
 /// Worker 是怎么结束的；还开着时为空。
 enum WorkerEndReason {
-  /// 正常结束
+  /// 明确收口汇报后正常结束
   completed
+  /// 本轮正常结束但没有收口汇报，等待继续处理
+  idle
   /// 被停
   stopped
   /// 失败

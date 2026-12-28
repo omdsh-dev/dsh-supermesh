@@ -92,6 +92,11 @@ function blocked(eb: ExpressionBuilder<DB, 'ticket'>) {
     .select(inner => inner.or([
       inner('worker.reportState', '=', 'failed'),
       inner.and([inner('worker.status', '=', 'ended'), inner('worker.endedReason', '=', 'failed')]),
+      inner.and([
+        inner('worker.status', '=', 'ended'),
+        inner('worker.endedReason', 'in', ['idle', 'completed']),
+        inner('worker.reportState', 'is', null),
+      ]),
     ]).as('failed'))
     .whereRef('worker.ticketId', '=', 'ticket.id')
     .orderBy('worker.createdAt', 'desc')

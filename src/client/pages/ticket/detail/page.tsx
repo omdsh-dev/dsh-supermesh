@@ -26,7 +26,7 @@ import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Repositories } from '@/client/pages/ticket/detail/components/repositories'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { Subscriptions } from '@/client/pages/ticket/detail/components/subscriptions'
-import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
+import { executionAwaitingReport, executionFailure, latestExecution } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
   const { t } = useTranslation()
@@ -90,6 +90,7 @@ export function TicketDetail(): ReactNode {
   const closed = Boolean(task && (task.status === 'done' || task.status === 'cancelled'))
   const active = Boolean(task && !closed)
   const pendingAsks = (detail?.inbox ?? []).filter(message => message.kind === 'ask' && message.status === 'pending')
+  const awaitingReport = !closed && pendingAsks.length === 0 && executionAwaitingReport(latest)
   const inputImages = (detail?.media ?? []).filter(item => item.role === 'input' && item.kind === 'image' && item.url.startsWith('/api/supermesh/'))
   const hasResultView = Boolean(
     task && (
@@ -185,6 +186,12 @@ export function TicketDetail(): ReactNode {
               <span className="text-(--dsw-alias-label-secondary)">{t('ticketExecutionFailedHelp')}</span>
             </div>
           )}
+          {awaitingReport && (
+            <div role="status" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-warn-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              <span className="font-medium text-(--dsw-alias-label-primary)">{t('ticketExecutionIdleTitle')}</span>
+              <span>{t('ticketExecutionIdleHelp')}</span>
+            </div>
+          )}
 
           <dl className="m-0 grid min-w-0 gap-3 @min-[460px]:grid-cols-2 @min-[820px]:grid-cols-4">
             <Metric label={t('ticketProject')} icon={<SupermeshIcon width={17} height={17} />}>
@@ -245,7 +252,7 @@ export function TicketDetail(): ReactNode {
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Arrivals key={task.id} triggers={detail.triggers} inbox={detail.inbox} followups={detail.followups} labels={markdownLabels} />
               {detail.repositories.length > 1 && <Repositories repositories={detail.repositories} />}
-              <Executions executions={detail.executions} />
+              <Executions executions={detail.executions} waitingForAnswer={pendingAsks.length > 0} closed={closed} />
             </aside>
           </div>
         </>

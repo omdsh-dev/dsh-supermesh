@@ -4348,9 +4348,13 @@ function isTicketClosed(status) {
 function latestWorker(workers) {
 	return [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
 }
+function workerAwaitingReport(worker) {
+	if (!worker || worker.status !== "ended" || worker.reportState != null) return false;
+	return worker.endedReason === "idle" || worker.endedReason === "completed";
+}
 function deriveTicketState({ ticket, latestWorker: worker, pendingAsk }) {
 	const closed = isTicketClosed(ticket.status);
-	const needsHuman = !closed && (pendingAsk || worker?.reportState === "failed" || worker?.status === "ended" && worker.endedReason === "failed");
+	const needsHuman = !closed && (pendingAsk || worker?.reportState === "failed" || worker?.status === "ended" && worker.endedReason === "failed" || workerAwaitingReport(worker));
 	return {
 		status: ticket.status,
 		needsHuman,
@@ -4446,7 +4450,15 @@ function inProgress(eb) {
 }
 function blocked(eb) {
 	const pendingAsk = eb.exists(eb.selectFrom("inbox").select("inbox.id").whereRef("inbox.ticketId", "=", "ticket.id").where("inbox.kind", "=", "ask").where("inbox.status", "=", "pending").where((inner) => inner.or([inner("inbox.deliveryState", "!=", "failed"), inner("inbox.nextRetryAt", "is not", null)])));
-	const latestFailed = eb.selectFrom("worker").select((inner) => inner.or([inner("worker.reportState", "=", "failed"), inner.and([inner("worker.status", "=", "ended"), inner("worker.endedReason", "=", "failed")])]).as("failed")).whereRef("worker.ticketId", "=", "ticket.id").orderBy("worker.createdAt", "desc").orderBy("worker.id", "desc").limit(1);
+	const latestFailed = eb.selectFrom("worker").select((inner) => inner.or([
+		inner("worker.reportState", "=", "failed"),
+		inner.and([inner("worker.status", "=", "ended"), inner("worker.endedReason", "=", "failed")]),
+		inner.and([
+			inner("worker.status", "=", "ended"),
+			inner("worker.endedReason", "in", ["idle", "completed"]),
+			inner("worker.reportState", "is", null)
+		])
+	]).as("failed")).whereRef("worker.ticketId", "=", "ticket.id").orderBy("worker.createdAt", "desc").orderBy("worker.id", "desc").limit(1);
 	return eb.and([eb("ticket.status", "not in", CLOSED_STATUS$3), eb.or([
 		eb("ticket.paused", "!=", 0),
 		pendingAsk,
@@ -5665,7 +5677,7 @@ var Worker = class Worker extends Model {
 			endedReason,
 			endedAt,
 			retryAt: null,
-			...endedReason === "completed" ? { retryAttempts: 0 } : {}
+			...endedReason === "completed" || endedReason === "idle" ? { retryAttempts: 0 } : {}
 		}).where("id", "=", id).execute();
 	}
 	async setReport(id, reportState, report, reportAt) {
@@ -29543,7 +29555,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot--t_icPNR.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D1pjohaw.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29591,7 +29603,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-CH6HKtkW.js");
+					const { chat } = await import("./chat-ZWKPTcGe.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29611,10 +29623,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-CH6HKtkW.js");
+			const { chat } = await import("./chat-ZWKPTcGe.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot--t_icPNR.js");
+			const { bot } = await import("./bot-D1pjohaw.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -35314,14 +35326,15 @@ var ticket__id__get_default = defineHandler(async (event) => {
 	}))).filter((item) => item !== null);
 	const dependencies = [...outgoing, ...incoming.filter((link) => !outgoing.some((other) => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))];
 	const latestWorkerRow = latestWorker(executions);
+	const pendingAsk = inbox.some((message) => message.kind === "ask" && message.status === "pending");
 	const state = deriveTicketState({
 		ticket,
 		latestWorker: latestWorkerRow ?? null,
-		pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
+		pendingAsk
 	});
 	const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id);
 	const waitingForSlot = ticket.status === "queued" && queue.position !== null && !ticket.paused && !state.prepareError;
-	const canRetry = !isTicketClosed(ticket.status) && !ticket.paused && !(latestWorkerRow && (latestWorkerRow.status === "running" || latestWorkerRow.status === "queued")) && (Boolean(state.prepareError) || Boolean(latestWorkerRow && (latestWorkerRow.reportState === "failed" || latestWorkerRow.endedReason === "failed")));
+	const canRetry = !isTicketClosed(ticket.status) && !ticket.paused && !(latestWorkerRow && (latestWorkerRow.status === "running" || latestWorkerRow.status === "queued")) && (Boolean(state.prepareError) || Boolean(latestWorkerRow && (latestWorkerRow.reportState === "failed" || latestWorkerRow.endedReason === "failed")) || Boolean(workerAwaitingReport(latestWorkerRow) && !pendingAsk));
 	const prSummary = summarizeTicketPullRequests(repositories);
 	const media = mediaRows.map((item) => ({
 		id: item.id,
@@ -37923,12 +37936,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot--t_icPNR.js");
+			const { bot } = await import("./bot-D1pjohaw.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-CH6HKtkW.js");
+			const { chat } = await import("./chat-ZWKPTcGe.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37987,7 +38000,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-CH6HKtkW.js");
+	const { chat } = await import("./chat-ZWKPTcGe.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39693,7 +39706,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-CH6HKtkW.js");
+	const { chat } = await import("./chat-ZWKPTcGe.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39788,7 +39801,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-CH6HKtkW.js");
+		const { chat } = await import("./chat-ZWKPTcGe.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40409,10 +40422,12 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	if (stopped || !activity || activity.running || activity.queued) return;
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	await db.worker.setBackgroundUntil(workerRow.id, null);
-	await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === "failed" ? "failed" : "completed"), now);
 	const ticket = await db.ticket.findById(workerRow.ticketId);
+	const settledByPullRequests = Boolean(ticket && !closed(ticket) && await allPullRequestsSettled(ticket.id));
+	const endReason = reason ?? (workerRow.reportState === "failed" ? "failed" : workerRow.reportState === "ready" || workerRow.reportState === "dropped" || settledByPullRequests || Boolean(ticket && closed(ticket)) ? "completed" : "idle");
+	await db.worker.end(workerRow.id, endReason, now);
 	if (ticket && !closed(ticket)) {
-		if (await allPullRequestsSettled(ticket.id)) await finishTicket(ticket.id, "done", now, now);
+		if (settledByPullRequests) await finishTicket(ticket.id, "done", now, now);
 		else if (!reason && workerRow.reportState === "dropped") await finishTicket(ticket.id, "cancelled", now, now, workerRow.report ?? "worker_dropped");
 		else if (!reason && workerRow.reportState === "ready") await settleReady(ticket, workerRow, now);
 		else {
@@ -40656,7 +40671,10 @@ const worker = defineService({
 				retried: false,
 				already: true
 			};
-			if (!Boolean(old && (old.reportState === "failed" || old.endedReason === "failed")) && !ticket.prepareError) throw new Error("ticket_not_retryable");
+			const pendingAsk = old ? (await db.inbox.listByTicket(ticket.id)).some((message) => message.kind === "ask" && message.workerId === old.id && isOpenAsk(message)) : false;
+			const failed = Boolean(old && (old.reportState === "failed" || old.endedReason === "failed"));
+			const awaitingReport = Boolean(old && workerAwaitingReport(old) && !pendingAsk);
+			if (!failed && !awaitingReport && !ticket.prepareError) throw new Error("ticket_not_retryable");
 			const decision = await authorization.recheck(ticket.id);
 			if (!decision.allowed) throw new Error(`authorization_denied:${decision.reason ?? "invalid"}`);
 			if (old) {
@@ -41480,7 +41498,7 @@ async function deferWhileWaiting(current) {
 	const ticket = await db.ticket.findById(current.ticketId);
 	if (!ticket || closed(ticket)) return;
 	const now = (/* @__PURE__ */ new Date()).toISOString();
-	await db.worker.end(current.id, "completed", now);
+	await db.worker.end(current.id, "idle", now);
 	if (await allPullRequestsSettled(ticket.id)) await finishTicket(ticket.id, "done", now, now);
 	else await db.ticket.setOpenStatus(ticket.id, "running", now);
 	await notifyRouter(current, "waiting");
@@ -41488,6 +41506,7 @@ async function deferWhileWaiting(current) {
 function settlementSummary(name, stopReason) {
 	const subject = `Worker ${name}`;
 	if (stopReason === "waiting") return `${subject} paused waiting for an answer. It will automatically resume once answered.`;
+	if (stopReason === "idle") return `${subject} ended its turn without reporting. The ticket is still open and the worker can receive follow-up messages.`;
 	if (stopReason === "completed") return `${subject} finished. It cannot receive follow-up messages.`;
 	if (stopReason === "aborted") return `${subject} was stopped before it finished.`;
 	return `${subject} failed before it finished.`;
@@ -41509,7 +41528,8 @@ async function notifyRouter(current, reason) {
 		if (!ticket) return;
 		const project = await db.project.findById(ticket.projectId);
 		if (!project?.enabled) return;
-		const stopReason = reason === "waiting" ? "waiting" : reason === "failed" ? "error" : reason === "stopped" ? "aborted" : "completed";
+		const settled = await db.worker.findById(current.id);
+		const stopReason = reason === "waiting" ? "waiting" : reason === "failed" || settled?.reportState === "failed" || settled?.endedReason === "failed" ? "error" : reason === "stopped" ? "aborted" : closed(ticket) || settled?.reportState === "ready" || settled?.reportState === "dropped" ? "completed" : settled?.endedReason === "idle" || settled?.endedReason === "completed" ? "idle" : "completed";
 		const summary = settlementSummary(ticket.id, stopReason);
 		const closing = await closingText(current.id);
 		const settledAt = (await db.worker.findById(current.id))?.endedAt ?? (/* @__PURE__ */ new Date()).toISOString();
