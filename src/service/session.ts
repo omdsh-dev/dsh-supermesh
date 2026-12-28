@@ -5,7 +5,7 @@ import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { lstat, mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
@@ -13,7 +13,7 @@ import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
 import { realpathNormalize, WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { getServerContext } from 'dsh-h3/utils'
-import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME, ticketWorkspaceDir } from '@/config/paths'
+import { DSH_PLUGIN_HOME, DSH_WORKSPACE_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { singlet } from '@/runtime/singlet'
@@ -242,6 +242,10 @@ export const session = defineService({
     const identity = await session.resolve(id)
     return identity?.role === 'reception' && (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID) === targetId ? id : null
   },
+  async resolveWorkerWorkspace(ticketId: string, projectId?: string): Promise<{ id: string, path: string }> {
+    const workspace = await workerWorkspace(ticketId, projectId)
+    return { id: workspace.id, path: workspace.path }
+  },
   create: singlet(
     (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
     async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
@@ -296,9 +300,8 @@ export const session = defineService({
         const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
         if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
           throw new Error('worker_binding_required')
-        workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id)
-        await mkdir(workerDirectory, { recursive: true })
-        const workspace = await workerWorkspace(ticket.id)
+        workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || undefined
+        const workspace = await workerWorkspace(ticket.id, project.id)
         created = await ctx.sessionController.create({
           sessionId: SessionId(requestedId),
           workspaceId: workspace.id,
@@ -318,7 +321,7 @@ export const session = defineService({
         await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
         throw new Error('session_identity_conflict')
       }
-      if (workerDirectory && ctx.workingDirectory) {
+      if (workerDirectory && ctx.workingDirectory && await realpathNormalize(workerDirectory).catch(() => undefined)) {
         const agent = ctx.agents.get(SessionId(id))
         if (!agent)
           throw new Error('worker_agent_missing')
@@ -593,20 +596,46 @@ async function bindWorkspace(id: string, cwd?: string): Promise<void> {
   await created?.attachSession(sid).catch(() => undefined)
 }
 
-async function workerWorkspace(ticketId: string): Promise<Workspace> {
+async function ensureRepositoryWorkspace(repo: { id: string, name: string, directory: string, workspaceId: string | null }): Promise<Workspace | undefined> {
   const ctx = getServerContext<Context>(server)
+  const directory = await realpathNormalize(repo.directory).catch(() => undefined)
+  if (!directory)
+    return undefined
+  const entry = await lstat(directory).catch(() => undefined)
+  if (!entry?.isDirectory())
+    return undefined
+  const registry = ctx.workspaceRegistry
+  let workspace = repo.workspaceId ? registry.get(WorkspaceId(repo.workspaceId)) : undefined
+  if (!workspace || workspace.path !== directory || await workspace.status() !== 'ok') {
+    workspace = registry.list().find(item => item.path === directory)
+    if (!workspace)
+      workspace = await registry.create(directory, repo.name)
+  }
+  if (workspace && repo.workspaceId !== workspace.id) {
+    await db.repository.save(repo.id, { workspaceId: workspace.id, updatedAt: new Date().toISOString() }).catch(() => undefined)
+  }
+  return workspace
+}
+
+async function workerWorkspace(ticketId: string, projectId?: string): Promise<Workspace> {
+  const ticket = await db.ticket.findById(ticketId)
+  const targetProjectId = projectId ?? ticket?.projectId
+  const candidates: { id: string, name: string, directory: string, workspaceId: string | null }[] = []
   for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
     const repo = await db.repository.findById(linked.repositoryId)
-    if (!repo?.workspaceId)
-      continue
-    const workspace = ctx.workspaceRegistry.get(WorkspaceId(repo.workspaceId))
-    if (!workspace || await workspace.status() !== 'ok')
-      continue
-    const directory = await realpathNormalize(repo.directory).catch(() => undefined)
-    if (directory === workspace.path)
+    if (repo)
+      candidates.push(repo)
+  }
+  if (!candidates.length && targetProjectId) {
+    for (const repo of await db.repository.listByProject(targetProjectId))
+      candidates.push(repo)
+  }
+  for (const repo of candidates) {
+    const workspace = await ensureRepositoryWorkspace(repo)
+    if (workspace)
       return workspace
   }
-  return session.workspace()
+  throw new Error('project_workspace_missing')
 }
 
 async function bindWorkerWorkspace(id: string, ticketId: string, headerCwd?: string): Promise<void> {
@@ -614,14 +643,38 @@ async function bindWorkerWorkspace(id: string, ticketId: string, headerCwd?: str
   const sid = SessionId(id)
   if (ctx.workspaceRegistry.list().some(workspace => workspace.sessionIds.includes(sid)))
     return
-  const workspace = await workerWorkspace(ticketId)
   const storedCwd = headerCwd ?? (await ctx.sessionQuery.readSession(sid)).session.cwd ?? ''
   const cwd = await realpathNormalize(storedCwd).catch(() => undefined)
-  if (!cwd || cwd !== workspace.path)
+  if (!cwd)
+    return
+  const workspace = await workspaceForRepositoryCwd(ticketId, cwd)
+  if (!workspace || workspace.path !== cwd)
     return
   await workspace.attachSession(sid).catch((error: unknown) => {
     ctx.logger.warn('supermesh: worker workspace attach failed for %s: %s', id, error instanceof Error ? error.message : String(error))
   })
+}
+
+async function workspaceForRepositoryCwd(ticketId: string, cwd: string): Promise<Workspace | undefined> {
+  const ticket = await db.ticket.findById(ticketId)
+  const repos: { id: string, name: string, directory: string, workspaceId: string | null }[] = []
+  for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
+    const repo = await db.repository.findById(linked.repositoryId)
+    if (repo)
+      repos.push(repo)
+  }
+  if (ticket) {
+    for (const repo of await db.repository.listByProject(ticket.projectId)) {
+      if (!repos.some(item => item.id === repo.id))
+        repos.push(repo)
+    }
+  }
+  for (const repo of repos) {
+    if (await realpathNormalize(repo.directory).catch(() => undefined) !== cwd)
+      continue
+    return ensureRepositoryWorkspace(repo)
+  }
+  return undefined
 }
 
 function isHumanUserMessage(message: { source: { kind: string, rpcId?: unknown, principal?: unknown } }): boolean {

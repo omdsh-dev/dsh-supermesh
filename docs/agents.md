@@ -1,13 +1,13 @@
 # Supermesh 代理
 
-Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道低延迟沟通，主编排负责全局分诊与一步派单，项目编排管理单个项目及其多仓库交付，Worker 在共享工单工作区内编码验证。
+Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道低延迟沟通，主编排负责全局分诊与一步派单，项目编排管理单个项目及其多仓库交付，Worker 在工单各仓库的本地 worktree 中编码验证。
 
 | 角色 | 职责 | 边界 |
 | --- | --- | --- |
 | [前台接待 `reception`](../src/ai/reception/index.ts) | 聊天渠道（飞书、QQ、微信、DS Bot）统一对外沟通、日常问答、直查工单摘要、按权限分流与中继转述 | 不接触代码、Git、PR 或工作树；写操作与排查委派给主编排 |
 | [主编排 `orchestrator`](../src/ai/orchestrator/index.ts) | 全局分诊、准入核实、项目管理与仓库接入、一步派单（`dispatch_ticket`）与向人提问（`ask_user`） | 不写代码、不建分支、不越级指挥 Worker；新增/克隆/初始化仓库前必须经 `ask_user` 人类确认 |
 | [项目编排 `manager`](../src/ai/manager/index.ts) | 管理单个项目及其绑定的 1..N 个 Git 仓库，为工单拉起单 Worker、借助 Timeline 追踪进度、验收并运维在途 PR/CI | 不代替 Worker 改代码，不自主合并 PR |
-| [执行会话 `worker`](../src/ai/worker/index.ts) | 在共享工单目录 `<ticketId>/<repoSlug>` 中执行单仓/多仓开发、验证、维护 Timeline 进度并回报结果 | 只读任务相关来源，不对外发言，不越级 |
+| [执行会话 `worker`](../src/ai/worker/index.ts) | 在工单各仓库的 `.agents/worktrees` 独立 worktree 中执行单仓/多仓开发、验证、维护 Timeline 进度并回报结果 | 只读任务相关来源，不对外发言，不越级 |
 
 ## 提示词分层隔离
 
@@ -26,7 +26,7 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 
 ## 多仓执行、Timeline 与汇报
 
-- **共享工单工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，须传描述改动的英文短语 `branch`（自动加 `dsh/` 前缀，不带任务号），以 `<pluginDataDir>/workspaces/<ticketId>` 为工作目录，按参与仓库挂载 `<ticketId>/<repoSlug>` 独立 worktree（分支 `dsh/<英文短语>`），支持单仓与多仓协同。
+- **工单隔离工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，须传描述改动的英文短语 `branch`（自动加 `dsh/` 前缀，不带任务号）。系统按官方协议通过宿主 worktree 服务在参与仓库根目录 `.agents/worktrees/<branch>` 下创建独立 worktree（分支 `dsh/<英文短语>`）并记入 Worker 会话日志，Worker 工作目录指向首个仓库 worktree，支持单仓与多仓协同；工单结束归档时由官方机制自动回收，未覆盖的复用/多仓/历史目录由插件做幂等安全补偿。
 - **DSH Timeline 进度**：派工时自动向 Worker 导入初始分仓任务树；Worker 使用 `timeline_tree` / `timeline_tasks` 维护任务进度，项目编排与 Web 面板实时读取任务树、进度 `[done/total]` 与 `IntervalReport`，人类可在线标注、调整优先级与暂停/继续。
 - **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址（单票支持跟踪多条 PR/MR），本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
 - **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板）。
