@@ -2,11 +2,11 @@ import type { MenuEntry, SegmentedTab } from '@deepseek-ai/dsh-client-ui-primiti
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import type { Page, TabKind } from '@/client/store'
-import { Button, IconChevronDownOutlineRegular, Menu, SegmentedTabs, Switch as SwitchControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Menu, SegmentedTabs, Switch as SwitchControl, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
-import { getApiSupermeshMainAgent, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
+import { getApiSupermeshMainAgent, getApiSupermeshProcessing, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -95,6 +95,11 @@ export function Panel(): ReactNode {
     label: project.name,
   }))
   const settings = useQuery({ queryKey: keys.setting, queryFn: () => getApiSupermeshSetting() })
+  const processing = useQuery({
+    queryKey: keys.processing,
+    queryFn: ({ signal }) => getApiSupermeshProcessing({ signal }),
+    refetchInterval: 15_000,
+  })
   const togglePush = useMutation({
     mutationFn: (inboxPush: boolean) => patchApiSupermeshSetting({ inboxPush }),
     onSettled: () => client.invalidateQueries({ queryKey: keys.setting }),
@@ -137,6 +142,7 @@ export function Panel(): ReactNode {
               <p className="mt-1 text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('desc')}</p>
             </div>
             <div className="flex items-center gap-2">
+              {processing.data?.paused && <Tag tone="warning">{t('processingPausedTag')}</Tag>}
               <span className="text-[13px] leading-5 text-(--dsw-alias-label-secondary)">{t('inboxPush')}</span>
               <SwitchControl checked={settings.data?.inboxPush ?? true} disabled={!settings.data || togglePush.isPending} label={t('inboxPush')} onChange={inboxPush => togglePush.mutate(inboxPush)} />
               <Menu

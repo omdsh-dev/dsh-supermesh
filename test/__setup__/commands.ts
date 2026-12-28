@@ -1,6 +1,9 @@
 import type { Page } from 'playwright'
 import type { BrowserCommand } from 'vitest/node'
 import type { ShellScaffold } from './shell'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { launchShell, logs } from './shell'
 
 interface BrowserDshSession {
@@ -59,6 +62,174 @@ export const supermeshRequest: BrowserCommand<[string, string, unknown?], { stat
     })
     return { status: response.status, body: await response.json() }
   }, { path, method, body })
+}
+
+async function ensurePanel(page: Page): Promise<void> {
+  const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
+  if (await preview.count())
+    await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click().catch(() => undefined)
+  if (await page.getByRole('tab', { name: /^(?:工单|Tickets)$/u }).count())
+    return
+  const button = page.getByRole('button', { name: 'Supermesh', exact: true })
+  if (await button.count())
+    await button.click()
+}
+
+export const seedRecoveryFixture: BrowserCommand<[], {
+  projectId: string
+  ticketId: string
+  otherTicketId: string
+  failedWorkerId: string
+  sourceThreadId: string
+  followedThreadId: string
+  contextThreadId: string
+  rejectedTriggerId: string
+  followedTriggerId: string
+  pendingInboxId: string
+}> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  if (!session?.page)
+    throw new Error('DSH page must be opened first')
+  const suffix = randomUUID().slice(0, 8)
+  const projectId = `p-recovery-${suffix}`
+  const ticketId = `T-${suffix}`
+  const otherTicketId = `T-other-${suffix}`
+  const failedWorkerId = `s-failed-${suffix}`
+  const sourceThreadId = `github:recovery/${suffix}:1`
+  const followedThreadId = `github:recovery/${suffix}:2`
+  const contextThreadId = `github:recovery/${suffix}:3`
+  const rejectedTriggerId = `${sourceThreadId}:comment:${suffix}`
+  const followedTriggerId = `${followedThreadId}:comment:${suffix}`
+  const pendingInboxId = `recovery-inbox-${suffix}`
+  const at = new Date().toISOString()
+  const url = (n: number) => `https://github.com/recovery/${suffix}/issues/${n}`
+  const sqlite = new DatabaseSync(join(session.scaffold.home, '.supermesh', 'data.db'))
+  sqlite.exec('PRAGMA busy_timeout = 5000;')
+  try {
+    sqlite.exec('BEGIN')
+    const channel = sqlite.prepare('INSERT OR IGNORE INTO "channel" ("id", "name", "enabled", "host", "createdAt") VALUES (?, ?, 1, NULL, ?)')
+    channel.run('github', 'GitHub', at)
+    channel.run('feishu', 'Feishu', at)
+    sqlite.prepare('INSERT INTO "project" ("id", "name", "enabled", "isDefault", "isGroup", "orchestratorSessionId", "defaultMainAgentId", "createdAt", "updatedAt") VALUES (?, ?, 1, 0, 0, NULL, NULL, ?, ?)')
+      .run(projectId, `演示项目 ${suffix}`, at, at)
+    const thread = sqlite.prepare('INSERT INTO "thread" ("id", "channelId", "mainAgentId", "projectId", "refId", "kind", "title", "url", "createdAt", "updatedAt", "triage", "triagedAt") VALUES (?, \'github\', NULL, ?, ?, \'issue\', ?, ?, ?, ?, \'claimed\', ?)')
+    thread.run(sourceThreadId, projectId, `recovery/${suffix}:1`, `修复登录超时问题 ${suffix}`, url(1), at, at, at)
+    thread.run(followedThreadId, projectId, `recovery/${suffix}:2`, `跟进接口超时评审 ${suffix}`, url(2), at, at, at)
+    thread.run(contextThreadId, projectId, `recovery/${suffix}:3`, `相关背景讨论 ${suffix}`, url(3), at, at, at)
+    const ticket = sqlite.prepare('INSERT INTO "ticket" ("id", "projectId", "channelId", "mainAgentId", "title", "description", "status", "deliveryMode", "resultSummary", "workspaceDir", "createdAt", "updatedAt", "startedAt", "endedAt", "paused", "prepareError") VALUES (?, ?, \'github\', NULL, ?, ?, \'running\', \'code\', NULL, NULL, ?, ?, ?, NULL, 0, NULL)')
+    ticket.run(ticketId, projectId, `修复登录超时并补充回归测试 ${suffix}`, '失败的 Worker 等待人工重试。', at, at, at)
+    ticket.run(otherTicketId, projectId, `其他工单 ${suffix}`, null, at, at, at)
+    const link = sqlite.prepare('INSERT INTO "ticket_thread" ("ticketId", "threadId", "relation", "ownsPullRequest", "createdAt") VALUES (?, ?, ?, 0, ?)')
+    link.run(ticketId, sourceThreadId, 'source', at)
+    link.run(ticketId, followedThreadId, 'followed', at)
+    link.run(ticketId, contextThreadId, 'context', at)
+    link.run(otherTicketId, followedThreadId, 'followed', at)
+    sqlite.prepare('INSERT INTO "worker" ("id", "ticketId", "status", "priority", "createdAt", "startedAt", "endedAt", "title", "endedReason", "workspaceDir", "directCheckout", "reportState", "report", "reportAt", "backgroundUntil", "recoveryNote", "retryAttempts", "retryAt") VALUES (?, ?, \'ended\', \'human\', ?, ?, ?, ?, \'failed\', NULL, 0, \'failed\', ?, ?, NULL, NULL, 0, NULL)')
+      .run(failedWorkerId, ticketId, at, at, at, '失败 Worker', 'Worker 执行失败：测试进程异常退出', at)
+    const trigger = sqlite.prepare('INSERT INTO "trigger" ("id", "channelId", "kind", "actorName", "human", "mentioned", "text", "url", "at", "ref") VALUES (?, \'github\', \'comment\', ?, 1, 1, ?, ?, ?, NULL)')
+    trigger.run(rejectedTriggerId, 'guest', '请修复这个登录问题', url(1), at)
+    trigger.run(followedTriggerId, 'guest', '这条跟进消息需要重新评估', url(2), at)
+    const triggerThread = sqlite.prepare('INSERT INTO "trigger_thread" ("triggerId", "threadId", "relation", "createdAt") VALUES (?, ?, \'primary\', ?)')
+    triggerThread.run(rejectedTriggerId, sourceThreadId, at)
+    triggerThread.run(followedTriggerId, followedThreadId, at)
+    const disposition = sqlite.prepare('INSERT INTO "trigger_disposition" ("id", "triggerId", "stage", "outcome", "reason", "at", "ticketId") VALUES (?, ?, ?, ?, ?, ?, NULL)')
+    disposition.run(`d-${suffix}-1`, rejectedTriggerId, 'admission', 'not_administrator', '发送者不是管理员，不能直接发起任务；请由管理员确认', at)
+    disposition.run(`d-${suffix}-2`, rejectedTriggerId, 'evaluation', 'skipped', '未通过来源准入，未进入评估', at)
+    const grant = sqlite.prepare('INSERT INTO "ticket_authorization" ("id", "ticketId", "channelId", "triggerId", "threadId", "actorName", "actorId", "basis", "scope", "policyDigest", "createdAt", "recheckedAt", "recheckResult", "recheckReason", "revokedAt") VALUES (?, ?, \'github\', NULL, ?, NULL, NULL, \'manual\', ?, \'seed\', ?, NULL, NULL, NULL, NULL)')
+    grant.run(`auth-${suffix}`, ticketId, sourceThreadId, JSON.stringify({ projectId, threadIds: [sourceThreadId, followedThreadId, contextThreadId] }), at)
+    grant.run(`auth-other-${suffix}`, otherTicketId, followedThreadId, JSON.stringify({ projectId, threadIds: [followedThreadId] }), at)
+    sqlite.prepare('INSERT INTO "inbox" ("id", "seq", "type", "origin", "kind", "message", "createdAt", "projectId", "ticketId", "threadId", "triggerId", "title", "status", "deliveryState", "deliveryAttempts", "escalations") VALUES (?, ?, \'manager\', \'channel\', \'trigger\', ?, ?, ?, ?, ?, ?, ?, \'pending\', \'queued\', 0, 0)')
+      .run(pendingInboxId, Number.parseInt(suffix.slice(0, 4), 16) % 100000, '待处理跟进', at, projectId, ticketId, followedThreadId, followedTriggerId, '待处理跟进')
+    sqlite.exec('COMMIT')
+  }
+  catch (error) {
+    sqlite.exec('ROLLBACK')
+    throw error
+  }
+  finally {
+    sqlite.close()
+  }
+  return { projectId, ticketId, otherTicketId, failedWorkerId, sourceThreadId, followedThreadId, contextThreadId, rejectedTriggerId, followedTriggerId, pendingInboxId }
+}
+
+export const uiOpen: BrowserCommand<[string], void> = async (context, hash) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  await ensurePanel(page)
+  await page.evaluate((value) => {
+    window.location.hash = value
+  }, hash)
+  await page.waitForFunction(value => window.location.hash === value, hash)
+}
+
+export const uiClickButton: BrowserCommand<[string, { inDialog?: boolean }?], string> = async (context, pattern, options) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  const scope = options?.inDialog ? page.getByRole('dialog').last() : page
+  const button = scope.getByRole('button', { name: new RegExp(pattern, 'u') }).first()
+  const text = (await button.textContent())?.trim() ?? ''
+  await button.click()
+  return text
+}
+
+export const uiWaitForText: BrowserCommand<[string], void> = async (context, pattern) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  await page.getByText(new RegExp(pattern, 'u')).first().waitFor({ state: 'visible', timeout: 15_000 })
+}
+
+export const uiStopwatch: BrowserCommand<[], { status: string[], alerts: string[] }> = async (context) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  return page.evaluate(() => ({
+    status: [...document.querySelectorAll('[role="status"]')].map(node => node.textContent?.trim() ?? '').filter(Boolean),
+    alerts: [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent?.trim() ?? '').filter(Boolean),
+  }))
+}
+
+export const uiClickRowButton: BrowserCommand<[string, string], void> = async (context, rowPattern, buttonPattern) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  const button = page.locator('li').filter({ hasText: new RegExp(rowPattern, 'u') }).getByRole('button', { name: new RegExp(buttonPattern, 'u') }).first()
+  await button.click()
+}
+
+export const supermeshAnonymousRequest: BrowserCommand<[string, string, unknown?], { status: number, body: unknown }> = async (context, path, method, body) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  if (!path.startsWith('/api/supermesh/'))
+    throw new Error('E2E only permits Supermesh endpoints')
+  return page.evaluate(async ({ path, method, body }) => {
+    const response = await fetch(path, {
+      method,
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: response.status, body: await response.json().catch(() => ({})) }
+  }, { path, method, body })
+}
+
+export const recoveryDbState: BrowserCommand<[string], { ticket: unknown, workers: unknown[] }> = async (context, ticketId) => {
+  const session = sessions.get(context.sessionId)
+  if (!session)
+    throw new Error('DSH shell must be launched first')
+  const sqlite = new DatabaseSync(join(session.scaffold.home, '.supermesh', 'data.db'))
+  sqlite.exec('PRAGMA busy_timeout = 5000;')
+  try {
+    const ticket = sqlite.prepare('SELECT id, status, paused, prepareError FROM ticket WHERE id = ?').get(ticketId)
+    const workers = sqlite.prepare('SELECT id, status, endedReason, reportState, report, startedAt FROM worker WHERE ticketId = ? ORDER BY createdAt, id').all(ticketId)
+    return { ticket, workers }
+  }
+  finally {
+    sqlite.close()
+  }
 }
 
 export const openSupermeshOrchestratorSession: BrowserCommand<[], { sessionId: string, panelSessionId: unknown, errors: string[] }> = async (context) => {

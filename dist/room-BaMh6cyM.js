@@ -20,6 +20,8 @@ import { Session } from "@deepseek-ai/dsh-session-store";
 import { WorkspaceId, realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
+import { createStorage } from "unstorage";
+import fs from "unstorage/drivers/fs";
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
 import { Buffer } from "node:buffer";
 import { ApiError, MemoryRefIndexStore, MsgType, QQBot, contentSanitizer, errorHandler, messageFilter, quoteRef } from "@tencent-connect/qqbot-nodejs";
@@ -27,8 +29,6 @@ import { parseRefIndices } from "@tencent-connect/qqbot-nodejs/protocol";
 import { startQrConnect } from "@tencent-connect/qqbot-connector";
 import { toString } from "qrcode";
 import { ApiError as ApiError$1, MediaDownloader, MediaType, MemoryStorage, MessageItemType, MessageType, NoContextError, WeChatBot, createLogger } from "@wechatbot/wechatbot";
-import { createStorage } from "unstorage";
-import fs from "unstorage/drivers/fs";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { StringDecoder } from "node:string_decoder";
 import { fetch as fetch$1 } from "undici";
@@ -2328,6 +2328,68 @@ var Inbox = class Inbox extends Model {
 		};
 		return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run);
 	}
+	async reopenForTrigger(value) {
+		if (!await this.findById(value.id)) return void 0;
+		await this.db.updateTable("inbox").set({
+			type: storedRole[value.type],
+			origin: storedRole[value.origin],
+			kind: value.kind,
+			mainAgentId: value.mainAgentId ?? null,
+			projectId: value.projectId ?? null,
+			ticketId: value.ticketId ?? null,
+			triggerId: value.triggerId ?? null,
+			threadId: value.threadId ?? null,
+			title: value.title ?? null,
+			message: value.message,
+			status: "pending",
+			doneAt: null,
+			readAt: null,
+			claimedAt: null,
+			releasedAt: null,
+			releaseReason: null,
+			releasedTo: null,
+			deliveryState: "queued",
+			deliveredAt: null,
+			deliveryAttempts: 0,
+			deliveryError: null,
+			nextRetryAt: null,
+			closedAt: null,
+			closedReason: null
+		}).where("id", "=", value.id).execute();
+		await new DeliveryAck(this.db).clear(value.id);
+		return this.findById(value.id);
+	}
+	async closePendingForSubscription(ticketId, threadId, reason, at) {
+		const rows = await this.db.selectFrom("inbox").select(["id", "deliveryState"]).where("ticketId", "=", ticketId).where("status", "=", "pending").where((eb) => eb.or([eb("threadId", "=", threadId), eb("triggerId", "in", eb.selectFrom("trigger_thread").select("triggerId").where("threadId", "=", threadId))])).execute();
+		if (!rows.length) return 0;
+		const ids = rows.map((row) => row.id);
+		await this.db.updateTable("inbox").set({
+			status: "cancelled",
+			closedAt: at,
+			closedReason: reason,
+			doneAt: null,
+			nextRetryAt: null,
+			deliveryError: null
+		}).where("id", "in", ids).execute();
+		const unfinished = rows.filter((row) => [
+			"queued",
+			"sending",
+			"failed"
+		].includes(row.deliveryState)).map((row) => row.id);
+		if (unfinished.length) await this.db.updateTable("inbox").set({ deliveryState: "cancelled" }).where("id", "in", unfinished).execute();
+		return ids.length;
+	}
+	async cancelReassessment(triggerId, at) {
+		await this.db.updateTable("inbox").set({
+			status: "cancelled",
+			deliveryState: "cancelled",
+			closedAt: at,
+			closedReason: "reevaluated_by_user",
+			doneAt: null,
+			nextRetryAt: null,
+			deliveryError: null
+		}).where("id", "=", `${triggerId}:inbox:main:reassess`).where("status", "=", "pending").execute();
+	}
 	async listScoped(scope) {
 		if (![
 			"reception",
@@ -3652,6 +3714,13 @@ var TriggerRoute = class TriggerRoute {
 			await this.ensureRoute(trx, triggerId, at);
 			const result = await trx.updateTable("trigger_route").set({ requeuedAt: at }).where("triggerId", "=", triggerId).where("requeuedAt", "is", null).executeTakeFirst();
 			return Number(result.numUpdatedRows ?? 0) > 0;
+		});
+	}
+	async reset(triggerId) {
+		await this.inTransaction(async (trx) => {
+			await trx.deleteFrom("trigger_handback").where("triggerId", "=", triggerId).execute();
+			await trx.deleteFrom("trigger_fanout").where("triggerId", "=", triggerId).execute();
+			await trx.deleteFrom("trigger_route").where("triggerId", "=", triggerId).execute();
 		});
 	}
 	async reattach(triggerId, ticketId, roleOrRelation, at) {
@@ -5411,6 +5480,9 @@ var TriggerDisposition = class {
 			"trigger_disposition.reason",
 			"trigger_disposition.at"
 		]).where("trigger.channelId", "=", channelId).where("trigger_disposition.stage", "=", "admission").where("trigger_disposition.outcome", "!=", "admitted").orderBy("trigger_disposition.at", "desc").orderBy(sql`"trigger_disposition"."rowid"`, "desc").executeTakeFirst();
+	}
+	async listDeferred() {
+		return (await this.db.selectFrom("trigger_disposition as current").select("current.triggerId").where("current.stage", "=", "evaluation").where("current.outcome", "=", "paused").where((eb) => eb.not(eb.exists(eb.selectFrom("trigger_disposition as newer").select("newer.triggerId").whereRef("newer.triggerId", "=", "current.triggerId").where("newer.stage", "=", "evaluation").where((inner) => inner.or([inner("newer.at", ">", inner.ref("current.at")), inner.and([inner("newer.at", "=", inner.ref("current.at")), inner("newer.id", ">", inner.ref("current.id"))])]))))).orderBy("current.at", "asc").orderBy("current.id", "asc").execute()).map((row) => row.triggerId);
 	}
 };
 function chunks(ids) {
@@ -10782,6 +10854,77 @@ async function readChatKnownMembers(channelId) {
 	}
 	return [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
 }
+// src/storage/index.ts
+const RETRYABLE_WRITE_CODES = /* @__PURE__ */ new Set([
+	"EACCES",
+	"EBUSY",
+	"EPERM"
+]);
+async function retryWindowsWrite(operation) {
+	let attempt = 0;
+	for (;;) try {
+		return await operation();
+	} catch (error) {
+		const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+		if (process.platform !== "win32" || !RETRYABLE_WRITE_CODES.has(code) || attempt >= 5) throw error;
+		await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+		attempt += 1;
+	}
+}
+const driver = fs({
+	atomic: true,
+	base: DSH_PLUGIN_HOME
+});
+if (driver.setItem) {
+	const setItem = driver.setItem.bind(driver);
+	driver.setItem = (key, value, options) => retryWindowsWrite(() => Promise.resolve(setItem(key, value, options)));
+}
+const storage = createStorage({ driver });
+// src/service/processing.ts
+const defaults$1 = {
+	paused: false,
+	updatedAt: ""
+};
+let writing$4 = Promise.resolve();
+async function read() {
+	const value = await storage.getItem("processing.json");
+	if (value === null) return { ...defaults$1 };
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_processing_state");
+	const { paused, updatedAt } = value;
+	if (typeof paused !== "boolean" || updatedAt !== void 0 && typeof updatedAt !== "string") throw new Error("invalid_processing_state");
+	return {
+		paused,
+		updatedAt: updatedAt ?? ""
+	};
+}
+const processing = defineService({
+	async state() {
+		return read();
+	},
+	async isPaused() {
+		return (await read()).paused;
+	},
+	async setPaused(paused) {
+		const operation = writing$4.then(async () => {
+			const current = await read();
+			if (current.paused === paused) return {
+				state: current,
+				changed: false
+			};
+			const state = {
+				paused,
+				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+			};
+			await storage.setItem("processing.json", state);
+			return {
+				state,
+				changed: true
+			};
+		});
+		writing$4 = operation.then(() => void 0, () => void 0);
+		return operation;
+	}
+});
 // src/utils/disposition.ts
 const ADMISSION_REASONS = {
 	self_actor: "我方账号发出的消息不作为外部触发",
@@ -10852,14 +10995,24 @@ async function ownersWithin(m, trigger) {
 	if (!trigger.human) return [];
 	return (await m.route.owners(trigger.id)).map((owner) => owner.ticketId);
 }
-async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
+async function deliverWithin(m, triggerId, entries, evaluationReason, at, reopen = false) {
 	const pending = [];
 	for (const entry of entries) {
 		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
-		if (await m.inbox.findById(inboxId)) continue;
+		const existing = await m.inbox.findById(inboxId);
+		if (existing) {
+			if (!reopen || existing.status === "pending" && existing.releasedAt === null) continue;
+			pending.push({
+				entry,
+				inboxId,
+				reopened: true
+			});
+			continue;
+		}
 		pending.push({
 			entry,
-			inboxId
+			inboxId,
+			reopened: false
 		});
 	}
 	if (!pending.length) return { created: 0 };
@@ -10870,8 +11023,8 @@ async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
 		reason: evaluationReason,
 		at
 	});
-	for (const { entry, inboxId } of pending) {
-		await m.inbox.enqueue({
+	for (const { entry, inboxId, reopened } of pending) {
+		const payload = {
 			id: inboxId,
 			type: entry.target.type,
 			origin: entry.origin,
@@ -10883,7 +11036,9 @@ async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
 			ticketId: entry.target.ticketId,
 			triggerId,
 			threadId: entry.threadId ?? null
-		});
+		};
+		if (reopened) await m.inbox.reopenForTrigger(payload);
+		else await m.inbox.enqueue(payload);
 		await m.disposition.append({
 			triggerId,
 			stage: "delivery",
@@ -10956,6 +11111,15 @@ const triggerRouting = defineService({
 	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
 		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
 	},
+	async recordDeferred(triggerId, reason = "全局处理已暂停，恢复后重新评估", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "paused",
+			reason,
+			at
+		});
+	},
 	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
 		await db.triggerDisposition.appendIfLatestDiffers({
 			triggerId,
@@ -10995,9 +11159,13 @@ const triggerRouting = defineService({
 		} : entry);
 		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
 	},
-	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString(), options) {
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId, void 0, at);
+			return { created: 0 };
+		}
 		const targets = entries.map((entry) => entry.target);
-		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at));
+		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at, options?.reopen ?? false));
 	},
 	async isContextOnly(triggerId, ticketId) {
 		return await db.triggerRoute.relationOf(triggerId, ticketId) === "context";
@@ -11054,6 +11222,10 @@ const triggerRouting = defineService({
 		return traces;
 	},
 	async dispatchToSubscribedTickets(triggerId, thread, ticketsOrTitle, titleOrMessage, explicitMessage) {
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId);
+			return true;
+		}
 		const title = typeof ticketsOrTitle === "string" ? ticketsOrTitle : titleOrMessage;
 		const message = typeof ticketsOrTitle === "string" ? titleOrMessage : explicitMessage ?? title;
 		const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : void 0;
@@ -11538,6 +11710,10 @@ async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, new
 	}
 }
 async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
+	if (await processing.isPaused()) {
+		await triggerRouting.recordDeferred(triggerId);
+		return;
+	}
 	if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
 		await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
 		return;
@@ -16690,32 +16866,6 @@ const MEMORY_LIMIT_BOUNDS = {
 	maxEntryChars: [50, 1e3],
 	maxTotalChars: [1e3, 32e3]
 };
-// src/storage/index.ts
-const RETRYABLE_WRITE_CODES = /* @__PURE__ */ new Set([
-	"EACCES",
-	"EBUSY",
-	"EPERM"
-]);
-async function retryWindowsWrite(operation) {
-	let attempt = 0;
-	for (;;) try {
-		return await operation();
-	} catch (error) {
-		const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-		if (process.platform !== "win32" || !RETRYABLE_WRITE_CODES.has(code) || attempt >= 5) throw error;
-		await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
-		attempt += 1;
-	}
-}
-const driver = fs({
-	atomic: true,
-	base: DSH_PLUGIN_HOME
-});
-if (driver.setItem) {
-	const setItem = driver.setItem.bind(driver);
-	driver.setItem = (key, value, options) => retryWindowsWrite(() => Promise.resolve(setItem(key, value, options)));
-}
-const storage = createStorage({ driver });
 // src/service/setting.ts
 const DEFAULT_OFF_EFFORT_MODEL = {
 	provider: "",
@@ -22346,6 +22496,7 @@ function rememberBounded(set, id) {
 }
 const inbox = defineService({
 	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
+		if (await processing.isPaused()) return;
 		if (agent.status !== "idle") return;
 		const identity = await session.resolve(agent.session.id);
 		if (identity) await chatEnvironment.syncAgent(agent, identity);
@@ -22726,6 +22877,7 @@ const inbox = defineService({
 		};
 	},
 	deliver: singlet("inbox:delivery", async () => {
+		if (await processing.isPaused()) return;
 		const settings = await setting.load();
 		const notified = /* @__PURE__ */ new Set();
 		const woken = /* @__PURE__ */ new Set();
@@ -22854,6 +23006,7 @@ const inbox = defineService({
 		return row;
 	},
 	deliverAnswers: singlet("inbox:answers", async () => {
+		if (await processing.isPaused()) return;
 		for (const message of await db.inbox.listAnswered()) {
 			if (stopped$3) break;
 			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
@@ -24483,6 +24636,10 @@ async function recordChangeRequestCiRevision(input) {
 			at,
 			ref: head
 		});
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId, void 0, at);
+			return;
+		}
 		await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
 		created = true;
 	}
@@ -24545,6 +24702,10 @@ async function notifyBranchCi(input) {
 		at,
 		ref: input.head
 	});
+	if (await processing.isPaused()) {
+		await triggerRouting.recordDeferred(triggerId, void 0, at);
+		return;
+	}
 	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
 	const deliveries = [];
 	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
@@ -27254,7 +27415,7 @@ const courier = defineService({
 		for (const ticket of followers) {
 			const target = courier.route(input.thread, ticket);
 			if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-				if (!working && input.fresh && input.mentioned && ticket.id === current?.id) revive.push({
+				if (!working && (input.revive ?? input.fresh) && input.mentioned && ticket.id === current?.id) revive.push({
 					ticket,
 					target
 				});
@@ -27286,7 +27447,6 @@ const courier = defineService({
 	async ingest(port, thread, row, kind, baseline, sourceKind) {
 		const bots = await port.bots();
 		const actorName = port.actor(row);
-		const self = actorName !== "" && bots.some((bot) => bot.name.toLowerCase() === actorName.toLowerCase());
 		const human = port.human(row, bots);
 		const body = port.body(row);
 		const mentioned = port.mentioned(body, bots);
@@ -27295,7 +27455,7 @@ const courier = defineService({
 		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
 		const previous = await db.trigger.findById(id);
 		const fresh = !previous || previous.mentioned === 0 && mentioned;
-		await db.trigger.ingest({
+		const outcome = await evaluateTrigger(await db.trigger.ingest({
 			id,
 			channelId: port.channel,
 			threadId: thread.id,
@@ -27307,169 +27467,77 @@ const courier = defineService({
 			url: port.url(row, sourceKind, thread),
 			at,
 			ref: port.ref(row)
-		});
-		const links = await db.ticketThread.listByThread(thread.id);
-		const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
-		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
-		const historical = port.createdAt(row) < baseline;
-		const { inferred } = await setting.load();
-		const admin = await administrator.isAdministrator(port.channel, actorName);
-		const admission = {
-			self,
+		}), {
+			thread,
 			human,
-			historical,
-			subscribed: subscriptions.length > 0,
-			admin,
 			mentioned,
 			mentionedOthers,
-			kind,
-			issue: thread.kind === "issue",
-			ignored: thread.triage === "ignored",
-			inferred
+			text: body,
+			historical: port.createdAt(row) < baseline,
+			fresh,
+			revive: fresh,
+			reopen: false,
+			liveOnly: false
+		});
+		if (outcome.status === "rejected" && mentioned && outcome.reason === admissionReason("not_administrator")) console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
+	},
+	async reevaluate(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) throw new Error("trigger_not_found");
+		if (!trigger.human) throw new Error("trigger_not_reevaluatable");
+		if (await processing.isPaused()) throw new Error("processing_paused");
+		if ((await db.inbox.listByTriggerIds([trigger.id])).some((row) => row.kind === "trigger" && row.status === "pending" && row.releasedAt === null && !row.id.endsWith(":inbox:main:reassess"))) return {
+			triggerId: trigger.id,
+			queued: false,
+			already: true,
+			outcome: "already"
 		};
-		const strength = channelTriggerStrength(admission);
-		if (!strength) {
-			const rejection = channelTriggerRejection(admission) ?? "rejected";
-			await triggerRouting.recordRejected(id, rejection, now());
-			if (mentioned && rejection === "not_administrator") console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
-			return;
-		}
-		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
-		await triggerRouting.recordAdmitted(id, passedReason, now());
-		let resolvedMainAgentId = thread.mainAgentId ?? null;
-		if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
-			const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
-			const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
-			resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
-				projectId: thread.projectId,
-				projectName: boundProject?.name ?? null,
-				repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
-				threadTitle: thread.title,
-				body
-			})).mainAgentId;
-			await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
-			thread = {
-				...thread,
-				mainAgentId: resolvedMainAgentId
-			};
-		}
-		const deliveries = /* @__PURE__ */ new Map();
-		const offer = (target, reason, extra) => {
-			if (!deliveries.has(target.key)) deliveries.set(target.key, {
-				target: {
-					...target,
-					...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
-				},
-				origin: "channel",
-				kind: extra?.kind ?? "trigger",
-				message: body,
-				title: extra?.title ?? thread.title,
-				threadId: thread.id,
-				reason
-			});
+		await db.inbox.cancelReassessment(trigger.id, now());
+		await db.triggerRoute.reset(trigger.id);
+		const outcome = await evaluateTrigger(trigger, {
+			human: Boolean(trigger.human),
+			mentioned: Boolean(trigger.mentioned),
+			mentionedOthers: false,
+			text: trigger.text,
+			historical: false,
+			fresh: true,
+			revive: false,
+			reopen: true,
+			liveOnly: true
+		});
+		return {
+			triggerId: trigger.id,
+			queued: outcome.status === "delivered",
+			already: false,
+			outcome: outcome.status === "delivered" ? "queued" : outcome.status,
+			...outcome.reason ? { reason: outcome.reason } : {},
+			...outcome.created ? { deliveries: outcome.created } : {}
 		};
-		const pendingClaims = [];
-		const contextTickets = [];
-		for (const link of links) {
-			if (link.relation !== "context") continue;
-			const ticket = await db.ticket.findById(link.ticketId);
-			if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
+	},
+	async resumeDeferred() {
+		if (await processing.isPaused()) return 0;
+		let resumed = 0;
+		for (const triggerId of await db.triggerDisposition.listDeferred()) {
+			if (await processing.isPaused()) break;
+			const trigger = await db.trigger.findById(triggerId);
+			if (!trigger) continue;
+			try {
+				if ((await evaluateTrigger(trigger, {
+					human: Boolean(trigger.human),
+					mentioned: Boolean(trigger.mentioned),
+					mentionedOthers: false,
+					text: trigger.text,
+					historical: false,
+					fresh: true,
+					revive: true,
+					reopen: true,
+					liveOnly: false
+				})).status !== "deferred") resumed++;
+			} catch (error) {
+				console.warn(`[supermesh:evaluation:resume] ${triggerId} -> ${error instanceof Error ? error.message : String(error)}`);
+			}
 		}
-		const offerContext = () => {
-			for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
-				kind: "notice",
-				title: `仅上下文 · ${thread.title}`
-			});
-		};
-		let requeued = false;
-		if (subscriptions.length) {
-			const tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
-			const plan = courier.recipients({
-				thread,
-				tickets,
-				human,
-				mentioned,
-				fresh
-			});
-			const state = (await triggerRouting.state(id))?.state;
-			requeued = Boolean(state?.requeued);
-			if (!state) {
-				const fanout = [
-					...plan.revive.map((item) => ({
-						ticketId: item.ticket.id,
-						role: "revive",
-						relation: relationByTicket.get(item.ticket.id) ?? "followed"
-					})),
-					...plan.follow.map((item) => ({
-						ticketId: item.ticket.id,
-						role: "follow",
-						relation: relationByTicket.get(item.ticket.id) ?? "followed"
-					})),
-					...contextTickets.map((ticket) => ({
-						ticketId: ticket.id,
-						role: "follow",
-						relation: "context"
-					}))
-				];
-				if (fanout.length) await triggerRouting.recordFanout(id, fanout);
-			}
-			const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
-			const allowed = (ticketId) => {
-				if (state?.requeued) return false;
-				return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
-			};
-			for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
-				const decision = await authorization.recheck(ticket.id);
-				if (!decision.allowed) {
-					await authorization.notifyDenied(ticket.id, decision);
-					continue;
-				}
-				if (!await db.ticket.revive(ticket.id, at)) continue;
-				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
-					sourceTriggerId: id,
-					createdAt: at
-				}).catch(() => void 0);
-				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
-				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
-				pendingClaims.push(ticket.id);
-			}
-			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
-				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
-					sourceTriggerId: id,
-					createdAt: at
-				}).catch(() => void 0);
-				if (fresh && human && kind === "comment") {
-					await port.onSubscribedTicket?.(ticket);
-					if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
-				}
-				offer(target, `发给工单 ${ticket.id} 的项目编排`);
-			}
-			if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
-			if (!state) offerContext();
-		} else {
-			const state = (await triggerRouting.state(id))?.state;
-			requeued = Boolean(state?.requeued);
-			if (!state && contextTickets.length) {
-				await triggerRouting.recordFanout(id, contextTickets.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: "context"
-				})));
-				offerContext();
-			}
-			const target = strength === "self" ? {
-				key: orchestratorDeliveryKey,
-				type: "orchestrator",
-				mainAgentId: resolvedMainAgentId,
-				projectId: thread.projectId,
-				ticketId: null
-			} : courier.route(thread, null);
-			offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
-		}
-		if (deliveries.size) {
-			await triggerRouting.deliver(id, [...deliveries.values()], void 0, now());
-			for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, id);
-		} else if (fresh) await triggerRouting.recordEvaluationSkipped(id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
+		return resumed;
 	},
 	async answers(port, thread, row, environment, sourceKind) {
 		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
@@ -27493,6 +27561,10 @@ const courier = defineService({
 		for (const [id, answer] of repositoryAnswers(replies, pending)) await db.inbox.answerByUser(id, answer, now());
 	},
 	async publish(port, inboxId, signal) {
+		if (await processing.isPaused()) return {
+			ok: false,
+			reason: "processing_paused"
+		};
 		const destination = async (row) => {
 			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
 			const trigger = await db.trigger.findById(row.triggerId);
@@ -27694,6 +27766,7 @@ const courier = defineService({
 	},
 	async flush(port, signal) {
 		signal?.throwIfAborted();
+		if (await processing.isPaused()) return [];
 		if (!(await db.channel.findById(port.channel))?.enabled) return [];
 		const results = [];
 		for (const row of await db.inbox.listOutgoing()) {
@@ -27814,6 +27887,283 @@ function formatChannelFailure(error) {
 	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
 	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
 	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
+}
+async function evaluateTrigger(trigger, input) {
+	if (await processing.isPaused()) {
+		await triggerRouting.recordDeferred(trigger.id);
+		return {
+			status: "deferred",
+			created: 0
+		};
+	}
+	const thread = input.thread ?? await db.thread.findById(trigger.threadId);
+	if (!thread) return {
+		status: "skipped",
+		reason: "话题不存在",
+		created: 0
+	};
+	if (trigger.kind === "ci") return evaluateCiTrigger(trigger, thread, input);
+	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) return evaluateChatTrigger(trigger, thread, input);
+	return evaluateGitTrigger(trigger, thread, input);
+}
+async function evaluateCiTrigger(trigger, thread, input) {
+	await triggerRouting.recordAdmitted(trigger.id, "检查结果变化，进入关联工单评估", now());
+	const deliveries = [];
+	for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || !triggerRouting.isLiveTicket(ticket)) continue;
+		deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${trigger.id}:ticket:${ticketId}`,
+			origin: "system",
+			kind: "notice",
+			title: trigger.text,
+			message: trigger.text,
+			threadId: thread.id,
+			reason: `发给工单 ${ticketId} 的项目编排`
+		});
+	}
+	if (!deliveries.length) {
+		await triggerRouting.recordEvaluationSkipped(trigger.id, "没有可接收该变化的工单", now());
+		return {
+			status: "skipped",
+			reason: "没有可接收该变化的工单",
+			created: 0
+		};
+	}
+	return {
+		status: "delivered",
+		created: (await triggerRouting.deliver(trigger.id, deliveries, void 0, now(), { reopen: input.reopen })).created
+	};
+}
+async function evaluateChatTrigger(trigger, thread, input) {
+	if (trigger.ref !== "passive_batch" && thread.triage === "ignored" && !trigger.mentioned) {
+		await triggerRouting.recordRejected(trigger.id, "ignored_thread", now());
+		return {
+			status: "rejected",
+			reason: admissionReason("ignored_thread"),
+			created: 0
+		};
+	}
+	const passedReason = trigger.ref === "passive_batch" ? "群聊旁听聚合，进入评估" : trigger.mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入";
+	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
+	if (trigger.ref !== "passive_batch" && await triggerRouting.dispatchToSubscribedTickets(trigger.id, thread, thread.title, input.text)) return {
+		status: "delivered",
+		created: 1
+	};
+	const mainAgentId = thread.mainAgentId ?? void 0;
+	let projectId = thread.projectId;
+	if (isBotChannelId(trigger.channelId)) {
+		if ((await courier.state(trigger.channelId, "trigger_meta", trigger.id))?.chatId?.startsWith("room:")) projectId = null;
+	}
+	const inboxId = `${trigger.id}:inbox:reception`;
+	const delivered = await triggerRouting.deliver(trigger.id, [{
+		target: {
+			key: "reception",
+			type: "reception",
+			...mainAgentId ? { mainAgentId } : {},
+			projectId,
+			ticketId: null
+		},
+		inboxId,
+		origin: "channel",
+		kind: "trigger",
+		message: input.text,
+		title: thread.title,
+		threadId: thread.id,
+		reason: trigger.ref === "passive_batch" ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
+	}], "进入评估：主编排", now(), { reopen: input.reopen });
+	return delivered.created ? {
+		status: "delivered",
+		created: delivered.created
+	} : {
+		status: "skipped",
+		reason: "没有可投递的目标，未进入评估",
+		created: 0
+	};
+}
+async function evaluateGitTrigger(trigger, initialThread, input) {
+	let thread = initialThread;
+	const links = await db.ticketThread.listByThread(thread.id);
+	const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
+	const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
+	const { inferred } = await setting.load();
+	const accounts = await db.channelAccount.findByChannel(trigger.channelId);
+	const actor = (trigger.actorName ?? "").toLowerCase();
+	const self = actor !== "" && accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
+	const admin = await isChannelAdministrator(trigger.channelId, trigger.actorName);
+	const admission = {
+		self,
+		human: input.human,
+		historical: input.historical,
+		subscribed: subscriptions.length > 0,
+		admin,
+		mentioned: input.mentioned,
+		mentionedOthers: input.mentionedOthers,
+		kind: trigger.kind,
+		issue: thread.kind === "issue",
+		ignored: thread.triage === "ignored",
+		inferred
+	};
+	const strength = channelTriggerStrength(admission);
+	if (!strength) {
+		const rejection = channelTriggerRejection(admission) ?? "rejected";
+		await triggerRouting.recordRejected(trigger.id, rejection, now());
+		return {
+			status: "rejected",
+			reason: admissionReason(rejection),
+			created: 0
+		};
+	}
+	const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : admission.mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
+	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
+	let resolvedMainAgentId = thread.mainAgentId ?? null;
+	if (!resolvedMainAgentId && isGitChannelId(trigger.channelId)) {
+		const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
+		const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
+		resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
+			projectId: thread.projectId,
+			projectName: boundProject?.name ?? null,
+			repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
+			threadTitle: thread.title,
+			body: input.text
+		})).mainAgentId;
+		await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
+		thread = {
+			...thread,
+			mainAgentId: resolvedMainAgentId
+		};
+	}
+	const deliveries = /* @__PURE__ */ new Map();
+	const offer = (target, reason, extra) => {
+		if (!deliveries.has(target.key)) deliveries.set(target.key, {
+			target: {
+				...target,
+				...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
+			},
+			origin: "channel",
+			kind: extra?.kind ?? "trigger",
+			message: input.text,
+			title: extra?.title ?? thread.title,
+			threadId: thread.id,
+			reason
+		});
+	};
+	const pendingClaims = [];
+	const contextTickets = [];
+	for (const link of links) {
+		if (link.relation !== "context") continue;
+		const ticket = await db.ticket.findById(link.ticketId);
+		if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
+	}
+	const offerContext = () => {
+		for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
+			kind: "notice",
+			title: `仅上下文 · ${thread.title}`
+		});
+	};
+	const state = (await triggerRouting.state(trigger.id))?.state;
+	const requeued = Boolean(state?.requeued);
+	if (subscriptions.length) {
+		let tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
+		if (input.liveOnly) tickets = tickets.filter((ticket) => triggerRouting.isLiveTicket(ticket));
+		const plan = courier.recipients({
+			thread,
+			tickets,
+			human: input.human,
+			mentioned: input.mentioned,
+			fresh: input.fresh,
+			revive: input.revive
+		});
+		if (!state) {
+			const fanout = [
+				...plan.revive.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "revive",
+					relation: relationByTicket.get(item.ticket.id) ?? "followed"
+				})),
+				...plan.follow.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "follow",
+					relation: relationByTicket.get(item.ticket.id) ?? "followed"
+				})),
+				...contextTickets.map((ticket) => ({
+					ticketId: ticket.id,
+					role: "follow",
+					relation: "context"
+				}))
+			];
+			if (fanout.length) await triggerRouting.recordFanout(trigger.id, fanout);
+		}
+		const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
+		const allowed = (ticketId) => {
+			if (state?.requeued) return false;
+			return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
+		};
+		for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
+			const decision = await authorization.recheck(ticket.id);
+			if (!decision.allowed) {
+				await authorization.notifyDenied(ticket.id, decision);
+				continue;
+			}
+			if (!await db.ticket.revive(ticket.id, trigger.at)) continue;
+			if (input.human) await ticketMedia.ingestFromText(ticket.id, input.text, {
+				sourceTriggerId: trigger.id,
+				createdAt: trigger.at
+			}).catch(() => void 0);
+			await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
+			offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
+			pendingClaims.push(ticket.id);
+		}
+		for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
+			if (input.human) await ticketMedia.ingestFromText(ticket.id, input.text, {
+				sourceTriggerId: trigger.id,
+				createdAt: trigger.at
+			}).catch(() => void 0);
+			if (input.fresh && input.human && trigger.kind === "comment") {
+				if (trigger.channelId === "github" && ticket.status === "ready" && !ticket.paused) {
+					const decision = await authorization.recheck(ticket.id);
+					if (!decision.allowed) await authorization.notifyDenied(ticket.id, decision);
+					else await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
+				}
+				if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
+			}
+			offer(target, `发给工单 ${ticket.id} 的项目编排`);
+		}
+		if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
+		if (!state) offerContext();
+	} else {
+		if (!state && contextTickets.length) {
+			await triggerRouting.recordFanout(trigger.id, contextTickets.map((ticket) => ({
+				ticketId: ticket.id,
+				role: "follow",
+				relation: "context"
+			})));
+			offerContext();
+		}
+		const target = strength === "self" ? {
+			key: orchestratorDeliveryKey,
+			type: "orchestrator",
+			mainAgentId: resolvedMainAgentId,
+			projectId: thread.projectId,
+			ticketId: null
+		} : courier.route(thread, null);
+		offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
+	}
+	if (deliveries.size) {
+		const delivered = await triggerRouting.deliver(trigger.id, [...deliveries.values()], void 0, now(), { reopen: input.reopen });
+		for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, trigger.id);
+		return {
+			status: "delivered",
+			created: delivered.created
+		};
+	}
+	if (input.fresh) await triggerRouting.recordEvaluationSkipped(trigger.id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
+	return {
+		status: "skipped",
+		reason: requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估",
+		created: 0
+	};
 }
 /** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
 async function deliveryTargetSuffix(row) {
@@ -28734,7 +29084,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Cfe0ddB6.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D7hw2GtP.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28782,7 +29132,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-_LM6IVXT.js");
+					const { chat } = await import("./chat-PjfjVCwM.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28802,10 +29152,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-_LM6IVXT.js");
+			const { chat } = await import("./chat-PjfjVCwM.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Cfe0ddB6.js");
+			const { bot } = await import("./bot-D7hw2GtP.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -31291,6 +31641,10 @@ function createChatOutbound(ctx, clearTypingReaction) {
 		}
 	}
 	async function publish(inboxId, signal) {
+		if (await processing.isPaused()) return {
+			ok: false,
+			reason: "processing_paused"
+		};
 		const deliver = async () => {
 			let row = await db.inbox.findById(inboxId);
 			if (!row) return {
@@ -31671,6 +32025,7 @@ function createChatOutbound(ctx, clearTypingReaction) {
 	}
 	async function flush(signal) {
 		signal?.throwIfAborted();
+		if (await processing.isPaused()) return [];
 		if (!await ctx.isEnabled()) return [];
 		if (!await ctx.deps.loadCredentials()) return [];
 		const results = [];
@@ -33435,6 +33790,24 @@ var pending_get_default = defineHandler(async (event) => {
 		}))
 	};
 });
+// src/server/routes/processing.get.ts
+var processing_get_default = defineHandler(async () => processing.state());
+// src/server/routes/processing.post.ts
+var processing_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "paused") || typeof body.paused !== "boolean") throw new HTTPError({
+		status: 400,
+		message: "invalid_processing"
+	});
+	const update = await processing.setPaused(body.paused);
+	const resumedTriggers = update.state.paused ? 0 : await courier.resumeDeferred();
+	return {
+		paused: update.state.paused,
+		updatedAt: update.state.updatedAt,
+		changed: update.changed,
+		resumedTriggers
+	};
+});
 // src/server/routes/project.[id].delete.ts
 var project__id__delete_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -33941,6 +34314,65 @@ var status_get_default = defineHandler(async () => {
 var subscription_get_default = defineHandler(async () => db.ticketThread.listAll());
 // src/server/routes/thread.get.ts
 var thread_get_default = defineHandler(async () => db.thread.listRecent(1e3));
+// src/service/subscription.ts
+const subscription = defineService({
+	async unsubscribeTicket(ticketId, threadId) {
+		if (!await db.ticket.findById(ticketId)) throw new Error("ticket_not_found");
+		if (!await db.thread.findById(threadId)) throw new Error("thread_not_found");
+		const relation = await db.ticketThread.findRelation(ticketId, threadId);
+		if (!relation) return {
+			ticketId,
+			threadId,
+			relation: null,
+			removed: false,
+			already: true,
+			closedDeliveries: 0
+		};
+		await db.ticketThread.unlink(ticketId, threadId);
+		return {
+			ticketId,
+			threadId,
+			relation,
+			removed: true,
+			already: false,
+			closedDeliveries: await db.inbox.closePendingForSubscription(ticketId, threadId, "subscription_removed_by_user", (/* @__PURE__ */ new Date()).toISOString())
+		};
+	},
+	async unsubscribeThread(threadId) {
+		if (!await db.thread.findById(threadId)) throw new Error("thread_not_found");
+		const links = await db.ticketThread.listByThread(threadId);
+		const at = (/* @__PURE__ */ new Date()).toISOString();
+		let closedDeliveries = 0;
+		for (const link of links) {
+			await db.ticketThread.unlink(link.ticketId, threadId);
+			closedDeliveries += await db.inbox.closePendingForSubscription(link.ticketId, threadId, "subscription_removed_by_user", at);
+		}
+		return {
+			threadId,
+			ticketIds: links.map((link) => link.ticketId),
+			removed: links.length,
+			already: links.length === 0,
+			closedDeliveries
+		};
+	}
+});
+// src/server/routes/thread.unsubscribe.post.ts
+var thread_unsubscribe_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "threadId") || typeof body.threadId !== "string" || !body.threadId.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_thread"
+	});
+	try {
+		return await subscription.unsubscribeThread(body.threadId.trim());
+	} catch (error) {
+		if (error instanceof Error && error.message === "thread_not_found") throw new HTTPError({
+			status: 404,
+			message: "thread_not_found"
+		});
+		throw error;
+	}
+});
 // src/server/routes/ticket.[id].accept.post.ts
 var ticket__id__accept_post_default = defineHandler(async (event) => {
 	const id = getRouterParam(event, "id", { decode: true });
@@ -34421,13 +34853,15 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		};
 	}))).filter((item) => item !== null);
 	const dependencies = [...outgoing, ...incoming.filter((link) => !outgoing.some((other) => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))];
+	const latestWorkerRow = latestWorker(executions);
 	const state = deriveTicketState({
 		ticket,
-		latestWorker: latestWorker(executions) ?? null,
+		latestWorker: latestWorkerRow ?? null,
 		pendingAsk: inbox.some((message) => message.kind === "ask" && message.status === "pending")
 	});
 	const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id);
 	const waitingForSlot = ticket.status === "queued" && queue.position !== null && !ticket.paused && !state.prepareError;
+	const canRetry = !isTicketClosed(ticket.status) && !ticket.paused && !(latestWorkerRow && (latestWorkerRow.status === "running" || latestWorkerRow.status === "queued")) && (Boolean(state.prepareError) || Boolean(latestWorkerRow && (latestWorkerRow.reportState === "failed" || latestWorkerRow.endedReason === "failed")));
 	const prSummary = summarizeTicketPullRequests(repositories);
 	const media = mediaRows.map((item) => ({
 		id: item.id,
@@ -34465,7 +34899,8 @@ var ticket__id__get_default = defineHandler(async (event) => {
 		queue: {
 			...queue,
 			waitingForSlot
-		}
+		},
+		canRetry
 	};
 });
 // src/server/routes/ticket.[id].media.[mediaId].get.ts
@@ -34689,6 +35124,28 @@ var ticket__id__result_get_default = defineHandler(async (event) => {
 		throw error;
 	}
 });
+// src/server/routes/ticket.[id].retry.post.ts
+var ticket__id__retry_post_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	if (!id?.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_ticket"
+	});
+	try {
+		return await worker.retryTicket(id);
+	} catch (error) {
+		const code = error instanceof Error ? error.message : "";
+		if (code === "ticket_not_found" || code === "worker_not_found") throw new HTTPError({
+			status: 404,
+			message: code
+		});
+		if (code === "ticket_closed" || code === "ticket_paused" || code === "ticket_not_retryable" || code === "processing_paused" || code.startsWith("authorization_denied")) throw new HTTPError({
+			status: 409,
+			message: code
+		});
+		throw error;
+	}
+});
 // src/server/routes/ticket.[id].timeline.post.ts
 const VALID_PRIORITIES = [
 	"P0",
@@ -34777,6 +35234,26 @@ var ticket__id__timeline_post_default = defineHandler(async (event) => {
 		if (reason === "timeline_unavailable") throw new HTTPError({
 			status: 503,
 			message: reason
+		});
+		throw error;
+	}
+});
+// src/server/routes/ticket.[id].unsubscribe.post.ts
+var ticket__id__unsubscribe_post_default = defineHandler(async (event) => {
+	const id = getRouterParam(event, "id", { decode: true });
+	const body = await readBody(event);
+	const allowed = ["threadId"];
+	if (!id?.trim() || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !allowed.includes(key)) || typeof body.threadId !== "string" || !body.threadId.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_unsubscribe"
+	});
+	try {
+		return await subscription.unsubscribeTicket(id, body.threadId.trim());
+	} catch (error) {
+		const code = error instanceof Error ? error.message : "";
+		if (code === "ticket_not_found" || code === "thread_not_found") throw new HTTPError({
+			status: 404,
+			message: code
 		});
 		throw error;
 	}
@@ -34914,8 +35391,12 @@ async function loadEvents(triggers) {
 		else ticketsByThread.set(link.threadId, [link.ticketId]);
 	}
 	const deliveriesByTrigger = /* @__PURE__ */ new Map();
+	const inboxRowsByTrigger = /* @__PURE__ */ new Map();
 	for (const message of deliveries) {
 		if (!message.triggerId) continue;
+		const inboxRows = inboxRowsByTrigger.get(message.triggerId);
+		if (inboxRows) inboxRows.push(message);
+		else inboxRowsByTrigger.set(message.triggerId, [message]);
 		const entry = {
 			target: message.type,
 			project: message.projectId ? projectById.get(message.projectId) : void 0,
@@ -34954,6 +35435,13 @@ async function loadEvents(triggers) {
 		const thread = threadById.get(item.threadId);
 		if (!thread) continue;
 		const route = routes.get(item.id);
+		const triggerRows = (inboxRowsByTrigger.get(item.id) ?? []).filter((row) => row.type !== "user" && row.kind === "trigger");
+		const activeDelivery = triggerRows.some((row) => row.status === "pending" && row.releasedAt === null && !row.id.endsWith(":inbox:main:reassess"));
+		const latestAdmission = (dispositionsByTrigger.get(item.id) ?? []).filter((row) => row.stage === "admission").at(-1);
+		const latestEvaluation = (dispositionsByTrigger.get(item.id) ?? []).filter((row) => row.stage === "evaluation").at(-1);
+		const handedBack = Boolean(route && (route.requeued || route.handbacks.length));
+		const decided = (dispositionsByTrigger.get(item.id) ?? []).some((row) => row.stage === "ticket") || triggerRows.some((row) => row.claimedAt !== null);
+		const canReevaluate = Boolean(item.human) && !activeDelivery && (!latestAdmission || latestAdmission.outcome !== "admitted" || !latestEvaluation || latestEvaluation.outcome === "skipped" || latestEvaluation.outcome === "paused" || handedBack || !decided);
 		events.push({
 			id: item.id,
 			channel: item.channelId,
@@ -34983,7 +35471,8 @@ async function loadEvents(triggers) {
 				fanout: route?.fanouts ?? [],
 				handbacks: route?.handbacks ?? []
 			},
-			contexts: contextsByTrigger.get(item.id) ?? []
+			contexts: contextsByTrigger.get(item.id) ?? [],
+			canReevaluate
 		});
 	}
 	return events;
@@ -35085,6 +35574,28 @@ var trigger_get_default = defineHandler(async () => {
 		contexts: byTrigger.get(trigger.id) ?? []
 	}));
 });
+// src/server/routes/trigger.reevaluate.post.ts
+var trigger_reevaluate_post_default = defineHandler(async (event) => {
+	const body = await readBody(event);
+	if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "triggerId") || typeof body.triggerId !== "string" || !body.triggerId.trim()) throw new HTTPError({
+		status: 400,
+		message: "invalid_trigger"
+	});
+	try {
+		return await courier.reevaluate(body.triggerId.trim());
+	} catch (error) {
+		const code = error instanceof Error ? error.message : "";
+		if (code === "trigger_not_found") throw new HTTPError({
+			status: 404,
+			message: code
+		});
+		if (code === "trigger_not_reevaluatable" || code === "processing_paused") throw new HTTPError({
+			status: 409,
+			message: code
+		});
+		throw error;
+	}
+});
 // src/server/routes/trigger.stats.get.ts
 const DAY_MS = 864e5;
 var trigger_stats_get_default = defineHandler(async () => {
@@ -35141,6 +35652,8 @@ const server = defineWebServer((app) => {
 	app.post("/api/supermesh/ticket/:id/accept", ticket__id__accept_post_default);
 	app.post("/api/supermesh/ticket/:id/timeline", ticket__id__timeline_post_default);
 	app.post("/api/supermesh/ticket/:id/authorization", ticket__id__authorization_post_default);
+	app.post("/api/supermesh/ticket/:id/retry", ticket__id__retry_post_default);
+	app.post("/api/supermesh/ticket/:id/unsubscribe", ticket__id__unsubscribe_post_default);
 	app.patch("/api/supermesh/ticket/:id", ticket__id__patch_default);
 	app.get("/api/supermesh/administrator", administrator_get_default);
 	app.post("/api/supermesh/ask/:id/answer", ask__id__answer_post_default);
@@ -35156,13 +35669,17 @@ const server = defineWebServer((app) => {
 	app.get("/api/supermesh/delivery/blocked", delivery_blocked_get_default);
 	app.post("/api/supermesh/delivery/ack", delivery_ack_post_default);
 	app.get("/api/supermesh/thread", thread_get_default);
+	app.post("/api/supermesh/thread/unsubscribe", thread_unsubscribe_post_default);
 	app.get("/api/supermesh/trigger/disposition", trigger_disposition_get_default);
 	app.get("/api/supermesh/trigger/stats", trigger_stats_get_default);
 	app.get("/api/supermesh/trigger", trigger_get_default);
+	app.post("/api/supermesh/trigger/reevaluate", trigger_reevaluate_post_default);
 	app.get("/api/supermesh/topic", topic_get_default);
 	app.get("/api/supermesh/topic/count", topic_count_get_default);
 	app.get("/api/supermesh/topic/detail", topic_detail_get_default);
 	app.get("/api/supermesh/subscription", subscription_get_default);
+	app.get("/api/supermesh/processing", processing_get_default);
+	app.post("/api/supermesh/processing", processing_post_default);
 	app.get("/api/supermesh/channel", channel_get_default);
 	app.post("/api/supermesh/channel", channel_post_default);
 	app.delete("/api/supermesh/channel/:id", channel__id__delete_default);
@@ -36868,12 +37385,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Cfe0ddB6.js");
+			const { bot } = await import("./bot-D7hw2GtP.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-_LM6IVXT.js");
+			const { chat } = await import("./chat-PjfjVCwM.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36932,7 +37449,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-_LM6IVXT.js");
+	const { chat } = await import("./chat-PjfjVCwM.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38638,7 +39155,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-_LM6IVXT.js");
+	const { chat } = await import("./chat-PjfjVCwM.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38733,7 +39250,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-_LM6IVXT.js");
+		const { chat } = await import("./chat-PjfjVCwM.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -38798,6 +39315,7 @@ async function applyProgressUpdate(state, credentials, data) {
 	return updated;
 }
 async function notifyFeishuTicketCreated(ticketId, options) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const built = await buildProgressCardData(ticketId);
 		if (!built) return false;
@@ -38836,6 +39354,7 @@ async function notifyFeishuTicketCreated(ticketId, options) {
 	});
 }
 async function startFeishuProgressCard(ticketId, workerId, options) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const built = await buildProgressCardData(ticketId, { workerId });
 		if (!built) return false;
@@ -38862,6 +39381,7 @@ async function startFeishuProgressCard(ticketId, workerId, options) {
 	});
 }
 async function syncFeishuProgressCard(ticketId, workerId, options) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const built = await buildProgressCardData(ticketId, { workerId });
 		if (!built) return false;
@@ -38888,6 +39408,7 @@ async function syncFeishuProgressCard(ticketId, workerId, options) {
 	});
 }
 async function syncRunningFeishuProgressCards() {
+	if (await processing.isPaused()) return;
 	if (syncingRunning) return;
 	syncingRunning = true;
 	try {
@@ -38905,6 +39426,7 @@ async function syncRunningFeishuProgressCards() {
 	}
 }
 async function refreshFeishuCardKitResult(ticketId, cardData, options) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const ticket = await db.ticket.findById(ticketId);
 		if (!ticket || !isFeishuChannel(ticket.channelId)) return false;
@@ -38934,6 +39456,7 @@ async function refreshFeishuCardKitResult(ticketId, cardData, options) {
 	});
 }
 async function reopenFeishuProgressCard(ticketId) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const built = await buildProgressCardData(ticketId);
 		if (!built) return false;
@@ -38952,6 +39475,7 @@ async function reopenFeishuProgressCard(ticketId) {
 	});
 }
 async function finalizeFeishuProgressCard(ticketId, status, note, options) {
+	if (await processing.isPaused()) return false;
 	return serializeByKey(ticketLocks, ticketId, async () => {
 		const built = await buildProgressCardData(ticketId, {
 			statusOverride: status,
@@ -39537,6 +40061,41 @@ const worker = defineService({
 	async resume(id, at = (/* @__PURE__ */ new Date()).toISOString(), options = {}) {
 		return resumeWithPriority(id, at, options);
 	},
+	async retryTicket(ticketId) {
+		return withSlotLock(async () => {
+			const ticket = await db.ticket.findById(ticketId);
+			if (!ticket) throw new Error("ticket_not_found");
+			if (closed(ticket)) throw new Error("ticket_closed");
+			if (ticket.paused) throw new Error("ticket_paused");
+			if (await processing.isPaused()) throw new Error("processing_paused");
+			const old = [...await db.worker.listByTicket(ticket.id)].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+			if (old && (old.status === "running" || old.status === "queued")) return {
+				ticketId: ticket.id,
+				workerId: old.id,
+				status: old.status,
+				retried: false,
+				already: true
+			};
+			if (!Boolean(old && (old.reportState === "failed" || old.endedReason === "failed")) && !ticket.prepareError) throw new Error("ticket_not_retryable");
+			const decision = await authorization.recheck(ticket.id);
+			if (!decision.allowed) throw new Error(`authorization_denied:${decision.reason ?? "invalid"}`);
+			if (old) {
+				if (old.status === "running") await session.cancel(old.id);
+				await db.worker.end(old.id, "restarted", (/* @__PURE__ */ new Date()).toISOString());
+			}
+			const priority = await worker.queuePriority(ticket.id);
+			const queued = await db.worker.queue(ticket.id, ticket.projectId, old?.directCheckout === 1, false, priority);
+			const created = await db.worker.findById(queued.id);
+			if (!created) throw new Error("worker_not_found");
+			return {
+				ticketId: ticket.id,
+				workerId: created.id,
+				status: created.status,
+				retried: true,
+				already: false
+			};
+		});
+	},
 	reconcile: singlet("worker:slots", async () => {
 		return withSlotLock(async () => {
 			const settings = await setting.load();
@@ -39575,8 +40134,10 @@ const worker = defineService({
 			}
 			for (const queued of await db.ticket.listFiltered({ status: "queued" })) {
 				if (stopped) break;
+				if (await processing.isPaused()) break;
 				await remindMissedDispatch(queued);
 			}
+			if (await processing.isPaused()) return;
 			let counts = countWorkerSlots(await db.worker.listRunning());
 			const queueable = /* @__PURE__ */ new Map();
 			for (const workerRow of await db.worker.listQueued()) queueable.set(workerRow.id, workerRow);
@@ -39819,6 +40380,7 @@ const worker = defineService({
 		}
 	}),
 	reconcileRetries: singlet("worker:retries", async () => {
+		if (await processing.isPaused()) return;
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		for (const worker of await db.worker.listPendingRetries()) {
 			if (stopped) break;
@@ -41380,6 +41942,10 @@ function createDsBotChannel(driver, deps) {
 		return project ? project.id : null;
 	}
 	async function dispatchTriggerToInbox(thread, triggerId, body, mentioned, chatId, passedReason) {
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId);
+			return;
+		}
 		if (thread.triage === "ignored" && !mentioned) {
 			await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
 			return;
@@ -42077,6 +42643,10 @@ function createDsBotChannel(driver, deps) {
 		}
 	}
 	async function publish(inboxId, signal) {
+		if (await processing.isPaused()) return {
+			ok: false,
+			reason: "processing_paused"
+		};
 		const deliver = async () => {
 			let row = await db.inbox.findById(inboxId);
 			if (!row) return {
@@ -42534,6 +43104,7 @@ function createDsBotChannel(driver, deps) {
 		publish,
 		async flush(signal) {
 			signal?.throwIfAborted();
+			if (await processing.isPaused()) return [];
 			if (!await isEnabled()) return [];
 			if (!await deps.loadCredentials()) return [];
 			const results = [];
@@ -43795,4 +44366,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { looksLikeUncardedQuestion as $, bot as A, number as At, isChannelAdministrator as B, git$1 as C, db as Ct, isGitChannelId as D, isForbiddenRepoPath as Dt, hasGitCapability as E, DSH_PLUGIN_HOME as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, text as Mt, worktree as N, timestamp as Nt, githubResource as O, digest as Ot, references as P, ChannelError as Pt, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, listChatChannelIds as St, getGitProvider as T, isOpenAsk as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, extractChatScopeAndId as _t, worker as a, shortKind as at, resolveEffectiveTicketPolicy as b, resolveGroupPolicy as bt, notifyTicketReady as c, ticketAllowed as ct, server as d, readChatArchive as dt, markThread as et, isMemorySection as f, singlet as ft, findTicketApprovalGrant as g, CHAT_SCENARIO_PRESET_LABELS as gt, consumeTicketApprovalGrant as h, defineService as ht, extractBotScopeAndId as i, requireObserved as it, inbox as j, record$2 as jt, project as k, now as kt, result as l, ticketAuthorizationRequired as lt, channel as m, ticketMedia as mt, formatRoundContext as n, relayChatReplyToReception as nt, notifyFeishuTicketCreated as o, questionParameters as ot, memory as p, deliverable as pt, setting as q, enqueueQuestion as r, replyKey as rt, syncRunningFeishuProgressCards as s, addressedToBot as st, registerDsBot as t, relayChatAskToReception as tt, session as u, triggerRouting as ut, normalizeAndValidateTicketApproval as v, isGroupListened as vt, shell as w, summarizeTicketPullRequests as wt, isBotChannelId as x, isChatChannelId as xt, registerTicketApproval as y, resolveEffectivePersona as yt, askWait as z };
+export { looksLikeUncardedQuestion as $, bot as A, now as At, isChannelAdministrator as B, git$1 as C, listChatChannelIds as Ct, isGitChannelId as D, DSH_PLUGIN_HOME as Dt, hasGitCapability as E, isOpenAsk as Et, chatEnvironment as F, ChannelError as Ft, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, record$2 as Mt, worktree as N, text as Nt, githubResource as O, isForbiddenRepoPath as Ot, references as P, timestamp as Pt, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, isChatChannelId as St, getGitProvider as T, summarizeTicketPullRequests as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, CHAT_SCENARIO_PRESET_LABELS as _t, worker as a, shortKind as at, resolveEffectiveTicketPolicy as b, resolveEffectivePersona as bt, notifyTicketReady as c, ticketAllowed as ct, server as d, processing as dt, markThread as et, isMemorySection as f, readChatArchive as ft, findTicketApprovalGrant as g, defineService as gt, consumeTicketApprovalGrant as h, ticketMedia as ht, extractBotScopeAndId as i, requireObserved as it, inbox as j, number as jt, project as k, digest as kt, result as l, ticketAuthorizationRequired as lt, channel as m, deliverable as mt, formatRoundContext as n, relayChatReplyToReception as nt, notifyFeishuTicketCreated as o, questionParameters as ot, memory as p, singlet as pt, setting as q, enqueueQuestion as r, replyKey as rt, syncRunningFeishuProgressCards as s, addressedToBot as st, registerDsBot as t, relayChatAskToReception as tt, session as u, triggerRouting as ut, normalizeAndValidateTicketApproval as v, extractChatScopeAndId as vt, shell as w, db as wt, isBotChannelId as x, resolveGroupPolicy as xt, registerTicketApproval as y, isGroupListened as yt, askWait as z };

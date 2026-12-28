@@ -1,11 +1,13 @@
 import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { OverviewView } from '@/client/types'
-import { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useQuery } from '@tanstack/react-query'
-import { useId } from 'react'
-import { getApiSupermeshPending } from '@/client/apis'
+import { Button, Modal, SegmentedTabs, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { getApiSupermeshPending, getApiSupermeshProcessing, postApiSupermeshProcessing } from '@/client/apis'
+import { formatActionError } from '@/client/components/action-error'
 import { keys } from '@/client/config/query-keys'
+import { refreshTickets } from '@/client/config/refresh'
 import { useActions, useStore } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { ActivityCard } from '@/client/pages/overview/components/activity-card'
@@ -19,6 +21,7 @@ import { TaskCard } from '@/client/pages/overview/components/task-card'
 
 export function Overview(): ReactNode {
   const { t } = useTranslation()
+  const client = useQueryClient()
   const view = useStore(state => state.overview.view)
   const { go: navigate, setOverviewView } = useActions()
   const tabsId = useId().replaceAll(':', '')
@@ -39,6 +42,30 @@ export function Overview(): ReactNode {
     : pending.error
       ? new Error(String(pending.error))
       : null
+  const processing = useQuery({
+    queryKey: keys.processing,
+    queryFn: ({ signal }) => getApiSupermeshProcessing({ signal }),
+    refetchOnMount: 'always',
+    refetchInterval: 15_000,
+  })
+  const [confirmingPause, setConfirmingPause] = useState(false)
+  const [processingReceipt, setProcessingReceipt] = useState<string | null>(null)
+  const paused = Boolean(processing.data?.paused)
+  const toggleProcessing = useMutation({
+    mutationFn: () => postApiSupermeshProcessing({ paused: !paused }),
+    onSuccess: (result) => {
+      setConfirmingPause(false)
+      setProcessingReceipt(result.paused
+        ? t('processingPausedReceipt')
+        : t('processingResumedReceipt', { count: result.resumedTriggers }))
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.processing }),
+        refreshTickets(client),
+      ])
+    },
+  })
 
   return (
     <div className="@container flex flex-col gap-5 pb-10" aria-label={t('actionCenterTitle')}>
@@ -47,6 +74,25 @@ export function Overview(): ReactNode {
         <ActivityCard onMore={() => navigate('trigger')} />
         <TaskCard onMore={() => navigate('ticket')} />
       </section>
+
+      <section className="flex flex-wrap items-center gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3" aria-label={t('processingControl')}>
+        <Tag tone={paused ? 'warning' : 'success'}>{t(paused ? 'processingPaused' : 'processingRunning')}</Tag>
+        <span className="min-w-0 flex-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('processingHint')}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!processing.data || toggleProcessing.isPending || processing.isLoading}
+          onClick={() => {
+            toggleProcessing.reset()
+            setProcessingReceipt(null)
+            setConfirmingPause(true)
+          }}
+        >
+          {t(toggleProcessing.isPending ? (paused ? 'processingResuming' : 'processingPausing') : (paused ? 'processingResume' : 'processingPause'))}
+        </Button>
+      </section>
+      {processing.error && <p role="alert" className="m-0 text-xs leading-5 text-(--dsw-alias-state-error-primary)">{formatActionError(processing.error, t)}</p>}
+      {processingReceipt && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-state-success-primary)">{processingReceipt}</p>}
 
       <header className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs
@@ -100,6 +146,27 @@ export function Overview(): ReactNode {
               </>
             )}
       </div>
+      <Modal
+        open={confirmingPause}
+        onClose={() => !toggleProcessing.isPending && setConfirmingPause(false)}
+        title={t(paused ? 'processingResumeTitle' : 'processingPauseTitle')}
+        closeLabel={t('processingDismiss')}
+        description={t(paused ? 'processingResumeDescription' : 'processingPauseDescription')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={toggleProcessing.isPending} onClick={() => setConfirmingPause(false)}>{t('processingDismiss')}</Button>
+            <Button
+              variant="primary"
+              disabled={toggleProcessing.isPending}
+              onClick={() => toggleProcessing.mutate()}
+            >
+              {t(toggleProcessing.isPending ? (paused ? 'processingResuming' : 'processingPausing') : (paused ? 'processingResume' : 'processingPause'))}
+            </Button>
+          </>
+        )}
+      >
+        {toggleProcessing.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{formatActionError(toggleProcessing.error, t)}</p>}
+      </Modal>
     </div>
   )
 }

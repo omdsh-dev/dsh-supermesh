@@ -1,9 +1,13 @@
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ReactNode } from 'react'
 import type { EventRecord } from '@/client/pages/trigger/model'
-import { Button, IconChevronDownOutlineRegular, MarkdownText, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, MarkdownText, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { postApiSupermeshTriggerReevaluate } from '@/client/apis'
+import { formatActionError } from '@/client/components/action-error'
 import { CompactId } from '@/client/components/compact-id'
+import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -15,6 +19,20 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
   const { t } = useTranslation()
   const { openThread, openTicket } = useActions()
   const [expanded, setExpanded] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const client = useQueryClient()
+  const reevaluate = useMutation({
+    mutationFn: () => postApiSupermeshTriggerReevaluate({ triggerId: event.id }),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.topicDetail(event.thread.id) }),
+        client.invalidateQueries({ queryKey: keys.topic }),
+        client.invalidateQueries({ queryKey: keys.trigger }),
+        client.invalidateQueries({ queryKey: keys.ticket }),
+      ])
+    },
+  })
   const bodyId = useId()
   const ref = useRef<HTMLLIElement>(null)
   // keep:effect 概览点进来的失败投递要在列表里滚到可见位置。
@@ -68,6 +86,20 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
             {!event.human && <span className="text-(--dsw-alias-label-tertiary)">{t('triggerAutomated')}</span>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            {event.canReevaluate && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={reevaluate.isPending}
+                onClick={() => {
+                  reevaluate.reset()
+                  setReceipt(null)
+                  setConfirming(true)
+                }}
+              >
+                {t('triggerReevaluate')}
+              </Button>
+            )}
             {bodyText && (
               <Button
                 size="sm"
@@ -199,7 +231,40 @@ export function Event({ event, focused = false }: { event: EventRecord, focused?
             />
           </p>
         )}
+        {receipt && <p role="status" className="m-0 mt-3 text-xs leading-5 text-(--dsw-alias-state-success-primary)">{receipt}</p>}
       </article>
+      <Modal
+        open={confirming}
+        onClose={() => !reevaluate.isPending && setConfirming(false)}
+        title={t('triggerReevaluateTitle')}
+        closeLabel={t('triggerReevaluateDismiss')}
+        description={t('triggerReevaluateDescription')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={reevaluate.isPending} onClick={() => setConfirming(false)}>{t('triggerReevaluateDismiss')}</Button>
+            <Button
+              variant="primary"
+              disabled={reevaluate.isPending}
+              onClick={() => reevaluate.mutate(undefined, {
+                onSuccess: (result) => {
+                  setConfirming(false)
+                  setReceipt(result.already
+                    ? t('triggerReevaluateAlready')
+                    : result.queued
+                      ? t('triggerReevaluateQueued')
+                      : result.outcome === 'rejected'
+                        ? t('triggerReevaluateRejected', { reason: result.reason ?? '' })
+                        : t('triggerReevaluateSkipped', { reason: result.reason ?? '' }))
+                },
+              })}
+            >
+              {t(reevaluate.isPending ? 'triggerReevaluating' : 'triggerReevaluateConfirm')}
+            </Button>
+          </>
+        )}
+      >
+        {reevaluate.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{formatActionError(reevaluate.error, t)}</p>}
+      </Modal>
     </li>
   )
 }

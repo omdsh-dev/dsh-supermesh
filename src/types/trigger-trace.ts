@@ -30,3 +30,12 @@ export interface TriggerTraceView {
   handbacks: TriggerHandbackView[]
   dispositions: TriggerDispositionView[]
 }
+
+export interface TriggerReevaluationResult {
+  triggerId: string
+  queued: boolean
+  already: boolean
+  outcome: 'queued' | 'already' | 'rejected' | 'skipped' | 'deferred'
+  reason?: string
+  deliveries?: number
+}

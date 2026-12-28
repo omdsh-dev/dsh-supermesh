@@ -50,6 +50,7 @@ export interface TopicEvent {
   dispositions: TriggerDispositionView[]
   route: { requeued: boolean, requeuedAt: string | null, fanout: TriggerFanoutView[], handbacks: TriggerHandbackView[] }
   contexts: TopicEventContext[]
+  canReevaluate: boolean
 }
 
 export interface TopicRow {
@@ -105,9 +106,15 @@ async function loadEvents(triggers: TopicTriggerRecord[]): Promise<TopicEvent[]>
       ticketsByThread.set(link.threadId, [link.ticketId])
   }
   const deliveriesByTrigger = new Map<string, TopicEvent['deliveries']>()
+  const inboxRowsByTrigger = new Map<string, typeof deliveries>()
   for (const message of deliveries) {
     if (!message.triggerId)
       continue
+    const inboxRows = inboxRowsByTrigger.get(message.triggerId)
+    if (inboxRows)
+      inboxRows.push(message)
+    else
+      inboxRowsByTrigger.set(message.triggerId, [message])
     const entry = {
       target: message.type,
       project: message.projectId ? projectById.get(message.projectId) : undefined,
@@ -151,6 +158,19 @@ async function loadEvents(triggers: TopicTriggerRecord[]): Promise<TopicEvent[]>
     if (!thread)
       continue
     const route = routes.get(item.id)
+    const triggerRows = (inboxRowsByTrigger.get(item.id) ?? []).filter(row => row.type !== 'user' && row.kind === 'trigger')
+    const activeDelivery = triggerRows.some(row => row.status === 'pending' && row.releasedAt === null && !row.id.endsWith(':inbox:main:reassess'))
+    const latestAdmission = (dispositionsByTrigger.get(item.id) ?? []).filter(row => row.stage === 'admission').at(-1)
+    const latestEvaluation = (dispositionsByTrigger.get(item.id) ?? []).filter(row => row.stage === 'evaluation').at(-1)
+    const handedBack = Boolean(route && (route.requeued || route.handbacks.length))
+    const decided = (dispositionsByTrigger.get(item.id) ?? []).some(row => row.stage === 'ticket')
+      || triggerRows.some(row => row.claimedAt !== null)
+    const canReevaluate = Boolean(item.human) && !activeDelivery && (
+      !latestAdmission || latestAdmission.outcome !== 'admitted'
+      || !latestEvaluation || latestEvaluation.outcome === 'skipped' || latestEvaluation.outcome === 'paused'
+      || handedBack
+      || !decided
+    )
     events.push({
       id: item.id,
       channel: item.channelId,
@@ -181,6 +201,7 @@ async function loadEvents(triggers: TopicTriggerRecord[]): Promise<TopicEvent[]>
         handbacks: route?.handbacks ?? [],
       },
       contexts: contextsByTrigger.get(item.id) ?? [],
+      canReevaluate,
     })
   }
   return events

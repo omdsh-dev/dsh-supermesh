@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useQuery } from '@tanstack/react-query'
-import { getApiSupermeshTopicDetail } from '@/client/apis'
+import { Button, Modal, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { getApiSupermeshTopicDetail, postApiSupermeshThreadUnsubscribe } from '@/client/apis'
+import { formatActionError } from '@/client/components/action-error'
 import { CompactId } from '@/client/components/compact-id'
 import { Empty } from '@/client/components/empty'
 import { ArrowLeftIcon } from '@/client/components/icons'
@@ -17,8 +19,11 @@ import { sanitizeChatTitle } from '@/utils/display'
 export function TriggerDetail(): ReactNode {
   const { t } = useTranslation()
   const { go, openTicket } = useActions()
+  const client = useQueryClient()
   const id = useStore(state => state.trigger.selectedId)
   const focusTriggerId = useStore(state => state.trigger.focusTriggerId)
+  const [confirmingUnsubscribe, setConfirmingUnsubscribe] = useState(false)
+  const [unsubscribeReceipt, setUnsubscribeReceipt] = useState<string | null>(null)
   const detail = useQuery({
     queryKey: keys.topicDetail(id ?? ''),
     queryFn: () => getApiSupermeshTopicDetail({ id: id! }),
@@ -29,6 +34,22 @@ export function TriggerDetail(): ReactNode {
     refetchOnMount: 'always',
   })
   const events = detail.data ?? []
+  const threadId = events[0]?.thread.id
+  const unsubscribe = useMutation({
+    mutationFn: () => {
+      if (!threadId)
+        throw new Error('thread_not_found')
+      return postApiSupermeshThreadUnsubscribe({ threadId })
+    },
+    onSuccess: (result) => {
+      setConfirmingUnsubscribe(false)
+      setUnsubscribeReceipt(result.removed > 0 ? t('triggerUnsubscribeSuccess', { count: result.removed }) : t('triggerUnsubscribeAlready'))
+    },
+    onSettled: async () => {
+      const keysToRefresh = [keys.topic, keys.thread, keys.trigger, keys.ticket, keys.pending, keys.status]
+      await Promise.all([...(threadId ? [client.invalidateQueries({ queryKey: keys.topicDetail(threadId) })] : []), ...keysToRefresh.map(queryKey => client.invalidateQueries({ queryKey }))])
+    },
+  })
   const back = <Button size="sm" variant="ghost" icon={<ArrowLeftIcon width={16} height={16} />} onClick={() => go('trigger')}>{t('triggerBack')}</Button>
   if (detail.error) {
     return (
@@ -120,11 +141,55 @@ export function TriggerDetail(): ReactNode {
             <h3 className="m-0 text-sm font-medium">{t('triggerLinkedTasks')}</h3>
             <div className="mt-3 flex flex-wrap gap-2">{tickets.length ? tickets.map(ticket => <Button key={ticket} size="sm" variant="outline" onClick={() => openTicket(ticket)}>{ticket}</Button>) : <Empty compact className="[&>p]:text-xs [&>p]:text-(--dsw-alias-label-tertiary)" title={t('triggerNoTask')} />}</div>
           </section>
+          <section className="rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4">
+            <h3 className="m-0 text-sm font-medium">{t('triggerSubscriptions')}</h3>
+            <p className="m-0 mt-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              {tickets.length ? t('triggerUnsubscribeHint') : t('triggerSubscriptionsEmpty')}
+            </p>
+            {tickets.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-3"
+                disabled={unsubscribe.isPending}
+                onClick={() => {
+                  unsubscribe.reset()
+                  setUnsubscribeReceipt(null)
+                  setConfirmingUnsubscribe(true)
+                }}
+              >
+                {t('triggerUnsubscribeAll')}
+              </Button>
+            )}
+            {unsubscribeReceipt && <p role="status" className="m-0 mt-2 text-xs leading-5 text-(--dsw-alias-state-success-primary)">{unsubscribeReceipt}</p>}
+          </section>
           <AnswerBox threadId={latest.thread.id} />
           <p className="m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)">{t('triggerExternalText')}</p>
           {href && <p className="m-0 text-[11px] leading-5 text-(--dsw-alias-label-tertiary)">{t('triggerSampleLink')}</p>}
         </aside>
       </div>
+      <Modal
+        open={confirmingUnsubscribe}
+        onClose={() => !unsubscribe.isPending && setConfirmingUnsubscribe(false)}
+        title={t('triggerUnsubscribeTitle')}
+        closeLabel={t('unsubscribeDismiss')}
+        description={t('triggerUnsubscribeDescription')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={unsubscribe.isPending} onClick={() => setConfirmingUnsubscribe(false)}>{t('unsubscribeDismiss')}</Button>
+            <Button
+              variant="primary"
+              className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)"
+              disabled={unsubscribe.isPending}
+              onClick={() => unsubscribe.mutate()}
+            >
+              {t(unsubscribe.isPending ? 'unsubscribing' : 'unsubscribeConfirm')}
+            </Button>
+          </>
+        )}
+      >
+        {unsubscribe.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{formatActionError(unsubscribe.error, t)}</p>}
+      </Modal>
     </section>
   )
 }

@@ -5,7 +5,6 @@ import { responseFormat, wantsDetailed } from '@/ai/_shared/tools/output'
 import { formatTicketList } from '@/ai/_shared/tools/receipts'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
-import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
 import { ticketStop } from '@/service/ticket-stop'
@@ -158,24 +157,20 @@ export const retry_ticket = defineTool({
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
     const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId)
-    const workers = await db.worker.listByTicket(ticket.id)
-    const old = workers.at(-1)
-    if (!old || (old.reportState !== 'failed' && !(old.endedReason === 'failed' && old.startedAt)))
-      throw new Error('只允许重试 failed Worker')
-    const decision = await authorization.recheck(ticket.id)
-    if (!decision.allowed)
-      throw new Error(authorizationDenialMessage(ticket.id, decision.reason))
     const refs = await references.load(identity)
-    if (old.status === 'running')
-      await session.cancel(old.id)
-    await db.worker.end(old.id, 'restarted', new Date().toISOString())
-    const priority = await workerService.queuePriority(ticket.id)
-    const worker = await db.worker.queue(ticket.id, identity.projectId, old.directCheckout === 1, false, priority)
-    await workerService.reconcile()
-    const created = await db.worker.findById(worker.id)
-    if (!created)
-      throw new Error('Worker 不存在')
-    return `retried worker=${refs.short('s', created.id)} · ${created.ticketId} · status=${created.status}`
+    try {
+      const result = await workerService.retryTicket(ticket.id)
+      await workerService.reconcile()
+      return `retried worker=${refs.short('s', result.workerId)} · ${result.ticketId} · status=${result.status}`
+    }
+    catch (error) {
+      const code = error instanceof Error ? error.message : ''
+      if (code === 'ticket_not_retryable')
+        throw new Error('只允许重试 failed Worker')
+      if (code === 'processing_paused')
+        throw new Error('全局处理已暂停，恢复处理后再重试')
+      throw error
+    }
   },
 })
 

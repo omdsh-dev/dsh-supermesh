@@ -1,4 +1,4 @@
-import { $ as looksLikeUncardedQuestion, A as bot, At as number, B as isChannelAdministrator, C as git, Ct as db, D as isGitChannelId, Dt as isForbiddenRepoPath, E as hasGitCapability, Et as DSH_PLUGIN_HOME, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as text, N as worktree, Nt as timestamp, O as githubResource, Ot as digest, P as references, Pt as ChannelError, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as listChatChannelIds, T as getGitProvider, Tt as isOpenAsk, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as extractChatScopeAndId, a as worker$1, at as shortKind, b as resolveEffectiveTicketPolicy, bt as resolveGroupPolicy, c as notifyTicketReady, ct as ticketAllowed, d as server, dt as readChatArchive, et as markThread, f as isMemorySection, ft as singlet, g as findTicketApprovalGrant, gt as CHAT_SCENARIO_PRESET_LABELS, h as consumeTicketApprovalGrant, ht as defineService, i as extractBotScopeAndId, it as requireObserved, j as inbox, jt as record, k as project, kt as now, l as result, lt as ticketAuthorizationRequired, m as channel, mt as ticketMedia, n as formatRoundContext, nt as relayChatReplyToReception, o as notifyFeishuTicketCreated, ot as questionParameters, p as memory, pt as deliverable, q as setting, r as enqueueQuestion, rt as replyKey, s as syncRunningFeishuProgressCards, st as addressedToBot, t as registerDsBot, tt as relayChatAskToReception, u as session, ut as triggerRouting, v as normalizeAndValidateTicketApproval, vt as isGroupListened, w as shell, wt as summarizeTicketPullRequests, x as isBotChannelId, xt as isChatChannelId, y as registerTicketApproval, yt as resolveEffectivePersona, z as askWait } from "./room-BaWtpVwq.js";
+import { $ as looksLikeUncardedQuestion, A as bot, At as now, B as isChannelAdministrator, C as git, Ct as listChatChannelIds, D as isGitChannelId, Dt as DSH_PLUGIN_HOME, E as hasGitCapability, Et as isOpenAsk, F as chatEnvironment, Ft as ChannelError, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as record, N as worktree, Nt as text, O as githubResource, Ot as isForbiddenRepoPath, P as references, Pt as timestamp, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as isChatChannelId, T as getGitProvider, Tt as summarizeTicketPullRequests, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as shortKind, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as ticketAllowed, d as server, dt as processing, et as markThread, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as requireObserved, j as inbox, jt as number, k as project, kt as digest, l as result, lt as ticketAuthorizationRequired, m as channel, mt as deliverable, n as formatRoundContext, nt as relayChatReplyToReception, o as notifyFeishuTicketCreated, ot as questionParameters, p as memory, pt as singlet, q as setting, r as enqueueQuestion, rt as replyKey, s as syncRunningFeishuProgressCards, st as addressedToBot, t as registerDsBot, tt as relayChatAskToReception, u as session, ut as triggerRouting, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as shell, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as askWait } from "./room-BaMh6cyM.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2661,19 +2661,17 @@ const retry_ticket = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
 		const ticket = await db.ticket.requireOpen(args.ticketId, identity.projectId);
-		const old = (await db.worker.listByTicket(ticket.id)).at(-1);
-		if (!old || old.reportState !== "failed" && !(old.endedReason === "failed" && old.startedAt)) throw new Error("只允许重试 failed Worker");
-		const decision = await authorization.recheck(ticket.id);
-		if (!decision.allowed) throw new Error(authorizationDenialMessage(ticket.id, decision.reason));
 		const refs = await references.load(identity);
-		if (old.status === "running") await session.cancel(old.id);
-		await db.worker.end(old.id, "restarted", (/* @__PURE__ */ new Date()).toISOString());
-		const priority = await worker$1.queuePriority(ticket.id);
-		const worker = await db.worker.queue(ticket.id, identity.projectId, old.directCheckout === 1, false, priority);
-		await worker$1.reconcile();
-		const created = await db.worker.findById(worker.id);
-		if (!created) throw new Error("Worker 不存在");
-		return `retried worker=${refs.short("s", created.id)} · ${created.ticketId} · status=${created.status}`;
+		try {
+			const result = await worker$1.retryTicket(ticket.id);
+			await worker$1.reconcile();
+			return `retried worker=${refs.short("s", result.workerId)} · ${result.ticketId} · status=${result.status}`;
+		} catch (error) {
+			const code = error instanceof Error ? error.message : "";
+			if (code === "ticket_not_retryable") throw new Error("只允许重试 failed Worker");
+			if (code === "processing_paused") throw new Error("全局处理已暂停，恢复处理后再重试");
+			throw error;
+		}
 	}
 });
 const close_ticket = defineTool({
@@ -2822,6 +2820,7 @@ const dispatch_worker = defineTool({
 	execute: async (args, exec) => {
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
+		if (await processing.isPaused()) throw new Error("全局处理已暂停，恢复处理后再派工");
 		const isolated = args.worktree ?? true;
 		if (!isolated && args.branch !== void 0) throw new Error("worktree 为 false 时使用原仓库当前分支，不要指定 branch");
 		const targetBranch = isolated ? workerBranch(args.branch) : void 0;
@@ -2890,6 +2889,7 @@ const send = defineTool({
 	execute: async (args, exec) => {
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (identity?.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
+		if (await processing.isPaused()) throw new Error("全局处理已暂停，恢复处理后再发送");
 		const refs = await references.load(identity);
 		const worker = await db.worker.findById(refs.resolve("s", args.workerId));
 		if (!worker) throw new Error("Worker 不存在");
@@ -6490,6 +6490,7 @@ await scheduler.ready();
 // src/service/runtime.ts
 let starting = null;
 let dispose = null;
+let deferredCheckedAt = 0;
 /** 上一轮刷盘里每条失败回复的原因：只用来去重日志，行不再出现时清掉。 */
 const chatFlushFailures = /* @__PURE__ */ new Map();
 const runtime = defineService({ start() {
@@ -6543,6 +6544,10 @@ async function activate() {
 			id: "supermesh:runtime",
 			cron: "* * * * * *"
 		}, () => track(async () => {
+			if (!await processing.isPaused() && Date.now() - deferredCheckedAt >= 1e4) {
+				deferredCheckedAt = Date.now();
+				await courier.resumeDeferred();
+			}
 			await worker$1.rescue();
 			await worker$1.reconcileBackground();
 			await worker$1.reconcileRetries();
