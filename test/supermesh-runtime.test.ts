@@ -118,6 +118,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerSettledPullRequestWithoutReport', 'a normal turn end after every pull request settled keeps worker, ticket, derived state and notice completed'],
     ['workerPrepareErrorSettlement', 'stale preparation errors clear on complete, failed, waiting and background reclaim settlement while live conflicts stay visible'],
     ['workerReadySettlement', 'a ready report marks a ticket ready for acceptance'],
+    ['workerReplacementPrTakeover', 'a replacement worker takes over an ended ticket merged pull request with real merge and CI facts, while an active owner still refuses and leaves no partial binding'],
     ['answerNotice', 'an answer for the manager lands in its mailbox and wakes it with a compact notice'],
     ['channelNotice', 'a channel trigger wakes the manager with the same compact notice and keeps its body in the mailbox'],
     ['triggerAttribution', 'a channel trigger carries the project matched by its repository and the mailbox exposes that as a server fact'],

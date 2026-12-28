@@ -95,6 +95,7 @@ export const report = defineTool({
       const repoById = new Map(projectRepos.map(repo => [repo.id, repo.id]))
       const repoBySlug = new Map(projectRepos.map(repo => [repo.slug, repo.id]))
       const seen = new Set<string>()
+      const requests: { url: string, repositoryId?: string }[] = []
       for (const entry of prEntries) {
         let resolvedRepoId: string | undefined
         if (entry.repositoryId) {
@@ -106,20 +107,23 @@ export const report = defineTool({
         if (seen.has(dedupeKey))
           continue
         seen.add(dedupeKey)
-        const bound = await forge.bind(identity.ticketId, entry.url, resolvedRepoId)
-        if (!bound.ok) {
-          const latest = await db.ticket.findById(identity.ticketId)
-          if (!latest || ['done', 'cancelled'].includes(latest.status))
-            throw new Error('工单已结束')
-          if (bound.reason === 'owned')
-            throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`)
-          throw new Error('changeRequest 不是这个项目仓库的 PR/MR 地址')
-        }
+        requests.push({ url: entry.url, repositoryId: resolvedRepoId })
+      }
+      const bound = await forge.bindMany(identity.ticketId, requests)
+      if (!bound.ok) {
+        const latest = await db.ticket.findById(identity.ticketId)
+        if (!latest || ['done', 'cancelled'].includes(latest.status))
+          throw new Error('工单已结束')
+        if (bound.reason === 'owned')
+          throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`)
+        throw new Error('changeRequest 不是这个项目仓库的 PR/MR 地址')
       }
     }
 
-    if (args.state === 'ready') {
+    if (args.state === 'ready')
       await db.ticket.setResultSummary(identity.ticketId, summary)
+    await db.worker.reportProgress(worker.id, args.state, summary)
+    if (args.state === 'ready') {
       const project = await db.project.findById(ticket.projectId)
       const rawDeliverables = args.deliverables && typeof args.deliverables === 'object'
         ? args.deliverables as DeliveryInput
@@ -132,8 +136,6 @@ export const report = defineTool({
         }).catch(() => undefined)
       }
     }
-
-    await db.worker.reportProgress(worker.id, args.state, summary)
     return `recorded ${identity.ticketId} · ${args.state}`
   },
 })

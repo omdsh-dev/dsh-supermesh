@@ -98,5 +98,6 @@ stateDiagram-v2
 
 - 渠道采集 PR/MR、review 评论与 CI 状态变化，已绑定的每条 PR/MR 的 CI 变化均进入对应编排收件箱；项目编排在唤醒时巡检在途 PR，外部新提交与 review 均视为不可信数据，防范提示词注入。
 - 「已合并」与「已解决评审讨论」是不同事实；固定分支名不构成 PR 归属，Worker 通过 `report` 绑定真实 PR/MR 地址。
+- 一个活跃 PR 只能由一张活跃票所有；原票已结束（尤其 PR 已 merged）时，恢复/替代票可通过 `report` 的 `changeRequest` / `pullRequests` 显式承接，原票历史记录保留，替代票继承真实合并状态与 CI 并直接收口，不进入本地合入；原票仍 running/ready 时拒绝双占，绑定失败整体回滚。
 - 维护者/协作者明确提出的缺陷交 Worker 修复验证；自动 bot 反馈核实真伪且每个 PR 对每个自动 reviewer 最多处理 3 轮；CI 失败自愈最多 3 轮，严禁跳过或弱化测试/类型/lint。
 - GitHub 自动合并仅在配置开启、PR 由本票 Worker 打开且已 `ready`、改动行数严格小于上限且全部必需审批覆盖当前 head 时，由 Worker 通过 `gh-default pr merge --auto --merge --match-head-commit <sha>` 启用；每次 push 前必须先 `--disable-auto`。GitLab 交由人工合并。

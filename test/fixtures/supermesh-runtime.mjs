@@ -4189,6 +4189,76 @@ const cases = {
     assert.equal((await db.ticket.findManyPage(1, 10, { query: 'ready-with-pr' })).data[0].status, 'ready')
     assert.equal((await db.ticket.countFiltered()).completed, 0, 'ready 票等待验收，不计入 completed')
   },
+  async workerReplacementPrTakeover() {
+    const { result } = await import('@/service/result.ts')
+    const p = await project('replacement-takeover-project')
+    await initRepository(p.directory)
+    await db.repository.setRemoteUrl(p.repositoryId, 'https://github.com/example/replacement-takeover', now)
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const textOfTool = item => item.content ? item.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : String(item.value)
+    const mergedAt = '2026-12-28T16:00:05.000Z'
+    const url = 'https://github.com/example/replacement-takeover/pull/277'
+    const threadId = 'github:example/replacement-takeover:277'
+    const ownerId = 'replacement-takeover-owner'
+    const replacementId = 'replacement-takeover-replacement'
+
+    await db.ticket.create({ id: ownerId, projectId: p.id, channelId: 'github', title: '原票', description: null, status: 'running', createdAt: now, updatedAt: mergedAt, startedAt: now, endedAt: null, paused: 0, prepareError: null })
+    await db.ticketRepository.attachMany(ownerId, [p.repositoryId], now)
+    await db.ticketRepository.setPullRequest(ownerId, p.repositoryId, url, 'merged', 'passing', mergedAt)
+    await db.ticketRepository.setStatus(ownerId, p.repositoryId, 'merged', mergedAt, { mergedAt, mergeMethod: 'pr', mergeError: null })
+    await db.thread.record({ id: threadId, channelId: 'github', projectId: p.id, refId: 'example/replacement-takeover:277', kind: 'pull', title: 'PR #277', url, createdAt: now, updatedAt: mergedAt, triage: 'claimed', triagedAt: now })
+    await db.ticketThread.ownPullRequest(ownerId, threadId, now)
+    await db.sourceState.set('github', `thread_closed:${threadId}`, JSON.stringify({ at: mergedAt, outcome: 'merged' }), mergedAt)
+
+    await db.ticket.create({ id: replacementId, projectId: p.id, channelId: 'github', title: '替代票', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    await db.ticketRepository.attachMany(replacementId, [p.repositoryId], now)
+    const worker = await db.worker.queue(replacementId, p.id)
+    await session.create('worker', { sessionId: worker.id, ticketId: replacementId, projectId: p.id, directory: p.directory })
+    await db.worker.start(worker.id, now)
+    await db.ticket.start(replacementId, now, now)
+    const agent = runtime.ctx.agents.get(SessionId(worker.id)) ?? await session.activate(worker.id)
+    assert.ok(agent)
+    const reportReady = async () => runtime.ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: `takeover-report-${Math.random()}`, name: 'report', arguments: JSON.stringify({ state: 'ready', summary: '已随原 PR #277 合入并承接交付。', changeRequest: url }) }],
+      signal: AbortSignal.timeout(15000),
+      agent,
+    })
+
+    const refused = (await reportReady()).results[0].result
+    assert.equal(refused.isError, true, '原票仍活跃时替代票不能承接同一 PR')
+    assert.match(textOfTool(refused), /已经绑定在 replacement-takeover-owner 上/)
+    assert.equal((await db.ticket.findById(replacementId)).status, 'running', '拒绝承接不得错误收口替代票')
+    assert.equal((await db.worker.findById(worker.id)).reportState, null)
+    assert.equal((await primaryRepoOf(replacementId)).prUrl, null)
+    assert.deepEqual(await db.ticketThread.listByTicket(replacementId), [])
+
+    await db.ticket.finish(ownerId, 'done', mergedAt, mergedAt)
+    const accepted = (await reportReady()).results[0].result
+    assert.equal(accepted.isError, false, JSON.stringify(accepted))
+    assert.match(textOfTool(accepted), /recorded replacement-takeover-replacement · ready/)
+    const replacementTicket = await db.ticket.findById(replacementId)
+    assert.equal(replacementTicket.status, 'done', '承接已合并 PR 后应直接收口，不进入本地合入')
+    assert.equal(replacementTicket.resultSummary, '已随原 PR #277 合入并承接交付。')
+    const replacementRepo = await primaryRepoOf(replacementId)
+    assert.equal(replacementRepo.prUrl, url)
+    assert.equal(replacementRepo.prState, 'merged')
+    assert.equal(replacementRepo.status, 'merged')
+    assert.equal(replacementRepo.ciState, 'passing')
+    assert.equal(replacementRepo.mergedAt, mergedAt)
+    const ownerTicket = await db.ticket.findById(ownerId)
+    assert.equal(ownerTicket.status, 'done')
+    assert.equal(ownerTicket.resultSummary, null)
+    const ownerRepo = await db.ticketRepository.find(ownerId, p.repositoryId)
+    assert.equal(ownerRepo.prUrl, url)
+    assert.equal(ownerRepo.status, 'merged')
+    assert.equal(ownerRepo.ciState, 'passing')
+    assert.equal((await db.ticketThread.listByTicket(ownerId)).some(link => link.threadId === threadId && link.ownsPullRequest === 1), true)
+    const delivered = await result.getTicketResult(replacementId)
+    assert.equal(delivered.repositories[0].prUrl, url)
+    assert.equal(delivered.repositories[0].status, 'merged')
+    assert.deepEqual(delivered.repositories[0].availableMergeMethods, [])
+    await settle()
+  },
   async answerNotice() {
     const p = await project('answer-notice-project')
     const managerId = await session.create('manager', { projectId: p.id })

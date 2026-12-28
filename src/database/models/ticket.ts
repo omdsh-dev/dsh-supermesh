@@ -56,6 +56,10 @@ export interface TicketListItem extends Selectable<DB['ticket']> {
   queuePriority: 'human' | 'background' | null
 }
 
+export interface ClaimPullRequestOptions {
+  allowEndedOwner?: boolean
+}
+
 interface TicketTriggerSummary {
   ref: string | null
   kind: string
@@ -205,7 +209,7 @@ export class Ticket extends Model<DB, 'ticket'> {
   }
 
   async finish(id: string, status: TicketStatus, endedAt: string, updatedAt: string, reason?: string): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
+    const run = async (trx: Kysely<DB>): Promise<void> => {
       await trx
         .updateTable('ticket')
         .set({ status, endedAt, updatedAt, prepareError: null })
@@ -224,7 +228,8 @@ export class Ticket extends Model<DB, 'ticket'> {
         .where('status', '=', 'pending')
         .execute()
       await new TriggerRoute(trx).releaseTicket(id, status, endedAt)
-    })
+    }
+    await (this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run))
   }
 
   async listByPullRequest(projectId: string, prUrl: string): Promise<Selectable<DB['ticket']>[]> {
@@ -302,30 +307,32 @@ export class Ticket extends Model<DB, 'ticket'> {
     return Boolean(repoPr) || (await this.ownPullThreads(ticket)).length > 0
   }
 
-  async claimPullRequest(ticketId: string, threadId: string, prUrl: string, at: string): Promise<PullRequestClaim> {
+  async claimPullRequest(ticketId: string, threadId: string, prUrl: string, at: string, options: ClaimPullRequestOptions = {}): Promise<PullRequestClaim> {
     const claim = async (trx: Kysely<DB>): Promise<PullRequestClaim> => {
       const ticket = await trx.selectFrom('ticket').selectAll().where('id', '=', ticketId).executeTakeFirst()
       if (!ticket || CLOSED_STATUS.includes(ticket.status))
         return { ok: false, reason: 'closed' }
       const owners = new Set<string>()
-      const byRepo = await trx
+      const byRepoQuery = trx
         .selectFrom('ticket_repository')
         .innerJoin('ticket', 'ticket.id', 'ticket_repository.ticketId')
         .select('ticket_repository.ticketId')
         .where('ticket_repository.ticketId', '!=', ticketId)
         .where('ticket_repository.prUrl', '=', prUrl)
-        .where('ticket.status', '!=', 'cancelled')
-        .execute()
+      const byRepo = await (options.allowEndedOwner === false
+        ? byRepoQuery
+        : byRepoQuery.where('ticket.status', 'not in', [...CLOSED_STATUS])).execute()
       for (const row of byRepo)
         owners.add(row.ticketId)
-      const links = await trx
+      const linksQuery = trx
         .selectFrom('ticket_thread')
         .innerJoin('ticket', 'ticket.id', 'ticket_thread.ticketId')
         .select(['ticket_thread.ticketId', 'ticket_thread.ownsPullRequest', 'ticket_thread.createdAt'])
         .where('ticket_thread.threadId', '=', threadId)
         .where('ticket_thread.ticketId', '!=', ticketId)
-        .where('ticket.status', '!=', 'cancelled')
-        .execute()
+      const links = await (options.allowEndedOwner === false
+        ? linksQuery
+        : linksQuery.where('ticket.status', 'not in', [...CLOSED_STATUS])).execute()
       for (const link of links) {
         if (link.ownsPullRequest) {
           owners.add(link.ticketId)
