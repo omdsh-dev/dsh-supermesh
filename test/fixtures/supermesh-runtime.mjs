@@ -85,6 +85,7 @@ const worktreeCases = new Set([
   'workerWorkspaceMissing',
   'workerWorkspaceGrouping',
   'workerCompletionReclaims',
+  'workerOfficialWorktreeLifecycle',
   'workerHumanPrioritySlots',
   'workerHumanPriorityLiveYield',
   'ticketStop',
@@ -384,8 +385,9 @@ async function primaryRepoOf(ticketId) {
 
 async function checkWorkerLocation(p, worker, expectedIds) {
   const agent = await session.activate(worker.id)
-  const expectedWorkspaceDir = worker.workspaceDir ?? join(pluginHome, 'workspaces', worker.ticketId)
   const repoRow = await primaryRepoOf(worker.ticketId)
+  const expectedWorkspaceDir = worker.workspaceDir ?? repoRow?.worktreePath
+  assert.ok(expectedWorkspaceDir, 'the worker must have a recorded workspace directory')
   const workspace = runtime.ctx.workspaceRegistry.get(p.workspaceId)
   assert.ok(workspace, 'the worker repository workspace must remain registered')
   assert.equal(agent.session.id, worker.id)
@@ -2352,7 +2354,9 @@ const cases = {
     const agent = runtime.ctx.agents.get(SessionId(queued.id))
     assert.equal(runtime.ctx.workingDirectory.get(agent.session), dispatched.workspaceDir, 'Worker 会话必须落在共享工单工作区里')
     assert.notEqual(runtime.ctx.workingDirectory.get(agent.session).replace(/\\/g, '/'), p.directory.replace(/\\/g, '/'), 'Worker 会话绝不能留在项目主 clone 上')
-    assert.equal(dispatchedRepo.worktreePath.replace(/\\/g, '/').startsWith(`${dispatched.workspaceDir.replace(/\\/g, '/')}/`), true, '仓库工作树必须落在工单工作区子目录里')
+    assert.equal(dispatched.workspaceDir.replace(/\\/g, '/'), dispatchedRepo.worktreePath.replace(/\\/g, '/'), 'Worker 工作目录必须指向参与仓库的官方 worktree')
+    assert.equal(dispatchedRepo.worktreePath.replace(/\\/g, '/').startsWith(`${join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')}/`), true, '仓库工作树必须落在仓库根目录的 .agents/worktrees 下')
+    assert.equal(existsSync(join(pluginHome, 'workspaces', ticketId)), false, '不得再在用户目录新建工单工作区')
     const listed = await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })
     assert.equal(listed.stdout.replace(/\\/g, '/').includes(dispatchedRepo.worktreePath.replace(/\\/g, '/')), true, '工作树必须是这个仓库注册过的 git worktree')
     const branch = await git('git', ['branch', '--show-current'], { cwd: dispatchedRepo.worktreePath })
@@ -4103,7 +4107,7 @@ const cases = {
     assert.match(caught.message, /request=/, '报错必须保留建树请求参数（分支/起点/目录/路径）')
     assert.match(caught.message, /cannot lock ref/i, '报错必须保留完整 git stderr')
     assert.match(caught.message, /dsh-blocked/, '报错必须保留具体冲突引用名')
-    assert.equal(existsSync(join(pluginHome, 'workspaces', 'serial-ticket-c', p.id)), false, '耗尽重试后不得残留半成品 checkout 目录')
+    assert.equal(existsSync(join(p.directory, '.agents', 'worktrees', 'dsh-blocked', 'child')), false, '耗尽重试后不得残留半成品 checkout 目录')
   },
   /**
    * 注入上下文（user 角色、无 rpcId 的裸 source，官方 agent.inject 落盘即此形态）不是人类接管：
@@ -4239,7 +4243,7 @@ const cases = {
     const firstRepo = await primaryRepoOf(ticketId)
     assert.equal(typeof firstRepo?.worktreePath, 'string', '首轮派工必须建出工作树')
     await checkWorkerLocation(p, first, expectedIds)
-    const managedPrefix = join(pluginHome, 'workspaces').replace(/\\/g, '/')
+    const managedPrefix = join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')
     const managed = async () => (await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })).stdout.replace(/\\/g, '/').split('\n').filter(line => line.startsWith('worktree ') && line.slice(9).startsWith(managedPrefix))
     assert.equal((await managed()).length, 1, '首轮只应有一个派工工作树')
 
@@ -4344,6 +4348,170 @@ const cases = {
       checkRestartIds()
     }
   },
+  async workerOfficialWorktreeLifecycle() {
+    const p = await project('official-lifecycle-project')
+    await initRepository(p.directory)
+    await db.channel.saveConfiguration('github', 'GitHub', 'https://github.com', false, {}, null)
+    const workspaceA = runtime.ctx.workspaceRegistry.get(p.workspaceId)
+    assert.ok(workspaceA)
+    const membershipsOf = id => runtime.ctx.workspaceRegistry.list()
+      .filter(workspace => workspace.sessionIds.includes(SessionId(id)))
+      .map(workspace => workspace.id)
+    const createdRecordsOf = async (id) => {
+      const { events } = await session.history(id)
+      return events
+        .filter(event => event.type === 'plugin:worktree/created')
+        .map(event => event.data)
+    }
+    const createTicket = async (id, title, repositoryIds) => {
+      await db.ticket.create({ id, projectId: p.id, channelId: 'github', title, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+      for (const repositoryId of repositoryIds)
+        await db.ticketRepository.attachMany(id, [repositoryId], now)
+    }
+
+    const singleTicket = 'official-single-ticket'
+    await createTicket(singleTicket, 'Official lifecycle single', [p.repositoryId])
+    const singleQueued = await db.worker.queue(singleTicket, p.id, false)
+    await workers.reconcile()
+    await settle()
+    const singleWorker = await db.worker.findById(singleQueued.id)
+    const singleRepo = await primaryRepoOf(singleTicket)
+    const singleExpectedPath = join(p.directory, '.agents', 'worktrees', 'dsh', 'official-lifecycle-single')
+    assert.equal(singleRepo.worktreePath, singleExpectedPath, 'single-repo worktree must use the official repo-local .agents/worktrees pool')
+    assert.equal(singleRepo.branch, 'dsh/official-lifecycle-single')
+    assert.equal(singleWorker.workspaceDir, singleExpectedPath)
+    const singleAgent = await session.activate(singleWorker.id)
+    assert.equal(singleAgent.session.header.cwd, workspaceA.path, 'worker session header cwd must stay on the project repository workspace')
+    assert.equal(runtime.ctx.workingDirectory.get(singleAgent.session), singleExpectedPath, 'worker effective cwd must be its official worktree')
+    assert.deepEqual(membershipsOf(singleWorker.id), [p.workspaceId], 'worker must be grouped only in the project repository workspace')
+    assert.equal((await session.workspace()).sessionIds.includes(SessionId(singleWorker.id)), false, 'worker must not appear in the generic agent workspace')
+    assert.equal(existsSync(join(pluginHome, 'workspaces', singleTicket)), false, 'no user-home ticket workspace may be created')
+    const singleCreated = await createdRecordsOf(singleWorker.id)
+    assert.equal(singleCreated.length, 1, 'the worker session log must record the official worktree creation')
+    assert.equal(singleCreated[0].path, singleExpectedPath)
+    assert.equal(singleCreated[0].branch, 'dsh/official-lifecycle-single')
+    await db.worker.end(singleWorker.id, 'completed', now)
+    await db.ticket.finish(singleTicket, 'done', now, now)
+    await workers.archiveSessions(singleTicket)
+    assert.equal(existsSync(singleExpectedPath), false, 'archiving the finished worker must let official cleanup remove the clean worktree')
+    assert.equal((await runtime.ctx.worktrees.cleanupOf(SessionId(singleWorker.id), null))?.status, 'removed', 'official archive cleanup must report removed')
+    assert.equal((await primaryRepoOf(singleTicket))?.worktreePath ?? null, null, 'removed worktree path must be cleared')
+    assert.notEqual((await git('git', ['branch', '--list', 'dsh/official-lifecycle-single'], { cwd: p.directory })).stdout.trim(), '', 'official cleanup keeps the branch and commits')
+
+    const dirB = join(process.cwd(), 'official-lifecycle-repo-b')
+    await mkdir(dirB, { recursive: true })
+    await initRepository(dirB)
+    const workspaceB = await runtime.ctx.workspaceRegistry.create(dirB, 'Repository B')
+    const repoB = await db.repository.upsertWorkspace({ id: 'repo-official-b', projectId: p.id, workspaceId: workspaceB.id, name: 'Repo B', slug: 'repo-b', directory: dirB, remoteUrl: null }, now)
+    const multiTicket = 'official-multi-ticket'
+    await createTicket(multiTicket, 'Official lifecycle multi', [p.repositoryId, repoB.id])
+    const multiQueued = await db.worker.queue(multiTicket, p.id, false)
+    await workers.reconcile()
+    await settle()
+    const multiWorker = await db.worker.findById(multiQueued.id)
+    const multiRepos = await db.ticketRepository.listWithRepositoryByTicket(multiTicket)
+    const multiA = multiRepos.find(row => row.repositoryId === p.repositoryId)
+    const multiB = multiRepos.find(row => row.repositoryId === repoB.id)
+    const multiExpectedA = join(p.directory, '.agents', 'worktrees', 'dsh', 'official-lifecycle-multi')
+    const multiExpectedB = join(dirB, '.agents', 'worktrees', 'dsh', 'official-lifecycle-multi')
+    assert.equal(multiA.worktreePath, multiExpectedA, 'primary repo worktree must be repo-local')
+    assert.equal(multiB.worktreePath, multiExpectedB, 'secondary repo worktree must also be repo-local')
+    assert.equal(multiWorker.workspaceDir, multiExpectedA, 'multi-repo worker cwd is the primary worktree path')
+    const multiAgent = await session.activate(multiWorker.id)
+    assert.equal(multiAgent.session.header.cwd, workspaceA.path)
+    assert.equal(runtime.ctx.workingDirectory.get(multiAgent.session), multiExpectedA)
+    assert.deepEqual(membershipsOf(multiWorker.id), [p.workspaceId], 'multi-repo worker belongs to the primary participating repo workspace')
+    assert.equal(workspaceB.sessionIds.includes(SessionId(multiWorker.id)), false)
+    const multiCreated = await createdRecordsOf(multiWorker.id)
+    assert.deepEqual(new Set(multiCreated.map(record => record.path.replace(/\\/g, '/'))), new Set([multiExpectedA.replace(/\\/g, '/'), multiExpectedB.replace(/\\/g, '/')]), 'each participating repo worktree must be recorded on the worker session')
+    assert.equal(existsSync(join(pluginHome, 'workspaces', multiTicket)), false)
+    await mkdir(join(multiExpectedB, '.evidence'), { recursive: true })
+    await writeFile(join(multiExpectedB, '.evidence', 'note.txt'), 'unresolved evidence\n')
+    await db.worker.end(multiWorker.id, 'completed', now)
+    await db.ticket.finish(multiTicket, 'done', now, now)
+    await workers.archiveSessions(multiTicket)
+    assert.equal(existsSync(multiExpectedA), false, 'the primary clean worktree must be reclaimed by official cleanup')
+    assert.equal(existsSync(multiExpectedB), true, 'a secondary worktree with untracked evidence must be retained')
+    assert.equal((await db.ticketRepository.find(multiTicket, p.repositoryId))?.worktreePath ?? null, null)
+    assert.equal((await db.ticketRepository.find(multiTicket, repoB.id))?.worktreePath, multiExpectedB, 'retained worktree path must stay recorded')
+    await rm(join(multiExpectedB, '.evidence'), { recursive: true, force: true })
+    await workers.archiveSessions(multiTicket)
+    await waitFor(async () => !existsSync(multiExpectedB) && ((await db.ticketRepository.find(multiTicket, repoB.id))?.worktreePath ?? null) === null)
+
+    const legacyTicket = 'official-legacy-ticket'
+    await createTicket(legacyTicket, 'Official legacy session', [p.repositoryId])
+    const legacy = await db.worker.queue(legacyTicket, p.id, false)
+    const legacyDir = join(pluginHome, 'workspaces', legacyTicket)
+    await mkdir(legacyDir, { recursive: true })
+    await runtime.ctx.sessionController.create({ sessionId: SessionId(legacy.id), cwd: legacyDir })
+    const legacyHistoryBefore = await session.history(legacy.id)
+    await workers.reconcile()
+    await settle()
+    const legacyRows = await db.worker.listByTicket(legacyTicket)
+    assert.equal(legacyRows.length, 2, 'a legacy worker with a non-project immutable header cwd must rotate to a new worker on dispatch')
+    const replacement = legacyRows.find(row => row.id !== legacy.id)
+    assert.ok(replacement)
+    assert.equal((await db.worker.findById(legacy.id))?.status, 'ended')
+    assert.equal((await db.worker.findById(legacy.id))?.endedReason, 'stopped')
+    assert.equal(await session.resolve(legacy.id) !== null, true, 'the legacy session log must remain resolvable as evidence')
+    assert.deepEqual(await session.history(legacy.id), legacyHistoryBefore, 'rotating must not rewrite the legacy session log')
+    const replacementAgent = await session.activate(replacement.id)
+    assert.equal(replacementAgent.session.header.cwd, workspaceA.path)
+    assert.deepEqual(membershipsOf(replacement.id), [p.workspaceId], 'the rotated replacement must be grouped in the project workspace')
+    assert.equal(runtime.ctx.workingDirectory.get(replacementAgent.session).replace(/\\/g, '/').startsWith(`${join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')}/`), true)
+    const replacementRepo = await primaryRepoOf(legacyTicket)
+    assert.equal(typeof replacementRepo?.worktreePath, 'string')
+    assert.equal(existsSync(join(pluginHome, 'workspaces', legacyTicket)), true, 'existing legacy directory evidence is not deleted by rotation')
+    await db.worker.end(replacement.id, 'completed', now)
+    await db.ticket.finish(legacyTicket, 'done', now, now)
+    await workers.archiveSessions(legacyTicket)
+    assert.equal(existsSync(replacementRepo.worktreePath), false)
+
+    const orphanTicket = 'official-legacy-orphan'
+    await createTicket(orphanTicket, 'Archived legacy directory', [p.repositoryId])
+    const orphanRepo = (await db.ticketRepository.listWithRepositoryByTicket(orphanTicket))[0]
+    const orphanWorker = await db.worker.queue(orphanTicket, p.id, false)
+    await db.worker.end(orphanWorker.id, 'failed', now)
+    const orphanDir = join(pluginHome, 'workspaces', orphanTicket)
+    const orphanWorktree = join(orphanDir, orphanRepo.repositorySlug)
+    await mkdir(orphanDir, { recursive: true })
+    await git('git', ['worktree', 'add', '-b', 'dsh/official-legacy-orphan', orphanWorktree, 'HEAD'], { cwd: p.directory })
+    await db.ticket.finish(orphanTicket, 'cancelled', now, now)
+    await workers.recover()
+    await waitFor(async () => !existsSync(orphanWorktree) && !existsSync(orphanDir))
+
+    const dirtyTicket = 'official-legacy-dirty'
+    await createTicket(dirtyTicket, 'Archived legacy evidence', [p.repositoryId])
+    const dirtyRepo = (await db.ticketRepository.listWithRepositoryByTicket(dirtyTicket))[0]
+    const dirtyDir = join(pluginHome, 'workspaces', dirtyTicket)
+    const dirtyWorktree = join(dirtyDir, dirtyRepo.repositorySlug)
+    await mkdir(dirtyDir, { recursive: true })
+    await git('git', ['worktree', 'add', '-b', 'dsh/official-legacy-dirty', dirtyWorktree, 'HEAD'], { cwd: p.directory })
+    await mkdir(join(dirtyWorktree, '.evidence'), { recursive: true })
+    await writeFile(join(dirtyWorktree, '.evidence', 'note.txt'), 'preserve legacy evidence\n')
+    await db.ticket.finish(dirtyTicket, 'cancelled', now, now)
+    await workers.recover()
+    assert.equal(existsSync(dirtyWorktree), true, 'recovery must preserve a dirty legacy worktree')
+    assert.equal(existsSync(dirtyDir), true)
+    await rm(join(dirtyWorktree, '.evidence'), { recursive: true, force: true })
+    await workers.recover()
+    await waitFor(async () => !existsSync(dirtyWorktree) && !existsSync(dirtyDir))
+
+    const restartTicket = 'official-restart-ticket'
+    await createTicket(restartTicket, 'Official restart grouping', [p.repositoryId])
+    const restartQueued = await db.worker.queue(restartTicket, p.id, false)
+    await workers.reconcile()
+    await settle()
+    await runtime.ctx.workspaceRegistry.delete(p.workspaceId)
+    await runtime.close()
+    runtime = await start()
+    const restoredAgent = await session.activate(restartQueued.id)
+    const restoredWorkspace = await runtime.ctx.workspaceRegistry.resolveByPath(p.directory)
+    assert.ok(restoredWorkspace, 'host restart must repair a missing repository workspace for an existing worker session')
+    assert.equal((await db.repository.findById(p.repositoryId))?.workspaceId, restoredWorkspace.id)
+    assert.equal(restoredAgent.session.header.cwd, restoredWorkspace.path)
+    assert.deepEqual(membershipsOf(restartQueued.id), [restoredWorkspace.id], 'an existing worker session must return to its project workspace after host restart')
+  },
   async workerWorkspaceMissing() {
     const p = await project('missing-project')
     await initRepository(p.directory)
@@ -4401,7 +4569,6 @@ const cases = {
     await session.create('manager', { projectId: p.id })
     await session.workspace()
     const expectedIds = workspaceIds()
-    const checkIds = watchWorkspaceIds(expectedIds)
     const workspaceA = runtime.ctx.workspaceRegistry.get(p.workspaceId)
     assert.ok(workspaceA)
 
@@ -4442,7 +4609,7 @@ const cases = {
       assert.ok(workspace)
       assert.equal(workspace.sessionIds.includes(SessionId(worker.id)), true, `worker ${worker.id} must belong to workspace ${workspace.id}`)
       assert.equal(agent.session.header.cwd, workspace.path, 'DSH workspace membership requires the immutable header cwd to match the workspace path')
-      assert.equal(runtime.ctx.workingDirectory.get(agent.session), worker.workspaceDir, 'the worker must run in the shared ticket workspace')
+      assert.equal(runtime.ctx.workingDirectory.get(agent.session), worker.workspaceDir, 'the worker must run in its repository worktree')
     }
 
     const single = await dispatch(await createTicket('single', [p.repositoryId], 'Single repository grouping'))
@@ -4452,13 +4619,22 @@ const cases = {
     await expectGrouped(multi, workspaceA)
     assert.equal(workspaceB.sessionIds.includes(SessionId(multi.id)), false)
 
-    const skipped = await dispatch(await createTicket('invalid', [repoC.id, repoB.id], 'Skip invalid first repo'))
-    await expectGrouped(skipped, workspaceB)
-    assert.equal(workspaceA.sessionIds.includes(SessionId(skipped.id)), false, 'an invalid first repository workspace must fall through to the next valid repository')
+    const skipped = await dispatch(await createTicket('invalid', [repoC.id, repoB.id], 'Repair missing first repo workspace'))
+    const repairedC = await runtime.ctx.workspaceRegistry.resolveByPath(dirC)
+    assert.ok(repairedC, 'a missing repository workspace record must be re-registered for its existing directory')
+    assert.notEqual(repairedC.id, 'missing-grouping-workspace')
+    assert.equal((await db.repository.findById(repoC.id))?.workspaceId, repairedC.id, 'the repaired workspace id must be persisted on the repository')
+    expectedIds.add(repairedC.id)
+    assert.deepEqual(workspaceIds(), expectedIds)
+    const checkIds = watchWorkspaceIds(expectedIds)
+    await expectGrouped(skipped, repairedC)
+    assert.equal(workspaceA.sessionIds.includes(SessionId(skipped.id)), false)
+    assert.equal(workspaceB.sessionIds.includes(SessionId(skipped.id)), false, 'a stale first repository workspace must be repaired instead of falling through to another repository')
 
-    const fallback = await dispatch(await createTicket('fallback', [repoC.id], 'Fallback to agent workspace'))
+    const fallback = await dispatch(await createTicket('repaired', [repoC.id], 'Reuse repaired repository workspace'))
     const proxy = await session.workspace()
-    await expectGrouped(fallback, proxy)
+    await expectGrouped(fallback, repairedC)
+    assert.equal(proxy.sessionIds.includes(SessionId(fallback.id)), false, 'workers must never fall back to the generic agent workspace')
     checkIds()
 
     await workspaceA.detachSession(SessionId(single.id))
@@ -4602,8 +4778,8 @@ const cases = {
     assert.equal((await db.ticket.findById('live-bg')).prepareError, null)
   },
   /**
-   * 结单即视为任务完成：会话与 .agents/worktrees 下的工作树必须回收，未结单的票不清理；
-   * 进程重启后 recover 也要补收历史结单票遗留的目录。
+   * 结单即视为任务完成：官方归档清理回收干净的 .agents/worktrees 工作树，
+   * 未跟踪证据与脏现场保留；多仓/复用的历史遗留由安全补偿回收，进程重启后 recover 也能补收。
    */
   async workerCompletionReclaims() {
     const p = await project('reclaim-project')
@@ -4618,7 +4794,7 @@ const cases = {
     const dispatched = await db.worker.findById(queued.id)
     const dispatchedRepo = await primaryRepoOf(ticketId)
     assert.equal(typeof dispatchedRepo?.worktreePath, 'string', '派工必须建出工作树')
-    const managedPrefix = join(pluginHome, 'workspaces').replace(/\\/g, '/')
+    const managedPrefix = join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')
     const managed = async () => (await git('git', ['worktree', 'list', '--porcelain'], { cwd: p.directory })).stdout.replace(/\\/g, '/').split('\n').filter(line => line.startsWith('worktree ') && line.slice(9).startsWith(managedPrefix))
 
     // 票还没结单：会话可以按设置归档，但工作树必须留着。
@@ -4626,17 +4802,17 @@ const cases = {
     await workers.archiveSessions(ticketId)
     assert.equal(existsSync(dispatchedRepo.worktreePath), true, '还没结单的票不得回收工作树')
 
-    // 结单后即使 checkout 里有未跟踪目录（IDE 技能缓存等）也必须删掉。
-    await mkdir(join(dispatchedRepo.worktreePath, '.qoder', 'skills'), { recursive: true })
-    await writeFile(join(dispatchedRepo.worktreePath, '.qoder', 'skills', 'cache.json'), '{}')
+    // 结单后干净工作树由官方归档生命周期自动回收，分支与提交保留。
     await db.ticket.finish(ticketId, 'done', now, now)
     await workers.archiveSessions(ticketId)
-    assert.equal(existsSync(dispatchedRepo.worktreePath), false, '结单后必须删掉工作树，不再以工作树是否干净为前提')
+    assert.equal(existsSync(dispatchedRepo.worktreePath), false, '结单后干净工作树必须由官方清理回收')
     assert.equal((await primaryRepoOf(ticketId))?.worktreePath ?? null, null, '回收后记录不得再指向已删除的目录')
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(dispatched.id), true, '结单后旧会话必须归档')
+    const officialCleanup = await runtime.ctx.worktrees.cleanupOf(SessionId(dispatched.id), null)
+    assert.equal(officialCleanup?.status, 'removed', '干净工作树必须走官方 cleanupOf 生命周期')
     assert.equal((await managed()).length, 0, 'git worktree 里不得留下已回收的登记')
 
-    // 历史孤儿：进程重启后 recover 也要回收已结单票遗留的会话与工作树。
+    // 失败/未跟踪证据现场不得盲删；清除脏文件后重启恢复仍能补收历史结单票遗留的工作树。
     const historyTicket = 'reclaim-history-ticket'
     await db.ticket.create({ id: historyTicket, projectId: p.id, channelId: 'github', title: '历史孤儿', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     const history = await db.worker.queue(historyTicket, p.id, false)
@@ -4646,13 +4822,19 @@ const cases = {
     const orphan = await db.worker.findById(history.id)
     const orphanRepo = await primaryRepoOf(historyTicket)
     assert.equal(typeof orphanRepo?.worktreePath, 'string', '历史孤儿场景必须先建出工作树')
+    await mkdir(join(orphanRepo.worktreePath, '.qoder', 'skills'), { recursive: true })
+    await writeFile(join(orphanRepo.worktreePath, '.qoder', 'skills', 'cache.json'), '{}')
     await db.worker.end(orphan.id, 'completed', now)
     await db.ticket.finish(historyTicket, 'cancelled', now, now)
     await runtime.close()
     runtime = await start()
     await workers.recover()
-    await waitFor(async () => !existsSync(orphanRepo.worktreePath) && ((await primaryRepoOf(historyTicket))?.worktreePath ?? null) === null)
     assert.equal(runtime.ctx.workspaceRegistry.archivedSessionIds.includes(orphan.id), true, '重启回收历史结单票遗留的会话')
+    assert.equal(existsSync(orphanRepo.worktreePath), true, '含未跟踪证据的工作树不得被自动清理')
+    assert.equal((await primaryRepoOf(historyTicket))?.worktreePath, orphanRepo.worktreePath, '保留现场时记录必须仍指向工作树')
+    await rm(join(orphanRepo.worktreePath, '.qoder'), { recursive: true, force: true })
+    await workers.archiveSessions(historyTicket)
+    await waitFor(async () => !existsSync(orphanRepo.worktreePath) && ((await primaryRepoOf(historyTicket))?.worktreePath ?? null) === null)
   },
   async ticketStop() {
     const { setting } = await import('@/service/setting.ts')
