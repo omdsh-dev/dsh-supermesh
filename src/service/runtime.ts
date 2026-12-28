@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { CordisError } from '@deepseek-ai/cordis'
 import { getServerContext } from 'dsh-h3/utils'
 import { syncRunningFeishuProgressCards } from '@/channel/chat/progress-card'
 import { scheduler } from '@/runtime/scheduler'
@@ -38,7 +39,10 @@ export const runtime = defineService({
 })
 
 async function activate(): Promise<() => Promise<void>> {
+  const ctx = getServerContext<Context>(server)
+  const fiber = ctx.fiber
   const controller = new AbortController()
+  const signal = fiber?.signal ? AbortSignal.any([controller.signal, fiber.signal]) : controller.signal
   const pending = new Set<Promise<unknown>>()
   const unregister: (() => boolean)[] = []
   const stops: (() => Promise<void>)[] = []
@@ -59,9 +63,23 @@ async function activate(): Promise<() => Promise<void>> {
     return closing
   }
   function track(action: () => Promise<void>): Promise<void> {
-    if (controller.signal.aborted)
+    if (signal.aborted)
       return Promise.resolve()
-    const task = Promise.resolve().then(action).finally(() => pending.delete(task))
+    let started: Promise<void>
+    if (typeof fiber?.task === 'function') {
+      try {
+        started = fiber.task<void>(action)
+      }
+      catch (error) {
+        if (error instanceof CordisError && error.code === 'INACTIVE_EFFECT')
+          return Promise.resolve()
+        return Promise.reject(error)
+      }
+    }
+    else {
+      started = Promise.resolve().then(action)
+    }
+    const task = started.finally(() => pending.delete(task))
     pending.add(task)
     return task
   }
@@ -75,8 +93,8 @@ async function activate(): Promise<() => Promise<void>> {
       await session.create('orchestrator', {})
     await project.sync()
     restoreShell = await shell.start()
-    stops.push(await chat.start(controller.signal))
-    await bot.start(controller.signal)
+    stops.push(await chat.start(signal))
+    await bot.start(signal)
     stops.push(() => bot.stop())
     await worker.recover()
     await triggerRouting.reconcileClosed()
@@ -104,7 +122,7 @@ async function activate(): Promise<() => Promise<void>> {
     unregister.push(scheduler.use({ id: 'supermesh:git:collect', cron: '*/10 * * * * *' }, () => track(async () => {
       const configured = (await setting.load()).collectIntervalSeconds
       let synced = false
-      const collected = await git.harvestDue(configured, controller.signal, {
+      const collected = await git.harvestDue(configured, signal, {
         beforeHarvest: async () => {
           if (synced)
             return
@@ -119,7 +137,7 @@ async function activate(): Promise<() => Promise<void>> {
     // 投递独立于采集：采集要遍历全部历史 PR，耗时可达数分钟；
     // 串在一起会让人的回答和确认排在采集之后，表现为「回复迟迟不出现」。
     unregister.push(scheduler.use({ id: 'supermesh:git:flush', cron: '*/10 * * * * *' }, () => track(async () => {
-      const flushed = await git.flushAll(controller.signal)
+      const flushed = await git.flushAll(signal)
       const failures = flushed.filter(result => !result.ok)
       if (failures.length)
         throw new Error(failures.map(result => result.reason ?? 'channel_operation_failed').join(', '))
@@ -128,8 +146,8 @@ async function activate(): Promise<() => Promise<void>> {
       await chat.tickPassiveAll()
       await syncRunningFeishuProgressCards().catch(() => undefined)
       const flushed = [
-        ...await chat.flushAll(controller.signal),
-        ...await bot.flushAll(controller.signal),
+        ...await chat.flushAll(signal),
+        ...await bot.flushAll(signal),
       ]
       // 5 秒一轮的刷盘不能无声空转：同一行同一原因只记一次，转成别的失败或恢复送达时再记。
       const seen = new Set<string>()

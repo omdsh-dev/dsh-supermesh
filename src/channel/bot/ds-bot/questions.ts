@@ -1,9 +1,10 @@
 import type { StreamChunk, ToolCallBlock } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { UserQuestion } from '@/channel/_shared/question'
 import { randomUUID } from 'node:crypto'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'user-question-reply': { kind: 'user-question-reply', callId: string, outcome: string, rpcId?: string }
   }

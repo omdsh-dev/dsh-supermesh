@@ -1,6 +1,6 @@
 import type { GetApiSupermeshTicketidResultResponse } from '@/client/apis/index.type'
 import { describe, expect, it } from 'vitest'
-import { getAttachments } from '@/client/pages/result/components/deliverable-showcase'
+import { getAttachments, isCodePreviewArtifact } from '@/client/pages/result/components/deliverable-showcase'
 
 const createdAt = '2026-12-23T00:00:00Z'
 const base = '/api/supermesh/ticket/T-1'
@@ -49,5 +49,19 @@ describe('交付附件合并', () => {
     const media = [{ ...output('alias.png'), url: pair.afterUrl }, output('flow.png')]
     const deliverables = { ...delivery, visuals: [pair, diagram] }
     expect(getAttachments({ deliverables, media }).visuals).toEqual([pair, diagram])
+  })
+
+  it('代码、diff 与结构化数据附件走代码查看器，Markdown 与报告正文保持 Markdown 渲染', () => {
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'changes.diff' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'fix.patch' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'src/index.tsx' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: '.env.local' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'config\\.env.local' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'diagram.mmd' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', fileName: 'metrics.csv', mimeType: 'text/csv; charset=utf-8' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'html', fileName: 'preview' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'file', mimeType: 'application/json' })).toBe(true)
+    expect(isCodePreviewArtifact({ kind: 'report', fileName: 'summary.md', mimeType: 'text/markdown' })).toBe(false)
+    expect(isCodePreviewArtifact({ kind: 'report', fileName: 'notes.txt', mimeType: 'text/plain' })).toBe(false)
   })
 })

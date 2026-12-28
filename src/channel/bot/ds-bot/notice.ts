@@ -1,9 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { DsBotHost } from './driver.types'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ChannelError } from '@/channel/_shared/error'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     bot: {
       kind: 'bot'

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { AgentPreset } from '@/ai/preset'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { agents } from '@/ai'
@@ -15,7 +16,7 @@ import { setting } from '@/service/setting'
 import { skill } from '@/service/skill'
 import { worker as workerService } from '@/service/worker'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'supermesh-worker': { kind: 'supermesh-worker', form: 'notice', summary: string }
   }

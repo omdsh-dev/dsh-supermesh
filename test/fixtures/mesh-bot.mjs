@@ -73,7 +73,6 @@ const home = process.env.DSH_HOME
 const ptc = process.argv[2].startsWith('ptc')
 const config = {
   'sandbox-policy': { mode: process.env.DSH_PERMISSION_MODE ?? 'workspace-write', workspaceRoot: home },
-  'ptc-runtime-node': { executionMode: 'persistent-in-memory' },
   'session-persistence-jsonl': { root: join(home, 'sessions') },
   'agent-default-model': { provider: 'offline', model: 'chief' },
   'session-title': { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 },
@@ -86,6 +85,8 @@ const config = {
 const fibers = []
 let stopProjects
 let releaseServer
+const workspacePath = item => ctx.workspaceRegistry.environments.mainDirectory(item.defaultEnvironmentId)
+
 async function mount(plugin, options = {}) {
   const fiber = ctx.plugin(plugin, options)
   fibers.unshift(fiber)
@@ -240,7 +241,7 @@ try {
       await rt.updateRoom(unrelatedRoom.id, { workDir: directory })
       assert.equal(meshWorkspaceDirectories().has(directory), false, 'Mesh 不在的群目录不得进入宿主工作区同步')
       await projects.sync()
-      assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, 'Mesh 不在的群目录不得自动登记')
+      assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, workspacePath(item)) === ''), false, 'Mesh 不在的群目录不得自动登记')
       assert.equal((await db.repository.listAll()).some(row => relative(directory, row.directory) === ''), false, 'Mesh 不在的群目录不得生成项目')
     }
     await rt.catalog({ fresh: true })
@@ -438,11 +439,11 @@ try {
       if (fresh) {
         await rt.updateRoom(rooms[0].id, { workDir: directory, notice: '部署前请先审核。' })
         assert.deepEqual([...meshWorkspaceDirectories()], [directory], '只同步 Mesh 所在群的目录')
-        assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, item.path) === ''), false, '同步前群目录不得已是宿主工作区')
+        assert.equal(ctx.workspaceRegistry.list().some(item => relative(directory, workspacePath(item)) === ''), false, '同步前群目录不得已是宿主工作区')
         assert.equal((await db.repository.listAll()).some(row => relative(directory, row.directory) === ''), false, '同步前群目录不得已有项目')
       }
       await projects.sync()
-      const registered = ctx.workspaceRegistry.list().filter(item => relative(directory, item.path) === '')
+      const registered = ctx.workspaceRegistry.list().filter(item => relative(directory, workspacePath(item)) === '')
       assert.equal(registered.length, 1, '从未登记的群目录必须自动登记为宿主工作区')
       const workspace = registered[0]
       const repository = await db.repository.findByWorkspace(workspace.id)

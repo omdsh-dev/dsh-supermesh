@@ -36,7 +36,7 @@ import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
 import { summarizeTicketPullRequests } from '@/utils/ticket-state'
-import { decideTransientRetry, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
+import { decideTransientRetry, formatFailureDiagnostic, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
 const execGit = promisify(execFile)
@@ -273,6 +273,19 @@ const finish = singlet(
   },
 )
 
+function logWorkerFailure(workerRow: Selectable<DB['worker']>, failure: TransientFailure, outcome: string): void {
+  try {
+    getServerContext<Context>(server).logger.warn(
+      'supermesh: worker %s (ticket=%s) LLM failure (%s): %s',
+      workerRow.id,
+      workerRow.ticketId,
+      outcome,
+      formatFailureDiagnostic(failure),
+    )
+  }
+  catch {}
+}
+
 async function retryOrFail(current: Selectable<DB['worker']>, failure: TransientFailure): Promise<void> {
   const worker = await db.worker.findById(current.id)
   if (!worker || worker.status !== 'running')
@@ -282,6 +295,7 @@ async function retryOrFail(current: Selectable<DB['worker']>, failure: Transient
     return
   const ticket = await db.ticket.findById(worker.ticketId)
   if (!ticket || closed(ticket) || ticket.paused || await allPullRequestsSettled(ticket.id)) {
+    logWorkerFailure(worker, failure, 'fail')
     await finish(worker, 'failed')
     return
   }
@@ -290,9 +304,11 @@ async function retryOrFail(current: Selectable<DB['worker']>, failure: Transient
     ? { kind: 'fail' as const }
     : decideTransientRetry({ attempts: worker.retryAttempts, failure, now: Date.now() })
   if (decision.kind === 'fail') {
+    logWorkerFailure(worker, failure, 'fail')
     await finish(worker, 'failed')
     return
   }
+  logWorkerFailure(worker, failure, `retry#${decision.attempt}`)
   await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt)
 }
 

@@ -1,4 +1,4 @@
-import { $ as looksLikeUncardedQuestion, A as bot, At as number, B as isChannelAdministrator, C as git, Ct as db, D as isGitChannelId, Dt as isForbiddenRepoPath, E as hasGitCapability, Et as DSH_PLUGIN_HOME, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as text, N as worktree, Nt as timestamp, O as githubResource, Ot as digest, P as references, Pt as ChannelError, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as listChatChannelIds, T as getGitProvider, Tt as isOpenAsk, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as extractChatScopeAndId, a as worker$1, at as shortKind, b as resolveEffectiveTicketPolicy, bt as resolveGroupPolicy, c as notifyTicketReady, ct as ticketAllowed, d as server, dt as readChatArchive, et as markThread, f as isMemorySection, ft as singlet, g as findTicketApprovalGrant, gt as CHAT_SCENARIO_PRESET_LABELS, h as consumeTicketApprovalGrant, ht as defineService, i as extractBotScopeAndId, it as requireObserved, j as inbox, jt as record, k as project, kt as now, l as result, lt as ticketAuthorizationRequired, m as channel, mt as ticketMedia, n as formatRoundContext, nt as relayChatReplyToReception, o as notifyFeishuTicketCreated, ot as questionParameters, p as memory, pt as deliverable, q as setting, r as enqueueQuestion, rt as replyKey, s as syncRunningFeishuProgressCards, st as addressedToBot, t as registerDsBot, tt as relayChatAskToReception, u as session, ut as triggerRouting, v as normalizeAndValidateTicketApproval, vt as isGroupListened, w as shell, wt as summarizeTicketPullRequests, x as isBotChannelId, xt as isChatChannelId, y as registerTicketApproval, yt as resolveEffectivePersona, z as askWait } from "./room-BaWtpVwq.js";
+import { $ as isThreadSubscribedForTrigger, A as bot, At as now, B as isChannelAdministrator, C as git, Ct as listChatChannelIds, D as isGitChannelId, Dt as DSH_PLUGIN_HOME, E as hasGitCapability, Et as isOpenAsk, F as chatEnvironment, Ft as ChannelError, G as chat, H as registerMissingThreads, I as authorization, J as auxiliary, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as record, N as worktree, Nt as text, O as githubResource, Ot as isForbiddenRepoPath, P as references, Pt as timestamp, Q as filterTicketThreadsForRole, R as askScopeKeyOf, S as courier, St as isChatChannelId, T as getGitProvider, Tt as summarizeTicketPullRequests, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as channelResource, Y as assertRoleCanReadThread, Z as filterContextThreadsForRole, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as requireObserved, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as addressedToBot, d as server, dt as triggerRouting, et as looksLikeUncardedQuestion, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as replyKey, j as inbox, jt as number, k as project, kt as digest, l as result, lt as ticketAllowed, m as channel, mt as deliverable, n as formatRoundContext, nt as relayChatAskToReception, o as notifyFeishuTicketCreated, ot as shortKind, p as memory, pt as singlet, q as setting, r as enqueueQuestion, rt as relayChatReplyToReception, s as syncRunningFeishuProgressCards, st as questionParameters, t as registerDsBot, tt as markThread, u as session, ut as ticketAuthorizationRequired, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as shell, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as askWait } from "./room-s-_ZEQIE.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { getServerContext } from "dsh-h3/utils";
 import { defineTool as defineTool$1 } from "@deepseek-ai/dsh-tools";
+import { CordisError } from "@deepseek-ai/cordis";
 import { Cron } from "croner";
 // src/utils/package-root.ts
 let cached;
@@ -182,6 +183,10 @@ const compaction = {
 			}
 		}
 	]
+};
+const progressUpdates = {
+	id: "progress-updates",
+	name: "@deepseek-ai/dsh-progress-updates"
 };
 const toolTodo = {
 	id: "tool-todo",
@@ -3214,6 +3219,7 @@ const manager = definePreset({
 		agentInstructions,
 		compaction,
 		commandGoal,
+		progressUpdates,
 		{
 			...skillFilesystem,
 			config: { customSkillDirs: skill.roots("manager") }
@@ -5302,6 +5308,7 @@ const orchestrator = definePreset({
 		agentInstructions,
 		compaction,
 		commandGoal,
+		progressUpdates,
 		skillFilesystem,
 		timeContext,
 		toolFsRead,
@@ -6501,7 +6508,9 @@ const runtime = defineService({ start() {
 	return starting;
 } });
 async function activate() {
+	const fiber = getServerContext(server).fiber;
 	const controller = new AbortController();
+	const signal = fiber?.signal ? AbortSignal.any([controller.signal, fiber.signal]) : controller.signal;
 	const pending = /* @__PURE__ */ new Set();
 	const unregister = [];
 	const stops = [];
@@ -6520,8 +6529,16 @@ async function activate() {
 		return closing;
 	};
 	function track(action) {
-		if (controller.signal.aborted) return Promise.resolve();
-		const task = Promise.resolve().then(action).finally(() => pending.delete(task));
+		if (signal.aborted) return Promise.resolve();
+		let started;
+		if (typeof fiber?.task === "function") try {
+			started = fiber.task(action);
+		} catch (error) {
+			if (error instanceof CordisError && error.code === "INACTIVE_EFFECT") return Promise.resolve();
+			return Promise.reject(error);
+		}
+		else started = Promise.resolve().then(action);
+		const task = started.finally(() => pending.delete(task));
 		pending.add(task);
 		return task;
 	}
@@ -6534,8 +6551,8 @@ async function activate() {
 		if (await session.findOrchestrator()) await session.create("orchestrator", {});
 		await project.sync();
 		restoreShell = await shell.start();
-		stops.push(await chat.start(controller.signal));
-		await bot.start(controller.signal);
+		stops.push(await chat.start(signal));
+		await bot.start(signal);
 		stops.push(() => bot.stop());
 		await worker$1.recover();
 		await triggerRouting.reconcileClosed();
@@ -6574,7 +6591,7 @@ async function activate() {
 		}, () => track(async () => {
 			const configured = (await setting.load()).collectIntervalSeconds;
 			let synced = false;
-			const failures = (await git.harvestDue(configured, controller.signal, { beforeHarvest: async () => {
+			const failures = (await git.harvestDue(configured, signal, { beforeHarvest: async () => {
 				if (synced) return;
 				synced = true;
 				await project.sync();
@@ -6585,7 +6602,7 @@ async function activate() {
 			id: "supermesh:git:flush",
 			cron: "*/10 * * * * *"
 		}, () => track(async () => {
-			const failures = (await git.flushAll(controller.signal)).filter((result) => !result.ok);
+			const failures = (await git.flushAll(signal)).filter((result) => !result.ok);
 			if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
 		})));
 		unregister.push(scheduler.use({
@@ -6594,7 +6611,7 @@ async function activate() {
 		}, () => track(async () => {
 			await chat.tickPassiveAll();
 			await syncRunningFeishuProgressCards().catch(() => void 0);
-			const flushed = [...await chat.flushAll(controller.signal), ...await bot.flushAll(controller.signal)];
+			const flushed = [...await chat.flushAll(signal), ...await bot.flushAll(signal)];
 			const seen = /* @__PURE__ */ new Set();
 			for (const outcome of flushed) {
 				const key = `${outcome.channelId}:${outcome.id}`;
@@ -6628,7 +6645,7 @@ const inject = [
 	"sessions",
 	"credentials",
 	"connection",
-	"connection.authentication",
+	"connection:authentication",
 	"webServer",
 	"workingDirectory",
 	"worktrees",
@@ -6650,6 +6667,7 @@ async function apply(ctx) {
 	ctx.inject(["dsBotPlugins", "llm"], registerDsBot);
 	await ctx.effect(async function* () {
 		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
+		yield auxiliary.install(ctx);
 		yield await skill.install(ctx);
 		for (const agent of existing) {
 			const identity = await session.resolve(agent.id);

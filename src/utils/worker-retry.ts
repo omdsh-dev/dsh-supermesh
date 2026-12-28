@@ -25,7 +25,19 @@ const TERMINAL_CODES = new Set([
 const HTTP_TRANSIENT_CODE = /^HTTP_(?:408|429|5\d{2})$/
 const NETWORK_FAILURE_MESSAGE = /\b(?:ECONNABORTED|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_[A-Z_]+)\b|socket hang up|fetch failed|connection (?:refused|reset|closed|timed out)/i
 
-export type TransientFailure = Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs'>
+export type TransientFailure = Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs' | 'requestId' | 'traceId'>
+
+export function formatFailureDiagnostic(failure: TransientFailure): string {
+  const parts = [failure.code]
+  if (typeof failure.status === 'number')
+    parts.push(`status=${failure.status}`)
+  if (failure.requestId)
+    parts.push(`requestId=${failure.requestId}`)
+  if (failure.traceId)
+    parts.push(`traceId=${failure.traceId}`)
+  const detail = failure.message.trim()
+  return detail ? `${parts.join(' ')}: ${detail}` : parts.join(' ')
+}
 
 export function isTransientFailure(failure: TransientFailure): boolean {
   if (TERMINAL_CODES.has(failure.code))

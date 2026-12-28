@@ -14,6 +14,7 @@ import { repository } from '@/service/repository'
 import { worktree } from '@/service/worktree'
 import { tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
+import { isWorkspaceAvailable, workspaceDirectory } from '@/utils/workspace'
 
 let syncing: Promise<Selectable<DB['project']>[]> | undefined
 let controller = new AbortController()
@@ -171,11 +172,12 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
   const now = new Date().toISOString()
 
   for (const workspace of registry.list()) {
-    if (await workspace.status() !== 'ok')
+    if (!(await isWorkspaceAvailable(registry, workspace)))
       continue
-    if (isIgnoredWorkspacePath(workspace.path))
+    const directory = workspaceDirectory(registry, workspace)
+    if (!directory || isIgnoredWorkspacePath(directory))
       continue
-    const facts = await repositoryFacts(workspace.path, gitlabHost)
+    const facts = await repositoryFacts(directory, gitlabHost)
     if (!facts || facts.isWorktree)
       continue
     available.push(workspace.id)
@@ -223,7 +225,11 @@ export async function registerMeshWorkspaces(
 ) {
   const registered = registry.list()
   for (const directory of directories) {
-    if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some(item => samePath(item.path, directory)))
+    const alreadyRegistered = registered.some((item) => {
+      const registeredDir = workspaceDirectory(registry, item)
+      return registeredDir !== undefined && samePath(registeredDir, directory)
+    })
+    if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || alreadyRegistered)
       continue
     try {
       const facts = await repositoryFacts(directory, gitlabHost)

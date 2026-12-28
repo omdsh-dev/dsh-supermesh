@@ -58,6 +58,18 @@ describe('角色预设与工具面', () => {
     expect(pluginConfig('orchestrator', 'tool-fs')).toEqual(pluginConfig('manager', 'tool-fs'))
   })
 
+  it('主编排与项目编排挂载官方 progress-updates，前台接待不挂载', () => {
+    expect(agents.orchestrator.preset.plugins).toContainEqual({
+      id: 'progress-updates',
+      name: '@deepseek-ai/dsh-progress-updates',
+    })
+    expect(agents.manager.preset.plugins).toContainEqual({
+      id: 'progress-updates',
+      name: '@deepseek-ai/dsh-progress-updates',
+    })
+    expect(agents.reception.preset.plugins.some(plugin => plugin.id === 'progress-updates')).toBe(false)
+  })
+
   it('inbox_list 只有摘要且不声明 detail 参数', () => {
     expect(properties(inbox_list)).toEqual({})
     expect(inbox_list.description).toContain('只读')

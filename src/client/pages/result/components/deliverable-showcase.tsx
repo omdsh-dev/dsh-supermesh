@@ -13,6 +13,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { CodePreview } from '@/client/pages/result/components/code-preview'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 
 type ResultDeliverables = NonNullable<GetApiSupermeshTicketidResultResponse['deliverables']>
@@ -56,6 +57,46 @@ const ARTIFACT_LABELS = {
 } as const
 
 const VIDEO_FILE_RE = /\.(?:mp4|webm|mov|m4v)(?:[?#].*)?$/i
+const CODE_FILE_RE = /\.(?:diff|patch|json|yaml|yml|ts|tsx|js|jsx|mjs|cjs|py|go|rs|sql|sh|bash|zsh|css|scss|less|html|htm|xml|svg|csv|tsv|toml|ini|env|conf|cfg|log|mmd|c|cc|cpp|h|hpp|java|kt|rb|php|swift|vue|svelte|graphql|gql|prisma)$/i
+const DOT_ENV_FILE_RE = /(?:^|[/\\])\.env(?:\.[^/?#\\]+)?$/i
+const CODE_MIME_TYPES = new Set([
+  'text/csv',
+  'text/tab-separated-values',
+  'text/css',
+  'text/html',
+  'text/xml',
+  'text/javascript',
+  'text/typescript',
+  'text/yaml',
+  'text/x-yaml',
+  'text/x-diff',
+  'text/x-patch',
+  'text/x-python',
+  'text/x-shellscript',
+  'text/x-sh',
+  'text/x-sql',
+  'application/json',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/toml',
+  'application/javascript',
+  'application/typescript',
+  'application/sql',
+  'application/x-sh',
+])
+
+export function isCodePreviewArtifact(artifact: Pick<DeliveryArtifact, 'kind' | 'mimeType' | 'fileName'>): boolean {
+  if (String(artifact.kind) === 'code' || artifact.kind === 'html')
+    return true
+  const fileName = (artifact.fileName ?? '').trim().replace(/[?#].*$/, '')
+  if (fileName && (CODE_FILE_RE.test(fileName) || DOT_ENV_FILE_RE.test(fileName)))
+    return true
+  const mimeType = artifact.mimeType?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  if (!mimeType || mimeType === 'text/markdown' || mimeType === 'text/x-markdown')
+    return false
+  return CODE_MIME_TYPES.has(mimeType) || mimeType.endsWith('+json') || mimeType.endsWith('+xml')
+}
 
 export function isVideoArtifact(artifact: Pick<DeliveryArtifact, 'kind' | 'mimeType' | 'fileName' | 'url'>): boolean {
   if (artifact.kind === 'video')
@@ -373,9 +414,13 @@ function MermaidVisualCard({
             </button>
           )
         : (
-            <pre className="m-0 max-h-96 overflow-auto bg-(--dsw-alias-bg-layer-2)/30 p-3.5 font-mono text-xs leading-5 text-(--dsw-alias-label-primary)">
-              <code>{visual.diagram}</code>
-            </pre>
+            <CodePreview
+              code={visual.diagram}
+              path="diagram.mmd"
+              wrap
+              className="flex max-h-96 min-h-0 flex-col overflow-hidden bg-(--dsw-alias-bg-layer-2)/30"
+              fallbackClassName="m-0 max-h-96 overflow-auto bg-(--dsw-alias-bg-layer-2)/30 p-3.5 font-mono text-xs leading-5 text-(--dsw-alias-label-primary)"
+            />
           )}
 
       {visual.caption && (
@@ -463,11 +508,21 @@ function ArtifactCard({
       )}
 
       {expanded && previewText && (
-        <div className="max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
-          {artifact.mimeType?.startsWith('text/csv') || artifact.fileName?.toLowerCase().endsWith('.csv')
-            ? <pre className="m-0 font-mono text-xs leading-5 whitespace-pre-wrap">{previewText}</pre>
-            : <MarkdownText text={previewText} labels={markdownLabels} />}
-        </div>
+        isCodePreviewArtifact(artifact)
+          ? (
+              <CodePreview
+                code={previewText}
+                path={artifact.fileName}
+                wrap
+                className="flex max-h-120 min-h-0 flex-col overflow-hidden rounded-lg bg-(--dsw-alias-card-fill)"
+                fallbackClassName="m-0 max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-(--dsw-alias-label-primary)"
+              />
+            )
+          : (
+              <div className="max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]">
+                <MarkdownText text={previewText} labels={markdownLabels} />
+              </div>
+            )
       )}
     </li>
   )

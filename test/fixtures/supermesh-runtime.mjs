@@ -180,6 +180,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-storage-domain', { backend: 'json' }],
     ['dsh-workspace', {}],
     ['dsh-session-title', { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 }],
+    ['dsh-auxiliary-model', {}],
     ...titleCases.has(caseName)
       ? [['dsh-session-title-all-prompts-llm', { targetWords: 5, targetCjkCharacters: 10, maxInputBytes: 4096, maxOutputTokens: 64, timeoutMs: 60000 }]]
       : [],
@@ -374,6 +375,10 @@ async function createRoleWorkerSession(projectId, ticketId, directory) {
   return { worker, agent }
 }
 
+function workspacePath(workspace) {
+  return runtime.ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+}
+
 function workspaceIds() {
   return new Set(runtime.ctx.workspaceRegistry.list().map(workspace => workspace.id))
 }
@@ -402,7 +407,7 @@ async function checkWorkerLocation(p, worker, expectedIds) {
   const workspace = runtime.ctx.workspaceRegistry.get(p.workspaceId)
   assert.ok(workspace, 'the worker repository workspace must remain registered')
   assert.equal(agent.session.id, worker.id)
-  assert.equal(agent.session.header.cwd, workspace.path, 'the worker session header cwd must match its repository workspace')
+  assert.equal(agent.session.header.cwd, workspacePath(workspace), 'the worker session header cwd must match its repository workspace')
   assert.equal(workspace.sessionIds.includes(worker.id), true, 'the worker session must be grouped under its repository workspace')
   assert.deepEqual(workspaceIds(), expectedIds)
   assert.deepEqual(runtime.ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(worker.id)).map(item => item.id), [p.workspaceId])
@@ -1061,19 +1066,35 @@ const cases = {
       const logsOf = result => (result.value?.logs ?? []).join('\n')
       const lookGh = process.platform === 'win32' ? 'where gh' : 'command -v gh'
       const lookDefault = process.platform === 'win32' ? 'where gh-default' : 'command -v gh-default'
-      const probeResult = await callRunCode([
-        `const { execSync } = await import('node:child_process')`,
+      for (const blocked of [
+        `const { execSync } = await import('node:child_process')\nexecSync('git credential fill', { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `const { execSync } = await import('node:child_process')\nexecSync('gh auth status', { cwd: ${JSON.stringify(fixture.linked)} })`,
+        `const { execFileSync } = await import('node:child_process')\nexecFileSync('gh-default', ['pr', 'merge'])`,
+      ]) {
+        const guarded = await callRunCode(blocked)
+        assert.equal(guarded.isError, true, JSON.stringify(guarded))
+        assert.match(String(guarded.error?.message ?? ''), /禁止直接通过子进程调用 git \/ gh \/ glab/)
+      }
+      const envProbe = await callRunCode(`inspect('ENV_KEYS:' + JSON.stringify(Object.keys(process.env)))`)
+      assert.equal(envProbe.isError, false, JSON.stringify(envProbe.error ?? envProbe))
+      assert.equal(logsOf(envProbe).includes('ENV_KEYS:[]'), true, logsOf(envProbe))
+      const credentialCommand = process.platform === 'win32'
+        ? `'protocol=https\`nhost=github.com\`n\`n' | git credential fill`
+        : `printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill`
+      const nestedProbe = await callRunCode([
         `const cwd = ${JSON.stringify(fixture.linked)}`,
-        `const run = command => execSync(command, { cwd, encoding: 'utf8' }).trim()`,
+        `const run = async (command) => {`,
+        `  const res = await tools.${dialect}({ description: 'Check nested role shell', command, cwd })`,
+        `  return String(res.stdout?.text ?? res.stdout ?? '').trim()`,
+        `}`,
         `let authStatus = ''`,
-        `try { authStatus = run('gh auth status') } catch (error) { authStatus = String(error.stdout ?? '') + String(error.stderr ?? '') }`,
-        `const credential = execSync('git credential fill', { cwd, input: 'protocol=https\\nhost=github.com\\n\\n', encoding: 'utf8' }).trim()`,
-        `const probe = { ghPath: run(${JSON.stringify(lookGh)}), defaultPath: run(${JSON.stringify(lookDefault)}), name: run('git config user.name'), email: run('git config user.email'), token: run('gh auth token'), authStatus, credential }`,
+        `try { authStatus = await run('gh auth status 2>&1') } catch (error) { authStatus = String(error) }`,
+        `const probe = { ghPath: await run(${JSON.stringify(lookGh)}), defaultPath: await run(${JSON.stringify(lookDefault)}), name: await run('git config user.name'), email: await run('git config user.email'), token: await run('gh auth token'), authStatus, credential: await run(${JSON.stringify(credentialCommand)}) }`,
         `inspect('ROLE_PROBE:' + JSON.stringify(probe))`,
       ].join('\n'))
-      assert.equal(probeResult.isError, false, JSON.stringify(probeResult.error ?? probeResult))
-      const probeMatch = /ROLE_PROBE:(\{.*\})/.exec(logsOf(probeResult))
-      assert.ok(probeMatch, logsOf(probeResult))
+      assert.equal(nestedProbe.isError, false, JSON.stringify(nestedProbe.error ?? nestedProbe))
+      const probeMatch = /ROLE_PROBE:(\{.*\})/.exec(logsOf(nestedProbe))
+      assert.ok(probeMatch, logsOf(nestedProbe))
       const probe = JSON.parse(probeMatch[1])
       assert.equal(probe.name, fixture.metadata.commitName, JSON.stringify(probe))
       const roleBin = join(pluginHome, 'role-cli', 'bin').replaceAll('\\', '/').toLowerCase()
@@ -1086,17 +1107,11 @@ const cases = {
       assert.equal(String(probe.credential).includes(fixture.personalToken), false, JSON.stringify(probe))
       assert.equal(String(probe.authStatus).includes('supermesh-isolated-bot'), true, JSON.stringify(probe))
       assert.equal(String(probe.authStatus).includes('ambient-account'), false, JSON.stringify(probe))
-      const nestedResult = await callRunCode([
-        `const result = await tools.${dialect}({ description: 'Check nested role shell', command: ${JSON.stringify('git config user.name')} })`,
-        `inspect('NESTED_PROBE:' + JSON.stringify(result))`,
-      ].join('\n'))
-      assert.equal(nestedResult.isError, false, JSON.stringify(nestedResult.error ?? nestedResult))
-      assert.equal(logsOf(nestedResult).includes(fixture.metadata.commitName), true, logsOf(nestedResult))
       const commitResult = await callRunCode([
-        `const { execSync } = await import('node:child_process')`,
         `const cwd = ${JSON.stringify(fixture.linked)}`,
-        `execSync(${JSON.stringify('git -c commit.gpgSign=false commit --allow-empty -m "run_code role commit" -m "Co-authored-by: Human Contributor <human@example.invalid>"')}, { cwd, stdio: 'pipe' })`,
-        `inspect('COMMIT_LOG:' + execSync(${JSON.stringify('git log -1 --format="%an|%ae|%cn|%ce|%B"')}, { cwd, encoding: 'utf8' }))`,
+        `await tools.${dialect}({ description: 'Create role commit', cwd, command: ${JSON.stringify('git -c commit.gpgSign=false commit --allow-empty -m "run_code role commit" -m "Co-authored-by: Human Contributor <human@example.invalid>"')} })`,
+        `const log = await tools.${dialect}({ description: 'Inspect role commit', cwd, command: ${JSON.stringify('git log -1 --format="%an|%ae|%cn|%ce|%B"')} })`,
+        `inspect('COMMIT_LOG:' + String(log.stdout?.text ?? log.stdout ?? ''))`,
       ].join('\n'))
       assert.equal(commitResult.isError, false, JSON.stringify(commitResult.error ?? commitResult))
       const commitLogs = logsOf(commitResult)
@@ -1107,13 +1122,12 @@ const cases = {
       await db.channel.setEnabled('github', false)
       await shell.refresh()
       const disabledRunCode = await callRunCode([
-        `const { execSync } = await import('node:child_process')`,
-        `let failed = false`,
-        `try { execSync("gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test", { cwd: ${JSON.stringify(fixture.linked)}, stdio: 'pipe' }) } catch { failed = true }`,
-        `inspect('DISABLED_GH:' + failed)`,
+        `let errorMessage = ''`,
+        `try { await tools.${dialect}({ description: 'Attempt publish while disabled', cwd: ${JSON.stringify(fixture.linked)}, command: 'gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test' }) } catch (error) { errorMessage = String(error?.message ?? error) }`,
+        `inspect('DISABLED_GH:' + errorMessage)`,
       ].join('\n'))
       assert.equal(disabledRunCode.isError, false, JSON.stringify(disabledRunCode.error ?? disabledRunCode))
-      assert.equal(logsOf(disabledRunCode).includes('DISABLED_GH:true'), true, logsOf(disabledRunCode))
+      assert.match(logsOf(disabledRunCode), /DISABLED_GH:.*GitHub 机器人凭据不可用/)
     }
     finally {
       if (stop)
@@ -1231,9 +1245,9 @@ const cases = {
     await mkdir(directory)
     await git('git', ['init'], { cwd: directory })
     await git('git', ['remote', 'add', 'origin', 'https://github.com/example/mesh-room.git'], { cwd: directory })
-    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => item.path === directory), false)
+    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => workspacePath(item) === directory), false)
     await registerMeshWorkspaces([directory], runtime.ctx.workspaceRegistry)
-    const workspace = runtime.ctx.workspaceRegistry.list().find(item => item.path === directory)
+    const workspace = runtime.ctx.workspaceRegistry.list().find(item => workspacePath(item) === directory)
     assert.ok(workspace)
     assert.equal(workspace?.title, 'mesh-room-repository')
     await projects.sync()
@@ -1248,7 +1262,7 @@ const cases = {
     const plain = join(process.cwd(), 'mesh-room-plain')
     await mkdir(plain)
     await registerMeshWorkspaces([plain], runtime.ctx.workspaceRegistry)
-    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => item.path === plain), false, '非 Git 群目录不得登记为工作区')
+    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => workspacePath(item) === plain), false, '非 Git 群目录不得登记为工作区')
   },
   async roleImageOffload() {
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
@@ -1282,11 +1296,11 @@ const cases = {
     await mkdir(pluginHome, { recursive: true })
     const legacyWorkspace = await runtime.ctx.workspaceRegistry.create(pluginHome, '代理工作区')
     const workspace = await session.workspace()
-    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => item.path === pluginHome), false, 'the workspace registered on the plugin root must be retired')
+    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => workspacePath(item) === pluginHome), false, 'the workspace registered on the plugin root must be retired')
     assert.notEqual(workspace.id, legacyWorkspace.id)
     assert.equal(workspace.title, '代理工作区')
-    assert.equal(workspace.path, agentDirectory)
-    assert.notEqual(workspace.path, pluginHome, 'the agent workspace must not be the plugin home itself')
+    assert.equal(workspacePath(workspace), agentDirectory)
+    assert.notEqual(workspacePath(workspace), pluginHome, 'the agent workspace must not be the plugin home itself')
     const { setting } = await import('@/service/setting.ts')
     await setting.save({ maxWorkers: 4 })
     assert.equal(existsSync(join(pluginHome, 'setting.json')), true, 'plugin settings must stay in the plugin home')
@@ -1686,7 +1700,7 @@ const cases = {
     const agent = await session.activate(worker.id)
     const workspace = runtime.ctx.workspaceRegistry.get(p.workspaceId)
     assert.ok(workspace)
-    assert.equal(agent.session.header.cwd, workspace.path, 'the pinned Worker keeps its repository workspace membership')
+    assert.equal(agent.session.header.cwd, workspacePath(workspace), 'the pinned Worker keeps its repository workspace membership')
     assert.equal(runtime.ctx.workingDirectory.get(agent.session), repo.worktreePath)
     assert.deepEqual(runtime.ctx.workspaceRegistry.list().filter(item => item.sessionIds.includes(SessionId(worker.id))).map(item => item.id), [p.workspaceId])
     const worktreeCreated = (await history(worker.id)).filter(event => event.type === 'plugin:worktree/created')
@@ -3889,7 +3903,7 @@ const cases = {
     const { H3 } = await import('h3')
     const { authorize } = await import('@/server/index.ts')
     const owner = runtime.ctx.connection.createPeer({ principal: { kind: 'owner' } })
-    const disposeAuthentication = runtime.ctx['connection.authentication'].register({
+    const disposeAuthentication = runtime.ctx.connection.authentication.register({
       authenticate: (request) => {
         const { headers } = request
         const credential = typeof headers.get === 'function' ? headers.get('x-supermesh-test-owner') : headers['x-supermesh-test-owner']
@@ -4598,7 +4612,7 @@ const cases = {
     assert.equal(singleRepo.branch, 'dsh/official-lifecycle-single')
     assert.equal(singleWorker.workspaceDir, singleExpectedPath)
     const singleAgent = await session.activate(singleWorker.id)
-    assert.equal(singleAgent.session.header.cwd, workspaceA.path, 'worker session header cwd must stay on the project repository workspace')
+    assert.equal(singleAgent.session.header.cwd, workspacePath(workspaceA), 'worker session header cwd must stay on the project repository workspace')
     assert.equal(runtime.ctx.workingDirectory.get(singleAgent.session), singleExpectedPath, 'worker effective cwd must be its official worktree')
     assert.deepEqual(membershipsOf(singleWorker.id), [p.workspaceId], 'worker must be grouped only in the project repository workspace')
     assert.equal((await session.workspace()).sessionIds.includes(SessionId(singleWorker.id)), false, 'worker must not appear in the generic agent workspace')
@@ -4635,7 +4649,7 @@ const cases = {
     assert.equal(multiB.worktreePath, multiExpectedB, 'secondary repo worktree must also be repo-local')
     assert.equal(multiWorker.workspaceDir, multiExpectedA, 'multi-repo worker cwd is the primary worktree path')
     const multiAgent = await session.activate(multiWorker.id)
-    assert.equal(multiAgent.session.header.cwd, workspaceA.path)
+    assert.equal(multiAgent.session.header.cwd, workspacePath(workspaceA))
     assert.equal(runtime.ctx.workingDirectory.get(multiAgent.session), multiExpectedA)
     assert.deepEqual(membershipsOf(multiWorker.id), [p.workspaceId], 'multi-repo worker belongs to the primary participating repo workspace')
     assert.equal(workspaceB.sessionIds.includes(SessionId(multiWorker.id)), false)
@@ -4673,7 +4687,7 @@ const cases = {
     assert.equal(await session.resolve(legacy.id) !== null, true, 'the legacy session log must remain resolvable as evidence')
     assert.deepEqual(await session.history(legacy.id), legacyHistoryBefore, 'rotating must not rewrite the legacy session log')
     const replacementAgent = await session.activate(replacement.id)
-    assert.equal(replacementAgent.session.header.cwd, workspaceA.path)
+    assert.equal(replacementAgent.session.header.cwd, workspacePath(workspaceA))
     assert.deepEqual(membershipsOf(replacement.id), [p.workspaceId], 'the rotated replacement must be grouped in the project workspace')
     assert.equal(runtime.ctx.workingDirectory.get(replacementAgent.session).replace(/\\/g, '/').startsWith(`${join(p.directory, '.agents', 'worktrees').replace(/\\/g, '/')}/`), true)
     const replacementRepo = await primaryRepoOf(legacyTicket)
@@ -4726,7 +4740,7 @@ const cases = {
     const restoredWorkspace = await runtime.ctx.workspaceRegistry.resolveByPath(p.directory)
     assert.ok(restoredWorkspace, 'host restart must repair a missing repository workspace for an existing worker session')
     assert.equal((await db.repository.findById(p.repositoryId))?.workspaceId, restoredWorkspace.id)
-    assert.equal(restoredAgent.session.header.cwd, restoredWorkspace.path)
+    assert.equal(restoredAgent.session.header.cwd, workspacePath(restoredWorkspace))
     assert.deepEqual(membershipsOf(restartQueued.id), [restoredWorkspace.id], 'an existing worker session must return to its project workspace after host restart')
   },
   async workerWorkspaceMissing() {
@@ -4825,7 +4839,7 @@ const cases = {
       const agent = await session.activate(worker.id)
       assert.ok(workspace)
       assert.equal(workspace.sessionIds.includes(SessionId(worker.id)), true, `worker ${worker.id} must belong to workspace ${workspace.id}`)
-      assert.equal(agent.session.header.cwd, workspace.path, 'DSH workspace membership requires the immutable header cwd to match the workspace path')
+      assert.equal(agent.session.header.cwd, workspacePath(workspace), 'DSH workspace membership requires the immutable header cwd to match the workspace path')
       assert.equal(runtime.ctx.workingDirectory.get(agent.session), worker.workspaceDir, 'the worker must run in its repository worktree')
     }
 
@@ -4866,15 +4880,14 @@ const cases = {
     assert.equal(restoredA.sessionIds.includes(SessionId(single.id)), false)
     const restoredSingle = await session.activate(single.id)
     assert.equal(restoredA.sessionIds.includes(SessionId(single.id)), true, 'an ungrouped worker whose cwd matches its repository workspace must be rebound on load')
-    assert.equal(restoredSingle.session.header.cwd, restoredA.path)
+    assert.equal(restoredSingle.session.header.cwd, workspacePath(restoredA))
     const restoredMulti = await session.activate(multi.id)
-    assert.equal(restoredMulti.session.header.cwd, restoredA.path)
+    assert.equal(restoredMulti.session.header.cwd, workspacePath(restoredA))
 
-    const mismatch = await runtime.ctx.sessionController.create({
-      cwd: join(pluginHome, 'workspaces', 'mismatch-cwd'),
-      agentPreset: 'standard',
-    })
-    await assert.rejects(restoredA.attachSession(mismatch.sessionId), /its cwd resolves to/, 'official workspace attach must reject a different immutable cwd')
+    const restoredC = runtime.ctx.workspaceRegistry.get(repairedC.id)
+    assert.ok(restoredC)
+    await assert.rejects(restoredA.attachSession(SessionId(skipped.id)), { code: 'WORKSPACE_SESSION_OWNED' }, 'official workspace attach must reject a session already owned by another workspace')
+    assert.equal(restoredC.sessionIds.includes(SessionId(skipped.id)), true, 'rejected attach must leave the session in its owning workspace')
     checkRestartIds()
   },
   async workerHumanPrioritySlots() {

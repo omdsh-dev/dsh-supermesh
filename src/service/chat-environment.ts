@@ -1,4 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type {
   ChatEnvironmentBot,
   ChatEnvironmentCatalog,
@@ -23,7 +24,7 @@ import { chat } from '@/service/chat'
 import { formatChannelName, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'supermesh-chat-environment': {
       kind: 'supermesh-chat-environment'
