@@ -11449,7 +11449,7 @@ function MessageStream(t0) {
 					const sender = formatChatMessageSender(msg);
 					const bodyText = msg.text ? sanitizeChatText(msg.text) : "";
 					const runTitle = msg.runTitle ? sanitizeChatTitle(msg.runTitle) : "";
-					const imageUrls = (msg.imageUrls ?? []).filter(_temp$59);
+					const imageUrls = (msg.imageUrls ?? []).filter(_temp$58);
 					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 						className: `flex flex-col gap-1.5 border-b border-(--dsw-alias-border-l3) px-4 py-3 last:border-b-0 ${muted ? "opacity-70" : ""}`,
 						children: [
@@ -11535,7 +11535,7 @@ function MessageStream(t0) {
 	} else t15 = $[51];
 	return t15;
 }
-function _temp$59(url) {
+function _temp$58(url) {
 	return url.startsWith("/api/supermesh/");
 }
 // src/client/pages/chat/components/observer-history.tsx
@@ -11868,7 +11868,7 @@ function ObserverHistory(t0) {
 							}),
 							run.keyQuotes && run.keyQuotes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: "flex flex-col gap-1 border-l-2 border-(--dsw-alias-border-l2) pl-2.5 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-								children: run.keyQuotes.map(_temp$58)
+								children: run.keyQuotes.map(_temp$57)
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: "flex flex-wrap items-center gap-2 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
@@ -11908,7 +11908,7 @@ function ObserverHistory(t0) {
 	} else t31 = $[80];
 	return t31;
 }
-function _temp$58(quote) {
+function _temp$57(quote) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: `「${sanitizeChatText(quote)}」` }, quote);
 }
 // src/channel/chat/registry.ts
@@ -11968,7 +11968,7 @@ function InlineChoiceMenu(t0) {
 	const t6 = `${label}: ${currentLabel}`;
 	let t7;
 	if ($[9] === Symbol.for("react.memo_cache_sentinel")) {
-		t7 = () => setOpen(_temp$57);
+		t7 = () => setOpen(_temp$56);
 		$[9] = t7;
 	} else t7 = $[9];
 	let t8;
@@ -12035,7 +12035,7 @@ function InlineChoiceMenu(t0) {
 	} else t12 = $[25];
 	return t12;
 }
-function _temp$57(prev) {
+function _temp$56(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-groups.tsx
@@ -12164,7 +12164,7 @@ function ObserverTopicList(t0) {
 	const [draft, setDraft] = (0, react.useState)("");
 	const [draftError, setDraftError] = (0, react.useState)(false);
 	const inputRef = (0, react.useRef)(null);
-	const items = value.map(_temp$56).filter(Boolean);
+	const items = value.map(_temp$55).filter(Boolean);
 	let t1;
 	let t2;
 	if ($[0] !== adding) {
@@ -12325,7 +12325,7 @@ function _temp3$25(entry_0) {
 function _temp2$38(token) {
 	return token.trim();
 }
-function _temp$56(entry) {
+function _temp$55(entry) {
 	return entry.trim();
 }
 function ChatGroupOverrides({ rooms = [], listenMode, rows, projects = [], disabled, onChange }) {
@@ -13070,7 +13070,7 @@ function ObserverRules(t0) {
 	let t3;
 	if ($[10] !== client) {
 		t3 = {
-			mutationFn: _temp$55,
+			mutationFn: _temp$54,
 			onSettled: () => Promise.all([client.invalidateQueries({ queryKey: keys.chat }), client.invalidateQueries({
 				queryKey: keys.channel,
 				exact: true
@@ -13913,7 +13913,7 @@ function _temp3$24(item_0) {
 function _temp2$37(item) {
 	return item.trim();
 }
-function _temp$55(body) {
+function _temp$54(body) {
 	return patchApiSupermeshChatObserverCriteria(body);
 }
 // src/client/components/compact-id.tsx
@@ -14961,7 +14961,7 @@ function RoomDetailPane(t0) {
 function Chat() {
 	const $ = (0, import_dist.c)(76);
 	const { t } = useTranslation();
-	const chatState = useStore(_temp$54);
+	const chatState = useStore(_temp$53);
 	const { selectChatRoom, setChatFilters, go } = useActions();
 	const [mobileDetailOpen, setMobileDetailOpen] = (0, react.useState)(false);
 	let t0;
@@ -15266,7 +15266,7 @@ function Chat() {
 	} else t30 = $[75];
 	return t30;
 }
-function _temp$54(state) {
+function _temp$53(state) {
 	return state.chat;
 }
 // src/client/components/pagination.tsx
@@ -15561,7 +15561,7 @@ const OUTCOMES = {
 function Filters$1() {
 	const $ = (0, import_dist.c)(46);
 	const { t } = useTranslation();
-	const { filters, openFilter } = useStore(_temp$53);
+	const { filters, openFilter } = useStore(_temp$52);
 	const { setTriggerFilters, resetTriggerFilters, setTriggerFilterMenu } = useActions();
 	let t0;
 	if ($[0] !== filters.channel || $[1] !== filters.kind || $[2] !== filters.mentionedOnly || $[3] !== filters.query || $[4] !== filters.status) {
@@ -15742,7 +15742,7 @@ function Filters$1() {
 	} else t8 = $[45];
 	return t8;
 }
-function _temp$53(state) {
+function _temp$52(state) {
 	return state.trigger;
 }
 // src/client/pages/trigger/components/row.tsx
@@ -15756,7 +15756,7 @@ function Row$1(t0) {
 	const Icon = source?.icon ?? ActivityIcon;
 	const status = STATUSES[deliveryStatus({
 		...record,
-		deliveries: topic.events.flatMap(_temp$52)
+		deliveries: topic.events.flatMap(_temp$51)
 	})];
 	let t1;
 	if ($[0] !== record.channel || $[1] !== source || $[2] !== t) {
@@ -16098,7 +16098,7 @@ function Row$1(t0) {
 	} else t39 = $[94];
 	return t39;
 }
-function _temp$52(event) {
+function _temp$51(event) {
 	return [...event.deliveries];
 }
 // src/client/pages/trigger/components/summary.tsx
@@ -16107,7 +16107,7 @@ function Summary(t0) {
 	const { filters } = t0;
 	const { t } = useTranslation();
 	const { setTriggerFilters } = useActions();
-	const selected = useStore(_temp$51);
+	const selected = useStore(_temp$50);
 	let t1;
 	let t2;
 	let t3;
@@ -16238,13 +16238,13 @@ function _temp2$36(t0) {
 	const [, value] = t0;
 	return value !== void 0 && value !== "";
 }
-function _temp$51(state) {
+function _temp$50(state) {
 	return state.trigger.filters.status;
 }
 function Trigger() {
 	const $ = (0, import_dist.c)(112);
 	const { t } = useTranslation();
-	const filters = useStore(_temp$50);
+	const filters = useStore(_temp$49);
 	const { resetTriggerFilters } = useActions();
 	let t0;
 	if ($[0] !== filters.query) {
@@ -16651,14 +16651,14 @@ function _temp2$35(t0) {
 	const [, value] = t0;
 	return value !== void 0;
 }
-function _temp$50(state) {
+function _temp$49(state) {
 	return state.trigger.filters;
 }
 // src/client/pages/activity/page.tsx
 function Activity() {
 	const $ = (0, import_dist.c)(39);
 	const { t } = useTranslation();
-	const subTab = useStore(_temp$49);
+	const subTab = useStore(_temp$48);
 	const { setActivitySubTab } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -16795,7 +16795,7 @@ function Activity() {
 	} else t19 = $[38];
 	return t19;
 }
-function _temp$49(state) {
+function _temp$48(state) {
 	return state.activity.subTab;
 }
 // src/channel/chat/config.ts
@@ -17925,7 +17925,7 @@ function ChatAccessTab(t0) {
 					disabled,
 					"aria-haspopup": "menu",
 					"aria-expanded": memberPermissionMenuOpen,
-					onClick: () => setMemberPermissionMenuOpen(_temp$48),
+					onClick: () => setMemberPermissionMenuOpen(_temp$47),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: "inline-flex items-center gap-1.5",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: permissionLabel[form.memberPermission] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconChevronDownOutlineRegular, {
@@ -18160,7 +18160,7 @@ function ChatAccessTab(t0) {
 	} else t34 = $[93];
 	return t34;
 }
-function _temp$48(prev) {
+function _temp$47(prev) {
 	return !prev;
 }
 // src/client/pages/channel/detail/components/chat-advanced-tab.tsx
@@ -18874,7 +18874,7 @@ function ChatConnectionSection(t0) {
 	let t3;
 	if ($[0] !== appSecret || $[1] !== bindMethod || $[2] !== busy || $[3] !== channel || $[4] !== credentialsDirty || $[5] !== credentialsValid || $[6] !== editingCredentials || $[7] !== effectiveAppId || $[8] !== hasCredential || $[9] !== id || $[10] !== onAppIdChange || $[11] !== onAppSecretChange || $[12] !== onEditingCredentialsChange || $[13] !== onSaveCredentials || $[14] !== savingCredentials || $[15] !== supportsManual || $[16] !== supportsQr || $[17] !== t) {
 		const status = channelStatus(channel);
-		const botAccount = channel?.accounts.find(_temp$47)?.name;
+		const botAccount = channel?.accounts.find(_temp$46)?.name;
 		effectiveMethod = supportsQr && supportsManual ? bindMethod ?? "qr" : supportsQr ? "qr" : "manual";
 		showCredentialForm = !hasCredential || editingCredentials;
 		let t4;
@@ -19439,7 +19439,7 @@ function ChatConnectionSection(t0) {
 function _temp2$34(open) {
 	return !open;
 }
-function _temp$47(account) {
+function _temp$46(account) {
 	return account.role === "bot";
 }
 // src/client/pages/channel/detail/components/chat-groups-tab.tsx
@@ -19795,7 +19795,7 @@ function ChatGroupsTab(t0) {
 	} else t43 = $[89];
 	let t44;
 	if ($[90] === Symbol.for("react.memo_cache_sentinel")) {
-		t44 = () => setPolicyMenuOpen(_temp$46);
+		t44 = () => setPolicyMenuOpen(_temp$45);
 		$[90] = t44;
 	} else t44 = $[90];
 	const t45 = form.passiveTicketPolicy === "auto_create" ? "channelChatPolicyAutoCreate" : "channelChatPolicyRequireApproval";
@@ -20422,7 +20422,7 @@ function ChatGroupsTab(t0) {
 	} else t123 = $[279];
 	return t123;
 }
-function _temp$46(open) {
+function _temp$45(open) {
 	return !open;
 }
 // src/client/pages/channel/detail/components/chat-model.ts
@@ -20769,7 +20769,7 @@ function CredentialPath(t0) {
 	} else t6 = $[12];
 	let t7;
 	if ($[13] === Symbol.for("react.memo_cache_sentinel")) {
-		t7 = () => setVisible(_temp$45);
+		t7 = () => setVisible(_temp$44);
 		$[13] = t7;
 	} else t7 = $[13];
 	let t8;
@@ -20807,7 +20807,7 @@ function CredentialPath(t0) {
 	} else t10 = $[21];
 	return t10;
 }
-function _temp$45(current) {
+function _temp$44(current) {
 	return !current;
 }
 function Environment(t0) {
@@ -21043,7 +21043,7 @@ function ChatDetail(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$44,
+			queryFn: _temp$43,
 			refetchInterval: 8e3,
 			staleTime: 0,
 			gcTime: 0,
@@ -21076,7 +21076,7 @@ function ChatDetail(t0) {
 	} else t3 = $[8];
 	return t3;
 }
-function _temp$44(t0) {
+function _temp$43(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
@@ -22186,7 +22186,7 @@ function AdmissionNotice(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.setting,
-			queryFn: _temp$43
+			queryFn: _temp$42
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -22262,7 +22262,7 @@ function AdmissionNotice(t0) {
 function _temp2$31() {
 	return getApiSupermeshAdministrator();
 }
-function _temp$43() {
+function _temp$42() {
 	return getApiSupermeshSetting();
 }
 // src/client/pages/channel/detail/components/mesh-bot-create.tsx
@@ -23487,7 +23487,7 @@ function ChannelDetail() {
 	const $ = (0, import_dist.c)(23);
 	const { t } = useTranslation();
 	const { go } = useActions();
-	const selected = useStore(_temp$42);
+	const selected = useStore(_temp$41);
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
@@ -23592,7 +23592,7 @@ function _temp2$30(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChannel({ signal });
 }
-function _temp$42(state) {
+function _temp$41(state) {
 	return state.channel.selected;
 }
 // src/client/pages/channel/components/card.tsx
@@ -23797,7 +23797,7 @@ function Channel() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.channel,
-			queryFn: _temp$41
+			queryFn: _temp$40
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -24122,7 +24122,7 @@ function _temp3$20(body) {
 function _temp2$29() {
 	return getApiSupermeshMainAgent();
 }
-function _temp$41() {
+function _temp$40() {
 	return getApiSupermeshChannel();
 }
 // src/client/components/action-error.ts
@@ -74487,7 +74487,7 @@ function ActivityChart(t0) {
 	const id = t2;
 	let t3;
 	if ($[2] !== buckets) {
-		t3 = buckets.map(_temp$40);
+		t3 = buckets.map(_temp$39);
 		$[2] = buckets;
 		$[3] = t3;
 	} else t3 = $[3];
@@ -74580,7 +74580,7 @@ function ActivityChart(t0) {
 	} else t11 = $[15];
 	return t11;
 }
-function _temp$40(bucket) {
+function _temp$39(bucket) {
 	return {
 		time: bucket.end,
 		messages: bucket.count
@@ -74687,7 +74687,7 @@ function ActivityCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.triggerStats,
-			queryFn: _temp$39,
+			queryFn: _temp$38,
 			refetchInterval: 3e4
 		};
 		$[0] = t1;
@@ -74807,7 +74807,7 @@ function ActivityCard(t0) {
 	} else t12 = $[26];
 	return t12;
 }
-function _temp$39() {
+function _temp$38() {
 	return getApiSupermeshTriggerStats();
 }
 // src/client/pages/overview/components/ask-card.tsx
@@ -75271,7 +75271,7 @@ function BlockedCard() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.deliveryBlocked,
-			queryFn: _temp$38,
+			queryFn: _temp$37,
 			refetchInterval: 15e3
 		};
 		$[0] = t0;
@@ -75541,7 +75541,7 @@ function _temp3$19(item) {
 function _temp2$28(ids) {
 	return postApiSupermeshDeliveryAck({ ids });
 }
-function _temp$38() {
+function _temp$37() {
 	return getApiSupermeshDeliveryBlocked();
 }
 // src/client/pages/overview/components/channel-tile.tsx
@@ -75630,7 +75630,7 @@ function ChannelCard(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.channel,
-			queryFn: _temp$37
+			queryFn: _temp$36
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -75760,7 +75760,7 @@ function _temp2$27(channel) {
 		connected: channel.status === "online"
 	};
 }
-function _temp$37() {
+function _temp$36() {
 	return getApiSupermeshChannel();
 }
 // src/client/config/constants.ts
@@ -76952,7 +76952,7 @@ function GraphCanvas({ nodes, edges, groups, containers = [], onToggleExpand }) 
 function Graph() {
 	const $ = (0, import_dist.c)(43);
 	const { t } = useTranslation();
-	const fullscreen = useStore(_temp$36);
+	const fullscreen = useStore(_temp$35);
 	const { setGraphFullscreen } = useActions();
 	const [expanded, setExpanded] = (0, react.useState)(_temp2$26);
 	let t0;
@@ -77166,7 +77166,7 @@ function _temp3$17() {
 function _temp2$26() {
 	return /* @__PURE__ */ new Set();
 }
-function _temp$36(state) {
+function _temp$35(state) {
 	return state.graph.fullscreen;
 }
 // src/client/pages/ticket/detail/components/pr-status.tsx
@@ -77573,7 +77573,7 @@ function ReadyResultsCard(t0) {
 			}
 			const outcome_0 = await postApiSupermeshTicketIdMerge(path, {});
 			if (!outcome_0.ok) {
-				if (outcome_0.results.some(_temp$35)) throw new Error(t("actionCenterMergeConflictNotice"));
+				if (outcome_0.results.some(_temp$34)) throw new Error(t("actionCenterMergeConflictNotice"));
 				const firstError = outcome_0.results.find(_temp2$25)?.error;
 				throw new Error(t("actionCenterMergePartialFailed", { error: firstError ?? t("commonError") }));
 			}
@@ -78044,7 +78044,7 @@ function _temp3$16(repo) {
 function _temp2$25(item_1) {
 	return !item_1.ok;
 }
-function _temp$35(item_0) {
+function _temp$34(item_0) {
 	return item_0.conflict;
 }
 // src/client/pages/overview/components/status-tag.tsx
@@ -78055,7 +78055,7 @@ function StatusTag() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.status,
-			queryFn: _temp$34,
+			queryFn: _temp$33,
 			refetchInterval: 1e4
 		};
 		$[0] = t0;
@@ -78123,7 +78123,7 @@ function StatusTag() {
 	} else t6 = $[16];
 	return t6;
 }
-function _temp$34() {
+function _temp$33() {
 	return getApiSupermeshStatus();
 }
 // src/client/pages/overview/components/task-chart.tsx
@@ -78146,7 +78146,7 @@ function TaskChart(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[5] !== segments) {
-		t2 = segments.some(_temp$33) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
+		t2 = segments.some(_temp$32) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.ResponsiveContainer, {
 			width: "100%",
 			height: "100%",
 			minWidth: 0,
@@ -78206,7 +78206,7 @@ function TaskChart(t0) {
 function _temp2$24(segment_0) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(import_lib.Cell, { fill: segment_0.color }, segment_0.name);
 }
-function _temp$33(segment_1) {
+function _temp$32(segment_1) {
 	return segment_1.value > 0;
 }
 // src/client/pages/overview/components/task-card.tsx
@@ -78294,7 +78294,7 @@ function Overview() {
 	const $ = (0, import_dist.c)(151);
 	const { t } = useTranslation();
 	const client = useQueryClient();
-	const view = useStore(_temp$32);
+	const view = useStore(_temp$31);
 	const { go: navigate, setOverviewView } = useActions();
 	const t0 = (0, react.useId)();
 	let t1;
@@ -78841,7 +78841,7 @@ function _temp2$23(t0) {
 		cache: "no-store"
 	});
 }
-function _temp$32(state) {
+function _temp$31(state) {
 	return state.overview.view;
 }
 // src/client/components/ticket-header.tsx
@@ -79626,7 +79626,7 @@ function MermaidVisualCard(t0) {
 			size: "sm",
 			variant: "ghost",
 			icon: showSource ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconEyeOutlineRegular, { size: 13 }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconCodeOutlineRegular, { size: 13 }),
-			onClick: () => setShowSource(_temp$31),
+			onClick: () => setShowSource(_temp$30),
 			children: t(showSource ? "resultPageMermaidShowDiagram" : "resultPageMermaidShowSource")
 		});
 		$[7] = renderedUrl;
@@ -79764,7 +79764,7 @@ function MermaidVisualCard(t0) {
 	} else t12 = $[45];
 	return t12;
 }
-function _temp$31(current) {
+function _temp$30(current) {
 	return !current;
 }
 function ArtifactCard(t0) {
@@ -80316,7 +80316,7 @@ function ReportRows(t0) {
 	} else t1 = $[2];
 	let t2;
 	if ($[3] !== rows) {
-		t2 = rows.map(_temp$30);
+		t2 = rows.map(_temp$29);
 		$[3] = rows;
 		$[4] = t2;
 	} else t2 = $[4];
@@ -80343,7 +80343,7 @@ function ReportRows(t0) {
 	} else t4 = $[10];
 	return t4;
 }
-function _temp$30(row, index) {
+function _temp$29(row, index) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 		className: "py-2 first:pt-0 last:pb-0",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
@@ -80435,7 +80435,7 @@ function DeliveryOverview(t0) {
 		const summary = data.resultSummary?.trim() || data.latestWorkerReport?.trim() || "";
 		const headline = deliverables?.headline.trim();
 		const title = headline && headline !== data.title ? headline : "";
-		const t6 = new Set(deliverables?.highlights.map(_temp$29).filter((item_0) => item_0 && item_0 !== title && item_0 !== data.title));
+		const t6 = new Set(deliverables?.highlights.map(_temp$28).filter((item_0) => item_0 && item_0 !== title && item_0 !== data.title));
 		let t7;
 		if ($[22] !== t6) {
 			t7 = [...t6];
@@ -80591,7 +80591,7 @@ function _temp3$14(item_2) {
 function _temp2$21(item_1) {
 	return item_1.label.trim() && item_1.value.trim();
 }
-function _temp$29(item) {
+function _temp$28(item) {
 	return item.trim();
 }
 // src/client/pages/result/components/merge-method-select.tsx
@@ -80659,7 +80659,7 @@ function MergeMethodSelect(t0) {
 	const t9 = open && !locked;
 	let t10;
 	if ($[15] === Symbol.for("react.memo_cache_sentinel")) {
-		t10 = () => setOpen(_temp$28);
+		t10 = () => setOpen(_temp$27);
 		$[15] = t10;
 	} else t10 = $[15];
 	let t11;
@@ -80708,7 +80708,7 @@ function MergeMethodSelect(t0) {
 	} else t13 = $[27];
 	return t13;
 }
-function _temp$28(current) {
+function _temp$27(current) {
 	return !current;
 }
 // src/client/pages/result/components/repository-checks.tsx
@@ -80997,7 +80997,7 @@ function TimelinePanel(t0) {
 			const missingTarget = Boolean(targetTaskId && !selectedTask);
 			let t17;
 			if ($[45] !== t) {
-				const t18 = PRIORITIES.map(_temp$27);
+				const t18 = PRIORITIES.map(_temp$26);
 				const t19 = t("ticketDetailTimelinePriorityClear");
 				let t20;
 				if ($[47] !== t19) {
@@ -81424,7 +81424,7 @@ function _temp3$13(line, index) {
 function _temp2$20(item_0) {
 	return item_0.control;
 }
-function _temp$27(priority) {
+function _temp$26(priority) {
 	return {
 		id: priority,
 		label: priority
@@ -82750,7 +82750,7 @@ function ProjectCard(t0) {
 			repo.name,
 			repo.slug,
 			repo.directory,
-			...groups.map(_temp$26)
+			...groups.map(_temp$25)
 		].join(" ").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
 	}) : [];
 	let t6;
@@ -83322,7 +83322,7 @@ function _temp2$19(t0) {
 		label: repo_0.name
 	};
 }
-function _temp$26(group) {
+function _temp$25(group) {
 	return group.name;
 }
 // src/client/pages/project/components/project-modal.tsx
@@ -83423,7 +83423,7 @@ function ProjectModal(t0) {
 	} else t7 = $[22];
 	let t8;
 	if ($[23] !== mainAgents || $[24] !== t7) {
-		t8 = [t7, ...mainAgents.map(_temp$25)];
+		t8 = [t7, ...mainAgents.map(_temp$24)];
 		$[23] = mainAgents;
 		$[24] = t7;
 		$[25] = t8;
@@ -83816,7 +83816,7 @@ function ProjectModal(t0) {
 function _temp2$18(open_0) {
 	return !open_0;
 }
-function _temp$25(agent) {
+function _temp$24(agent) {
 	return {
 		id: agent.id,
 		label: agent.name
@@ -83831,7 +83831,7 @@ function Project() {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t0 = {
 			queryKey: keys.project,
-			queryFn: _temp$24
+			queryFn: _temp$23
 		};
 		$[0] = t0;
 	} else t0 = $[0];
@@ -84465,7 +84465,7 @@ function _temp3$11() {
 function _temp2$17() {
 	return getApiSupermeshChannel();
 }
-function _temp$24() {
+function _temp$23() {
 	return getApiSupermeshProject();
 }
 // src/client/pages/setting/components/preset-select.tsx
@@ -84690,7 +84690,7 @@ function CompactSelect(t0) {
 	const [open, setOpen] = (0, react.useState)(false);
 	let t1;
 	if ($[0] !== options) {
-		t1 = options.map(_temp$23);
+		t1 = options.map(_temp$22);
 		$[0] = options;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -84787,7 +84787,7 @@ function CompactSelect(t0) {
 function _temp2$16(prev) {
 	return !prev;
 }
-function _temp$23(opt) {
+function _temp$22(opt) {
 	return {
 		id: opt.id,
 		label: opt.label
@@ -85376,7 +85376,7 @@ function AdministratorsSetting(t0) {
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
 		t1 = {
 			queryKey: keys.administrator,
-			queryFn: _temp$22
+			queryFn: _temp$21
 		};
 		$[0] = t1;
 	} else t1 = $[0];
@@ -85781,7 +85781,7 @@ function _temp2$15(t0) {
 	const { signal } = t0;
 	return getApiSupermeshChatMember({ channel: "qq" }, { signal });
 }
-function _temp$22() {
+function _temp$21() {
 	return getApiSupermeshAdministrator();
 }
 // src/client/pages/setting/components/general.tsx
@@ -85808,7 +85808,7 @@ function General(t0) {
 	let names;
 	let t1;
 	if ($[0] !== value.administrators) {
-		names = value.administrators.map(_temp$21).filter(Boolean);
+		names = value.administrators.map(_temp$20).filter(Boolean);
 		t1 = names.length <= 100 && names.every(isValidAdministrator);
 		$[0] = value.administrators;
 		$[1] = names;
@@ -86398,7 +86398,7 @@ function General(t0) {
 function _temp2$14(open) {
 	return !open;
 }
-function _temp$21(name) {
+function _temp$20(name) {
 	return name.trim();
 }
 // src/client/pages/setting/components/main-agent-memory.tsx
@@ -86651,7 +86651,7 @@ function MainAgentMemory(t0) {
 							setMaxTotalDraft(String(quota.maxTotalChars));
 							setMaxEntriesDraft(String(quota.maxEntries));
 							setMaxEntryDraft(String(quota.maxEntryChars));
-							setLimitsOpen(_temp$20);
+							setLimitsOpen(_temp$19);
 						},
 						children: t("settingMainAgentMemoryLimitsToggle")
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
@@ -86902,7 +86902,7 @@ function MainAgentMemory(t0) {
 function _temp2$13(prev_0) {
 	return !prev_0;
 }
-function _temp$20(prev) {
+function _temp$19(prev) {
 	return !prev;
 }
 // src/client/pages/setting/components/main-agents.tsx
@@ -87204,7 +87204,7 @@ function MainAgentCard(t0) {
 			setPersona(agent.persona);
 			setReceptionOverride(agent.modelOverrides?.reception ?? null);
 			setMainOverride(agent.modelOverrides?.orchestrator ?? null);
-			setEditing(_temp$19);
+			setEditing(_temp$18);
 			setError(null);
 		};
 		$[58] = agent.description;
@@ -87655,7 +87655,7 @@ function MainAgentCard(t0) {
 	} else t54 = $[166];
 	return t54;
 }
-function _temp$19(prev) {
+function _temp$18(prev) {
 	return !prev;
 }
 function MainAgents(t0) {
@@ -88743,7 +88743,7 @@ function Runtime(t0) {
 	} else t56 = $[150];
 	let t57;
 	if ($[151] === Symbol.for("react.memo_cache_sentinel")) {
-		t57 = () => setDeliveryOpen(_temp$18);
+		t57 = () => setDeliveryOpen(_temp$17);
 		$[151] = t57;
 	} else t57 = $[151];
 	const t58 = `text-(--dsw-alias-label-tertiary) transition-transform duration-120 ${deliveryOpen ? "" : "-rotate-90"}`;
@@ -88899,7 +88899,7 @@ function Runtime(t0) {
 	} else t71 = $[200];
 	return t71;
 }
-function _temp$18(prev) {
+function _temp$17(prev) {
 	return !prev;
 }
 // src/client/pages/setting/page.tsx
@@ -88932,7 +88932,7 @@ function numbersValid(value) {
 function Setting() {
 	const $ = (0, import_dist.c)(148);
 	const { t } = useTranslation();
-	const activeSection = useStore(_temp$17);
+	const activeSection = useStore(_temp$16);
 	const { setSettingSection } = useActions();
 	let t0;
 	if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
@@ -89482,7 +89482,7 @@ function _temp3$8(input) {
 function _temp2$11() {
 	return getApiSupermeshSetting();
 }
-function _temp$17(state) {
+function _temp$16(state) {
 	return state.setting.section;
 }
 // src/client/components/input-images.tsx
@@ -89491,7 +89491,7 @@ function InputImages(t0) {
 	const { images } = t0;
 	let t1;
 	if ($[0] !== images) {
-		t1 = images.map(_temp$16);
+		t1 = images.map(_temp$15);
 		$[0] = images;
 		$[1] = t1;
 	} else t1 = $[1];
@@ -89506,7 +89506,7 @@ function InputImages(t0) {
 	} else t2 = $[3];
 	return t2;
 }
-function _temp$16(media) {
+function _temp$15(media) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
 		href: media.url,
 		target: "_blank",
@@ -89703,7 +89703,7 @@ function Arrivals(t0) {
 	const renderMessage = t1;
 	const [current, setCurrent] = (0, react.useState)(1);
 	const arrivals = collectRecords(records);
-	const followups = new Map(records.followups.map(_temp$15));
+	const followups = new Map(records.followups.map(_temp$14));
 	const count = Math.ceil(arrivals.length / PAGE_SIZE$2);
 	const page = Math.min(current, Math.max(count, 1));
 	const T0 = Section;
@@ -89813,7 +89813,7 @@ function _temp3$7(text_0) {
 function _temp2$10(item_0) {
 	return [item_0.message, item_0.answer];
 }
-function _temp$15(item) {
+function _temp$14(item) {
 	return [item.id, item.followup];
 }
 // src/utils/authorization.ts
@@ -90224,39 +90224,26 @@ const OUTCOME = {
 	ready: "ticketReported",
 	dropped: "ticketDropped"
 };
-function Executions(t0) {
-	const $ = (0, import_dist.c)(13);
-	const { executions } = t0;
+function Executions({ executions, waitingForAnswer = false }) {
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const sessions = useTicketSessions();
-	let t1;
-	if ($[0] !== t) {
-		t1 = t("ticketDetailExecutionsTitle");
-		$[0] = t;
-		$[1] = t1;
-	} else t1 = $[1];
-	let t2;
-	if ($[2] !== executions.length) {
-		t2 = executions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
+		title: t("ticketDetailExecutionsTitle"),
+		meta: executions.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 			className: "text-xs font-normal text-(--dsw-alias-label-secondary)",
 			children: executions.length
-		});
-		$[2] = executions.length;
-		$[3] = t2;
-	} else t2 = $[3];
-	let t3;
-	if ($[4] !== ctx || $[5] !== executions || $[6] !== sessions || $[7] !== t) {
-		t3 = !executions.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+		}),
+		children: !executions.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			inline: true,
 			title: t("ticketDetailExecutionsEmpty")
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ol", {
 			className: "m-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0",
-			children: [...executions].sort(_temp$14).map((exec) => {
+			children: [...executions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((exec) => {
 				const start = exec.startedAt ?? exec.createdAt;
 				const sessionId = sessions.get(exec.id);
 				const endedReason = exec.endedReason === "completed" && !exec.reportState ? "idle" : exec.endedReason;
-				const state = endedReason ? OUTCOME[endedReason] : STATUS[exec.status];
+				const state = endedReason === "idle" && waitingForAnswer ? "ticketWorkerWaitingHuman" : endedReason ? OUTCOME[endedReason] : STATUS[exec.status];
 				const report = exec.reportState ? OUTCOME[exec.reportState] : null;
 				const failed = exec.reportState === "failed" || exec.endedReason === "failed";
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
@@ -90310,29 +90297,8 @@ function Executions(t0) {
 					})]
 				}, exec.id);
 			})
-		});
-		$[4] = ctx;
-		$[5] = executions;
-		$[6] = sessions;
-		$[7] = t;
-		$[8] = t3;
-	} else t3 = $[8];
-	let t4;
-	if ($[9] !== t1 || $[10] !== t2 || $[11] !== t3) {
-		t4 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Section, {
-			title: t1,
-			meta: t2,
-			children: t3
-		});
-		$[9] = t1;
-		$[10] = t2;
-		$[11] = t3;
-		$[12] = t4;
-	} else t4 = $[12];
-	return t4;
-}
-function _temp$14(a, b) {
-	return b.createdAt.localeCompare(a.createdAt);
+		})
+	});
 }
 // src/client/pages/ticket/detail/components/issues.tsx
 function Issues(t0) {
@@ -91284,7 +91250,7 @@ function _temp$12(context) {
 }
 // src/client/pages/ticket/detail/page.tsx
 function TicketDetail() {
-	const $ = (0, import_dist.c)(202);
+	const $ = (0, import_dist.c)(205);
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const { go, openResult } = useActions();
@@ -91473,161 +91439,168 @@ function TicketDetail() {
 	const detail = stored?.ticket?.id === ticketId ? stored : null;
 	const task = detail?.ticket;
 	const unavailable = stored !== void 0 && !detail;
+	let active;
 	let closed;
 	let failure;
 	let latest;
+	let pendingAsks;
 	let t19;
-	if ($[44] !== detail?.executions || $[45] !== task) {
+	if ($[44] !== detail?.executions || $[45] !== detail?.inbox || $[46] !== task) {
 		latest = latestExecution(detail?.executions ?? []);
 		failure = executionFailure(latest);
 		closed = Boolean(task && (task.status === "done" || task.status === "cancelled"));
-		t19 = !closed && executionAwaitingReport(latest);
+		active = Boolean(task && !closed);
+		let t20;
+		if ($[53] !== detail?.inbox) {
+			t20 = detail?.inbox ?? [];
+			$[53] = detail?.inbox;
+			$[54] = t20;
+		} else t20 = $[54];
+		let t21;
+		if ($[55] !== t20) {
+			t21 = t20.filter(_temp2$9);
+			$[55] = t20;
+			$[56] = t21;
+		} else t21 = $[56];
+		pendingAsks = t21;
+		t19 = !closed && pendingAsks.length === 0 && executionAwaitingReport(latest);
 		$[44] = detail?.executions;
-		$[45] = task;
-		$[46] = closed;
-		$[47] = failure;
-		$[48] = latest;
-		$[49] = t19;
+		$[45] = detail?.inbox;
+		$[46] = task;
+		$[47] = active;
+		$[48] = closed;
+		$[49] = failure;
+		$[50] = latest;
+		$[51] = pendingAsks;
+		$[52] = t19;
 	} else {
-		closed = $[46];
-		failure = $[47];
-		latest = $[48];
-		t19 = $[49];
+		active = $[47];
+		closed = $[48];
+		failure = $[49];
+		latest = $[50];
+		pendingAsks = $[51];
+		t19 = $[52];
 	}
 	const awaitingReport = t19;
-	const active = Boolean(task && !closed);
 	let t20;
-	if ($[50] !== detail?.inbox) {
-		t20 = detail?.inbox ?? [];
-		$[50] = detail?.inbox;
-		$[51] = t20;
-	} else t20 = $[51];
+	if ($[57] !== detail?.media) {
+		t20 = detail?.media ?? [];
+		$[57] = detail?.media;
+		$[58] = t20;
+	} else t20 = $[58];
 	let t21;
-	if ($[52] !== t20) {
-		t21 = t20.filter(_temp2$9);
-		$[52] = t20;
-		$[53] = t21;
-	} else t21 = $[53];
-	const pendingAsks = t21;
+	if ($[59] !== t20) {
+		t21 = t20.filter(_temp3$6);
+		$[59] = t20;
+		$[60] = t21;
+	} else t21 = $[60];
+	const inputImages = t21;
 	let t22;
-	if ($[54] !== detail?.media) {
-		t22 = detail?.media ?? [];
-		$[54] = detail?.media;
-		$[55] = t22;
-	} else t22 = $[55];
+	if ($[61] !== detail?.media || $[62] !== detail?.prSummary?.prUrl || $[63] !== task) {
+		t22 = task && (task.status === "ready" || task.status === "done" || Boolean(task.resultSummary?.trim()) || Boolean(detail?.prSummary?.prUrl) || (detail?.media ?? []).some(_temp4$2));
+		$[61] = detail?.media;
+		$[62] = detail?.prSummary?.prUrl;
+		$[63] = task;
+		$[64] = t22;
+	} else t22 = $[64];
+	const hasResultView = Boolean(t22);
 	let t23;
-	if ($[56] !== t22) {
-		t23 = t22.filter(_temp3$6);
-		$[56] = t22;
-		$[57] = t23;
-	} else t23 = $[57];
-	const inputImages = t23;
-	let t24;
-	if ($[58] !== detail?.media || $[59] !== detail?.prSummary?.prUrl || $[60] !== task) {
-		t24 = task && (task.status === "ready" || task.status === "done" || Boolean(task.resultSummary?.trim()) || Boolean(detail?.prSummary?.prUrl) || (detail?.media ?? []).some(_temp4$2));
-		$[58] = detail?.media;
-		$[59] = detail?.prSummary?.prUrl;
-		$[60] = task;
-		$[61] = t24;
-	} else t24 = $[61];
-	const hasResultView = Boolean(t24);
-	let t25;
-	if ($[62] !== channelList || $[63] !== task?.channelId) {
-		t25 = channelList?.find((item_1) => item_1.id === task?.channelId);
-		$[62] = channelList;
-		$[63] = task?.channelId;
-		$[64] = t25;
-	} else t25 = $[64];
-	const channel = t25;
+	if ($[65] !== channelList || $[66] !== task?.channelId) {
+		t23 = channelList?.find((item_1) => item_1.id === task?.channelId);
+		$[65] = channelList;
+		$[66] = task?.channelId;
+		$[67] = t23;
+	} else t23 = $[67];
+	const channel = t23;
 	const start = task?.status === "queued" ? task.createdAt : task?.startedAt;
 	const end = task?.status === "queued" ? null : task?.endedAt ?? latest?.endedAt;
+	let t24;
+	if ($[68] !== end || $[69] !== start) {
+		t24 = start ? Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1e3)) : null;
+		$[68] = end;
+		$[69] = start;
+		$[70] = t24;
+	} else t24 = $[70];
+	const seconds = t24;
+	let t25;
+	if ($[71] !== detail?.repositories) {
+		t25 = new Set(detail?.repositories.flatMap(_temp5$1));
+		$[71] = detail?.repositories;
+		$[72] = t25;
+	} else t25 = $[72];
 	let t26;
-	if ($[65] !== end || $[66] !== start) {
-		t26 = start ? Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1e3)) : null;
-		$[65] = end;
-		$[66] = start;
-		$[67] = t26;
-	} else t26 = $[67];
-	const seconds = t26;
+	if ($[73] !== t25) {
+		t26 = [...t25];
+		$[73] = t25;
+		$[74] = t26;
+	} else t26 = $[74];
+	const branches = t26;
 	let t27;
-	if ($[68] !== detail?.repositories) {
-		t27 = new Set(detail?.repositories.flatMap(_temp5$1));
-		$[68] = detail?.repositories;
-		$[69] = t27;
-	} else t27 = $[69];
+	if ($[75] !== t) {
+		t27 = t("ticketDetail");
+		$[75] = t;
+		$[76] = t27;
+	} else t27 = $[76];
 	let t28;
-	if ($[70] !== t27) {
-		t28 = [...t27];
-		$[70] = t27;
-		$[71] = t28;
-	} else t28 = $[71];
-	const branches = t28;
-	let t29;
-	if ($[72] !== t) {
-		t29 = t("ticketDetail");
-		$[72] = t;
-		$[73] = t29;
-	} else t29 = $[73];
-	let t30;
-	if ($[74] === Symbol.for("react.memo_cache_sentinel")) {
-		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
+	if ($[77] === Symbol.for("react.memo_cache_sentinel")) {
+		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArrowLeftIcon, {
 			width: 16,
 			height: 16
 		});
-		$[74] = t30;
-	} else t30 = $[74];
+		$[77] = t28;
+	} else t28 = $[77];
+	let t29;
+	if ($[78] !== go || $[79] !== returnTo) {
+		t29 = () => go(returnTo);
+		$[78] = go;
+		$[79] = returnTo;
+		$[80] = t29;
+	} else t29 = $[80];
+	let t30;
+	if ($[81] !== t) {
+		t30 = t("ticketBack");
+		$[81] = t;
+		$[82] = t30;
+	} else t30 = $[82];
 	let t31;
-	if ($[75] !== go || $[76] !== returnTo) {
-		t31 = () => go(returnTo);
-		$[75] = go;
-		$[76] = returnTo;
-		$[77] = t31;
-	} else t31 = $[77];
-	let t32;
-	if ($[78] !== t) {
-		t32 = t("ticketBack");
-		$[78] = t;
-		$[79] = t32;
-	} else t32 = $[79];
-	let t33;
-	if ($[80] !== t31 || $[81] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[83] !== t29 || $[84] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "ghost",
 			size: "sm",
-			icon: t30,
-			onClick: t31,
-			children: t32
+			icon: t28,
+			onClick: t29,
+			children: t30
 		}) });
-		$[80] = t31;
-		$[81] = t32;
-		$[82] = t33;
-	} else t33 = $[82];
-	let t34;
-	if ($[83] !== isLoading || $[84] !== t) {
-		t34 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[83] = t29;
+		$[84] = t30;
+		$[85] = t31;
+	} else t31 = $[85];
+	let t32;
+	if ($[86] !== isLoading || $[87] !== t) {
+		t32 = isLoading && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "status",
 			className: "m-0 text-xs text-(--dsw-alias-label-secondary)",
 			children: t("commonLoading")
 		});
-		$[83] = isLoading;
-		$[84] = t;
-		$[85] = t34;
-	} else t34 = $[85];
-	let t35;
-	if ($[86] !== error || $[87] !== t || $[88] !== unavailable) {
-		t35 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[86] = isLoading;
+		$[87] = t;
+		$[88] = t32;
+	} else t32 = $[88];
+	let t33;
+	if ($[89] !== error || $[90] !== t || $[91] !== unavailable) {
+		t33 = (error || unavailable) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 			children: error instanceof Error ? error.message : t("ticketNotFoundDescription")
 		});
-		$[86] = error;
-		$[87] = t;
-		$[88] = unavailable;
-		$[89] = t35;
-	} else t35 = $[89];
-	let t36;
-	if ($[90] !== error || $[91] !== isLoading || $[92] !== t || $[93] !== task || $[94] !== unavailable) {
-		t36 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
+		$[89] = error;
+		$[90] = t;
+		$[91] = unavailable;
+		$[92] = t33;
+	} else t33 = $[92];
+	let t34;
+	if ($[93] !== error || $[94] !== isLoading || $[95] !== t || $[96] !== task || $[97] !== unavailable) {
+		t34 = !task && !isLoading && !error && !unavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Empty, {
 			title: t("ticketNotFound"),
 			description: t("ticketNotFoundDescription"),
 			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SupermeshIcon, {
@@ -91635,16 +91608,16 @@ function TicketDetail() {
 				height: 28
 			})
 		});
-		$[90] = error;
-		$[91] = isLoading;
-		$[92] = t;
-		$[93] = task;
-		$[94] = unavailable;
-		$[95] = t36;
-	} else t36 = $[95];
-	let t37;
-	if ($[96] !== active || $[97] !== awaitingReport || $[98] !== branches || $[99] !== channel || $[100] !== closed || $[101] !== confirmCancel || $[102] !== confirmRetry || $[103] !== detail || $[104] !== failure || $[105] !== hasResultView || $[106] !== inputImages || $[107] !== latest || $[108] !== markdownLabels || $[109] !== openResult || $[110] !== pause || $[111] !== pendingAsks || $[112] !== retryReceipt || $[113] !== seconds || $[114] !== t || $[115] !== task || $[116] !== updating) {
-		t37 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		$[93] = error;
+		$[94] = isLoading;
+		$[95] = t;
+		$[96] = task;
+		$[97] = unavailable;
+		$[98] = t34;
+	} else t34 = $[98];
+	let t35;
+	if ($[99] !== active || $[100] !== awaitingReport || $[101] !== branches || $[102] !== channel || $[103] !== closed || $[104] !== confirmCancel || $[105] !== confirmRetry || $[106] !== detail || $[107] !== failure || $[108] !== hasResultView || $[109] !== inputImages || $[110] !== latest || $[111] !== markdownLabels || $[112] !== openResult || $[113] !== pause || $[114] !== pendingAsks || $[115] !== retryReceipt || $[116] !== seconds || $[117] !== t || $[118] !== task || $[119] !== updating) {
+		t35 = task && detail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(TicketHeader, {
 				ticketId: task.id,
 				ticket: task,
@@ -91921,293 +91894,296 @@ function TicketDetail() {
 							labels: markdownLabels
 						}, task.id),
 						detail.repositories.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Repositories, { repositories: detail.repositories }),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Executions, { executions: detail.executions })
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Executions, {
+							executions: detail.executions,
+							waitingForAnswer: pendingAsks.length > 0
+						})
 					]
 				})]
 			})
 		] });
-		$[96] = active;
-		$[97] = awaitingReport;
-		$[98] = branches;
-		$[99] = channel;
-		$[100] = closed;
-		$[101] = confirmCancel;
-		$[102] = confirmRetry;
-		$[103] = detail;
-		$[104] = failure;
-		$[105] = hasResultView;
-		$[106] = inputImages;
-		$[107] = latest;
-		$[108] = markdownLabels;
-		$[109] = openResult;
-		$[110] = pause;
-		$[111] = pendingAsks;
-		$[112] = retryReceipt;
-		$[113] = seconds;
-		$[114] = t;
-		$[115] = task;
-		$[116] = updating;
-		$[117] = t37;
-	} else t37 = $[117];
+		$[99] = active;
+		$[100] = awaitingReport;
+		$[101] = branches;
+		$[102] = channel;
+		$[103] = closed;
+		$[104] = confirmCancel;
+		$[105] = confirmRetry;
+		$[106] = detail;
+		$[107] = failure;
+		$[108] = hasResultView;
+		$[109] = inputImages;
+		$[110] = latest;
+		$[111] = markdownLabels;
+		$[112] = openResult;
+		$[113] = pause;
+		$[114] = pendingAsks;
+		$[115] = retryReceipt;
+		$[116] = seconds;
+		$[117] = t;
+		$[118] = task;
+		$[119] = updating;
+		$[120] = t35;
+	} else t35 = $[120];
+	let t36;
+	if ($[121] !== cancel.isPending) {
+		t36 = () => !cancel.isPending && setConfirming(false);
+		$[121] = cancel.isPending;
+		$[122] = t36;
+	} else t36 = $[122];
+	let t37;
+	if ($[123] !== t) {
+		t37 = t("ticketCancelTitle");
+		$[123] = t;
+		$[124] = t37;
+	} else t37 = $[124];
 	let t38;
-	if ($[118] !== cancel.isPending) {
-		t38 = () => !cancel.isPending && setConfirming(false);
-		$[118] = cancel.isPending;
-		$[119] = t38;
-	} else t38 = $[119];
+	if ($[125] !== t) {
+		t38 = t("ticketCancelDismiss");
+		$[125] = t;
+		$[126] = t38;
+	} else t38 = $[126];
 	let t39;
-	if ($[120] !== t) {
-		t39 = t("ticketCancelTitle");
-		$[120] = t;
-		$[121] = t39;
-	} else t39 = $[121];
-	let t40;
-	if ($[122] !== t) {
-		t40 = t("ticketCancelDismiss");
-		$[122] = t;
-		$[123] = t40;
-	} else t40 = $[123];
-	let t41;
-	if ($[124] !== t) {
-		t41 = t("ticketCancelDescription");
-		$[124] = t;
-		$[125] = t41;
-	} else t41 = $[125];
-	const t42 = cancel.isPending;
-	let t43;
-	if ($[126] === Symbol.for("react.memo_cache_sentinel")) {
-		t43 = () => setConfirming(false);
-		$[126] = t43;
-	} else t43 = $[126];
-	let t44;
 	if ($[127] !== t) {
-		t44 = t("ticketCancelDismiss");
+		t39 = t("ticketCancelDescription");
 		$[127] = t;
-		$[128] = t44;
-	} else t44 = $[128];
-	let t45;
-	if ($[129] !== cancel.isPending || $[130] !== t44) {
-		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[128] = t39;
+	} else t39 = $[128];
+	const t40 = cancel.isPending;
+	let t41;
+	if ($[129] === Symbol.for("react.memo_cache_sentinel")) {
+		t41 = () => setConfirming(false);
+		$[129] = t41;
+	} else t41 = $[129];
+	let t42;
+	if ($[130] !== t) {
+		t42 = t("ticketCancelDismiss");
+		$[130] = t;
+		$[131] = t42;
+	} else t42 = $[131];
+	let t43;
+	if ($[132] !== cancel.isPending || $[133] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
-			disabled: t42,
-			onClick: t43,
-			children: t44
+			disabled: t40,
+			onClick: t41,
+			children: t42
 		});
-		$[129] = cancel.isPending;
-		$[130] = t44;
-		$[131] = t45;
-	} else t45 = $[131];
-	const t46 = cancel.isPending || !active;
+		$[132] = cancel.isPending;
+		$[133] = t42;
+		$[134] = t43;
+	} else t43 = $[134];
+	const t44 = cancel.isPending || !active;
+	let t45;
+	if ($[135] !== cancel) {
+		t45 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
+		$[135] = cancel;
+		$[136] = t45;
+	} else t45 = $[136];
+	const t46 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
 	let t47;
-	if ($[132] !== cancel) {
-		t47 = () => cancel.mutate(void 0, { onSuccess: () => setConfirming(false) });
-		$[132] = cancel;
-		$[133] = t47;
-	} else t47 = $[133];
-	const t48 = cancel.isPending ? "ticketCancelling" : "ticketCancelConfirm";
-	let t49;
-	if ($[134] !== t || $[135] !== t48) {
-		t49 = t(t48);
-		$[134] = t;
-		$[135] = t48;
-		$[136] = t49;
-	} else t49 = $[136];
-	let t50;
-	if ($[137] !== t46 || $[138] !== t47 || $[139] !== t49) {
-		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+	if ($[137] !== t || $[138] !== t46) {
+		t47 = t(t46);
+		$[137] = t;
+		$[138] = t46;
+		$[139] = t47;
+	} else t47 = $[139];
+	let t48;
+	if ($[140] !== t44 || $[141] !== t45 || $[142] !== t47) {
+		t48 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "primary",
 			className: "border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)",
-			disabled: t46,
-			onClick: t47,
-			children: t49
+			disabled: t44,
+			onClick: t45,
+			children: t47
 		});
-		$[137] = t46;
-		$[138] = t47;
-		$[139] = t49;
-		$[140] = t50;
-	} else t50 = $[140];
-	let t51;
-	if ($[141] !== t45 || $[142] !== t50) {
-		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t45, t50] });
+		$[140] = t44;
 		$[141] = t45;
-		$[142] = t50;
-		$[143] = t51;
-	} else t51 = $[143];
-	let t52;
-	if ($[144] !== cancel.error || $[145] !== t) {
-		t52 = cancel.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[142] = t47;
+		$[143] = t48;
+	} else t48 = $[143];
+	let t49;
+	if ($[144] !== t43 || $[145] !== t48) {
+		t49 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t43, t48] });
+		$[144] = t43;
+		$[145] = t48;
+		$[146] = t49;
+	} else t49 = $[146];
+	let t50;
+	if ($[147] !== cancel.error || $[148] !== t) {
+		t50 = cancel.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 			children: cancel.error.message || t("commonError")
 		});
-		$[144] = cancel.error;
-		$[145] = t;
-		$[146] = t52;
-	} else t52 = $[146];
-	let t53;
-	if ($[147] !== confirming || $[148] !== t38 || $[149] !== t39 || $[150] !== t40 || $[151] !== t41 || $[152] !== t51 || $[153] !== t52) {
-		t53 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+		$[147] = cancel.error;
+		$[148] = t;
+		$[149] = t50;
+	} else t50 = $[149];
+	let t51;
+	if ($[150] !== confirming || $[151] !== t36 || $[152] !== t37 || $[153] !== t38 || $[154] !== t39 || $[155] !== t49 || $[156] !== t50) {
+		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open: confirming,
-			onClose: t38,
-			title: t39,
-			closeLabel: t40,
-			description: t41,
-			footer: t51,
-			children: t52
+			onClose: t36,
+			title: t37,
+			closeLabel: t38,
+			description: t39,
+			footer: t49,
+			children: t50
 		});
-		$[147] = confirming;
-		$[148] = t38;
-		$[149] = t39;
-		$[150] = t40;
-		$[151] = t41;
-		$[152] = t51;
-		$[153] = t52;
-		$[154] = t53;
-	} else t53 = $[154];
+		$[150] = confirming;
+		$[151] = t36;
+		$[152] = t37;
+		$[153] = t38;
+		$[154] = t39;
+		$[155] = t49;
+		$[156] = t50;
+		$[157] = t51;
+	} else t51 = $[157];
+	let t52;
+	if ($[158] !== retry.isPending) {
+		t52 = () => !retry.isPending && setConfirmingRetry(false);
+		$[158] = retry.isPending;
+		$[159] = t52;
+	} else t52 = $[159];
+	let t53;
+	if ($[160] !== t) {
+		t53 = t("ticketRetryTitle");
+		$[160] = t;
+		$[161] = t53;
+	} else t53 = $[161];
 	let t54;
-	if ($[155] !== retry.isPending) {
-		t54 = () => !retry.isPending && setConfirmingRetry(false);
-		$[155] = retry.isPending;
-		$[156] = t54;
-	} else t54 = $[156];
+	if ($[162] !== t) {
+		t54 = t("ticketRetryDismiss");
+		$[162] = t;
+		$[163] = t54;
+	} else t54 = $[163];
 	let t55;
-	if ($[157] !== t) {
-		t55 = t("ticketRetryTitle");
-		$[157] = t;
-		$[158] = t55;
-	} else t55 = $[158];
-	let t56;
-	if ($[159] !== t) {
-		t56 = t("ticketRetryDismiss");
-		$[159] = t;
-		$[160] = t56;
-	} else t56 = $[160];
-	let t57;
-	if ($[161] !== t) {
-		t57 = t("ticketRetryDescription");
-		$[161] = t;
-		$[162] = t57;
-	} else t57 = $[162];
-	const t58 = retry.isPending;
-	let t59;
-	if ($[163] === Symbol.for("react.memo_cache_sentinel")) {
-		t59 = () => setConfirmingRetry(false);
-		$[163] = t59;
-	} else t59 = $[163];
-	let t60;
 	if ($[164] !== t) {
-		t60 = t("ticketRetryDismiss");
+		t55 = t("ticketRetryDescription");
 		$[164] = t;
-		$[165] = t60;
-	} else t60 = $[165];
-	let t61;
-	if ($[166] !== retry.isPending || $[167] !== t60) {
-		t61 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[165] = t55;
+	} else t55 = $[165];
+	const t56 = retry.isPending;
+	let t57;
+	if ($[166] === Symbol.for("react.memo_cache_sentinel")) {
+		t57 = () => setConfirmingRetry(false);
+		$[166] = t57;
+	} else t57 = $[166];
+	let t58;
+	if ($[167] !== t) {
+		t58 = t("ticketRetryDismiss");
+		$[167] = t;
+		$[168] = t58;
+	} else t58 = $[168];
+	let t59;
+	if ($[169] !== retry.isPending || $[170] !== t58) {
+		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "outline",
-			disabled: t58,
-			onClick: t59,
-			children: t60
+			disabled: t56,
+			onClick: t57,
+			children: t58
 		});
-		$[166] = retry.isPending;
-		$[167] = t60;
-		$[168] = t61;
-	} else t61 = $[168];
-	const t62 = retry.isPending || !active;
-	let t63;
-	if ($[169] !== retry || $[170] !== t) {
-		t63 = () => retry.mutate(void 0, { onSuccess: (result) => {
+		$[169] = retry.isPending;
+		$[170] = t58;
+		$[171] = t59;
+	} else t59 = $[171];
+	const t60 = retry.isPending || !active;
+	let t61;
+	if ($[172] !== retry || $[173] !== t) {
+		t61 = () => retry.mutate(void 0, { onSuccess: (result) => {
 			setConfirmingRetry(false);
 			setRetryReceipt(result.already ? t("ticketRetryAlready") : t("ticketRetrySuccess"));
 		} });
-		$[169] = retry;
-		$[170] = t;
-		$[171] = t63;
-	} else t63 = $[171];
-	const t64 = retry.isPending ? "ticketRetrying" : "ticketRetryConfirm";
-	let t65;
-	if ($[172] !== t || $[173] !== t64) {
-		t65 = t(t64);
-		$[172] = t;
-		$[173] = t64;
-		$[174] = t65;
-	} else t65 = $[174];
-	let t66;
-	if ($[175] !== t62 || $[176] !== t63 || $[177] !== t65) {
-		t66 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[172] = retry;
+		$[173] = t;
+		$[174] = t61;
+	} else t61 = $[174];
+	const t62 = retry.isPending ? "ticketRetrying" : "ticketRetryConfirm";
+	let t63;
+	if ($[175] !== t || $[176] !== t62) {
+		t63 = t(t62);
+		$[175] = t;
+		$[176] = t62;
+		$[177] = t63;
+	} else t63 = $[177];
+	let t64;
+	if ($[178] !== t60 || $[179] !== t61 || $[180] !== t63) {
+		t64 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			variant: "primary",
-			disabled: t62,
-			onClick: t63,
-			children: t65
+			disabled: t60,
+			onClick: t61,
+			children: t63
 		});
-		$[175] = t62;
-		$[176] = t63;
-		$[177] = t65;
-		$[178] = t66;
-	} else t66 = $[178];
-	let t67;
-	if ($[179] !== t61 || $[180] !== t66) {
-		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t61, t66] });
+		$[178] = t60;
 		$[179] = t61;
-		$[180] = t66;
-		$[181] = t67;
-	} else t67 = $[181];
-	let t68;
-	if ($[182] !== retry.error || $[183] !== t) {
-		t68 = retry.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[180] = t63;
+		$[181] = t64;
+	} else t64 = $[181];
+	let t65;
+	if ($[182] !== t59 || $[183] !== t64) {
+		t65 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t59, t64] });
+		$[182] = t59;
+		$[183] = t64;
+		$[184] = t65;
+	} else t65 = $[184];
+	let t66;
+	if ($[185] !== retry.error || $[186] !== t) {
+		t66 = retry.error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 			children: formatActionError(retry.error, t)
 		});
-		$[182] = retry.error;
-		$[183] = t;
-		$[184] = t68;
-	} else t68 = $[184];
-	let t69;
-	if ($[185] !== confirmingRetry || $[186] !== t54 || $[187] !== t55 || $[188] !== t56 || $[189] !== t57 || $[190] !== t67 || $[191] !== t68) {
-		t69 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+		$[185] = retry.error;
+		$[186] = t;
+		$[187] = t66;
+	} else t66 = $[187];
+	let t67;
+	if ($[188] !== confirmingRetry || $[189] !== t52 || $[190] !== t53 || $[191] !== t54 || $[192] !== t55 || $[193] !== t65 || $[194] !== t66) {
+		t67 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
 			open: confirmingRetry,
-			onClose: t54,
-			title: t55,
-			closeLabel: t56,
-			description: t57,
-			footer: t67,
-			children: t68
+			onClose: t52,
+			title: t53,
+			closeLabel: t54,
+			description: t55,
+			footer: t65,
+			children: t66
 		});
-		$[185] = confirmingRetry;
-		$[186] = t54;
-		$[187] = t55;
-		$[188] = t56;
-		$[189] = t57;
-		$[190] = t67;
-		$[191] = t68;
-		$[192] = t69;
-	} else t69 = $[192];
-	let t70;
-	if ($[193] !== t29 || $[194] !== t33 || $[195] !== t34 || $[196] !== t35 || $[197] !== t36 || $[198] !== t37 || $[199] !== t53 || $[200] !== t69) {
-		t70 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		$[188] = confirmingRetry;
+		$[189] = t52;
+		$[190] = t53;
+		$[191] = t54;
+		$[192] = t55;
+		$[193] = t65;
+		$[194] = t66;
+		$[195] = t67;
+	} else t67 = $[195];
+	let t68;
+	if ($[196] !== t27 || $[197] !== t31 || $[198] !== t32 || $[199] !== t33 || $[200] !== t34 || $[201] !== t35 || $[202] !== t51 || $[203] !== t67) {
+		t68 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 			className: "@container flex min-w-0 flex-col gap-5 pb-10",
-			"aria-label": t29,
+			"aria-label": t27,
 			children: [
+				t31,
+				t32,
 				t33,
 				t34,
 				t35,
-				t36,
-				t37,
-				t53,
-				t69
+				t51,
+				t67
 			]
 		});
-		$[193] = t29;
-		$[194] = t33;
-		$[195] = t34;
-		$[196] = t35;
-		$[197] = t36;
-		$[198] = t37;
-		$[199] = t53;
-		$[200] = t69;
-		$[201] = t70;
-	} else t70 = $[201];
-	return t70;
+		$[196] = t27;
+		$[197] = t31;
+		$[198] = t32;
+		$[199] = t33;
+		$[200] = t34;
+		$[201] = t35;
+		$[202] = t51;
+		$[203] = t67;
+		$[204] = t68;
+	} else t68 = $[204];
+	return t68;
 }
 function _temp8$1(link_0) {
 	return link_0.kind === "relates";

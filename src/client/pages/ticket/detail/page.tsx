@@ -88,9 +88,9 @@ export function TicketDetail(): ReactNode {
   const latest = latestExecution(detail?.executions ?? [])
   const failure = executionFailure(latest)
   const closed = Boolean(task && (task.status === 'done' || task.status === 'cancelled'))
-  const awaitingReport = !closed && executionAwaitingReport(latest)
   const active = Boolean(task && !closed)
   const pendingAsks = (detail?.inbox ?? []).filter(message => message.kind === 'ask' && message.status === 'pending')
+  const awaitingReport = !closed && pendingAsks.length === 0 && executionAwaitingReport(latest)
   const inputImages = (detail?.media ?? []).filter(item => item.role === 'input' && item.kind === 'image' && item.url.startsWith('/api/supermesh/'))
   const hasResultView = Boolean(
     task && (
@@ -252,7 +252,7 @@ export function TicketDetail(): ReactNode {
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Arrivals key={task.id} triggers={detail.triggers} inbox={detail.inbox} followups={detail.followups} labels={markdownLabels} />
               {detail.repositories.length > 1 && <Repositories repositories={detail.repositories} />}
-              <Executions executions={detail.executions} />
+              <Executions executions={detail.executions} waitingForAnswer={pendingAsks.length > 0} />
             </aside>
           </div>
         </>

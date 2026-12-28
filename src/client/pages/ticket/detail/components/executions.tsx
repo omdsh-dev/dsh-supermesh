@@ -26,7 +26,7 @@ const OUTCOME: Record<NonNullable<Execution['endedReason'] | Execution['reportSt
   dropped: 'ticketDropped',
 }
 
-export function Executions({ executions }: { executions: Execution[] }): ReactNode {
+export function Executions({ executions, waitingForAnswer = false }: { executions: Execution[], waitingForAnswer?: boolean }): ReactNode {
   const { t } = useTranslation()
   const ctx = useDshContext()
   const sessions = useTicketSessions()
@@ -40,7 +40,7 @@ export function Executions({ executions }: { executions: Execution[] }): ReactNo
                 const start = exec.startedAt ?? exec.createdAt
                 const sessionId = sessions.get(exec.id)
                 const endedReason = exec.endedReason === 'completed' && !exec.reportState ? 'idle' : exec.endedReason
-                const state = endedReason ? OUTCOME[endedReason] : STATUS[exec.status]
+                const state = endedReason === 'idle' && waitingForAnswer ? 'ticketWorkerWaitingHuman' : endedReason ? OUTCOME[endedReason] : STATUS[exec.status]
                 const report = exec.reportState ? OUTCOME[exec.reportState] : null
                 const failed = exec.reportState === 'failed' || exec.endedReason === 'failed'
                 return (
