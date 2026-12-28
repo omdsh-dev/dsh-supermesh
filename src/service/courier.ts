@@ -33,6 +33,7 @@ import { mainAgent } from '@/service/main-agent'
 import { processing } from '@/service/processing'
 import { setting } from '@/service/setting'
 import { ticketMedia } from '@/service/ticket-media'
+import { planSubscriptionRecipients, reviveTicketFromFollowup } from '@/service/ticket-revival'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
 import { admissionReason } from '@/utils/disposition'
@@ -44,9 +45,6 @@ const POLL_HORIZON_MS = 14 * 24 * 3600_000
 
 // 触发邮件 ID 使用历史收件人键，角色改名后重放仍命中同一封邮件。
 const orchestratorDeliveryKey = 'main'
-
-/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done']
 
 /** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
 const publishing = new Map<string, Promise<void>>()
@@ -126,30 +124,27 @@ export const courier = defineService({
    * 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
    * 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
    *
-   * 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
-   * 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
+   * 一条话题可以先后跟过多张票。活票照旧跟进；已结束票保留订阅，
+   * 人在话题上的新消息会恢复它。只有一张结束票时直接恢复；多张结束票需要
+   * 正文票号或引用消息明确指出一张且不牵涉已取消票，否则交主编排分诊，
+   * 不默认忽略也不乱拉起。
    */
-  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean, revive?: boolean }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
-    const revive: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const follow: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const followers = input.tickets.filter(ticket => ticket.status !== 'cancelled')
-    const current = followers.at(-1)
-    const working = followers.some(ticket => !FINISHED_TICKET_STATUS.includes(ticket.status))
-    for (const ticket of followers) {
-      const target = courier.route(input.thread, ticket)
-      if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-        // 重读同一条旧 @ 不算新事实：只有第一次读到、或编辑后补上 @ 才唤醒。
-        if (!working && (input.revive ?? input.fresh) && input.mentioned && ticket.id === current?.id)
-          revive.push({ ticket, target })
-        continue
-      }
-      follow.push({ ticket, target })
-    }
-    if (followers.length)
-      return { revive, follow, fallback: null }
+  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean, body?: string, pointedTicketIds?: readonly string[] }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
+    const plan = planSubscriptionRecipients({
+      tickets: input.tickets,
+      human: input.human,
+      fresh: input.fresh,
+      body: input.body,
+      pointedTicketIds: input.pointedTicketIds,
+    })
+    const revive = plan.revive.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
+    const follow = plan.follow.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
     // 判过 ignore 的话题不再打扰主编排，除非有人又 @ 了我们 —— 与未订阅话题的准入规则一致。
     const ignored = input.thread.triage === 'ignored' && !input.mentioned
-    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null }
+    const fallback = input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator' as const, ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null
+    if (input.tickets.some(ticket => ticket.status !== 'cancelled') && !plan.triage)
+      return { revive, follow, fallback: null }
+    return { revive, follow, fallback }
   },
   async ingest(port: IngestPort, thread: ThreadRow, row: ChannelRow, kind: 'open' | 'comment' | 'close', baseline: string, sourceKind: string): Promise<void> {
     const bots = await port.bots()
@@ -160,10 +155,6 @@ export const courier = defineService({
     const mentionedOthers = port.mentionedOthers(body, bots)
     const at = port.at(row, kind)
     const id = `${thread.id}:${sourceKind}:${identity(row.id)}`
-    // 采集游标回退 5 秒、靠确定性 id 去重：同一条消息会被反复重读。
-    // 只有第一次读到的那条才算新消息 —— 重读既不是「人又说话了」，也不能再派一次工。
-    // 编辑补 @ 是例外：mentioned 从 0 变 1 说明这条消息的语义变了，按新事实处理，
-    // 否则 done 票上「先发评论、再编辑补 @」能过准入却唤不醒票。
     const previous = await db.trigger.findById(id)
     const fresh = !previous || (previous.mentioned === 0 && mentioned)
     const trigger = await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
@@ -175,9 +166,8 @@ export const courier = defineService({
       text: body,
       historical: port.createdAt(row) < baseline,
       fresh,
-      revive: fresh,
       reopen: false,
-      liveOnly: false,
+      onSubscribedTicket: port.onSubscribedTicket,
     })
     if (outcome.status === 'rejected' && mentioned && outcome.reason === admissionReason('not_administrator'))
       console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`)
@@ -202,9 +192,7 @@ export const courier = defineService({
       text: trigger.text,
       historical: false,
       fresh: true,
-      revive: false,
       reopen: true,
-      liveOnly: true,
     })
     return {
       triggerId: trigger.id,
@@ -233,9 +221,7 @@ export const courier = defineService({
           text: trigger.text,
           historical: false,
           fresh: true,
-          revive: true,
           reopen: true,
-          liveOnly: false,
         })
         if (outcome.status !== 'deferred')
           resumed++
@@ -604,6 +590,32 @@ function formatChannelFailure(error: ChannelError): string {
   return formatDeliveryError(raw) ?? `${head}${codes}`
 }
 
+/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
+async function deliveryTargetSuffix(row: InboxRow): Promise<string> {
+  const thread = row.threadId
+    ? await db.thread.findById(row.threadId)
+    : (row.triggerId ? await db.trigger.findById(row.triggerId).then(trigger => trigger ? db.thread.findById(trigger.threadId) : undefined) : undefined)
+  return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : ''
+}
+
+/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
+async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource, ticketProjectId?: string): Promise<{ id: string }> {
+  let project: { id: string } | undefined
+  try {
+    project = await port.projectFor(target, ticketProjectId)
+  }
+  catch (error) {
+    if (!(error instanceof ChannelError) || error.code !== 'unknown_repository')
+      throw error
+  }
+  if (project)
+    return project
+  const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
+  const remoteList = boundRepos.map(repo => repo.remoteUrl).filter(Boolean).join(', ')
+  const scope = port.scope(target)
+  throw new ChannelError('unknown_repository', undefined, undefined, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`)
+}
+
 interface TriggerEvaluationInput {
   human: boolean
   mentioned: boolean
@@ -611,10 +623,9 @@ interface TriggerEvaluationInput {
   text: string
   historical: boolean
   fresh: boolean
-  revive: boolean
   reopen: boolean
-  liveOnly: boolean
   thread?: ThreadRow
+  onSubscribedTicket?: (ticket: TicketRow) => Promise<void>
 }
 
 interface TriggerEvaluationOutcome {
@@ -774,11 +785,9 @@ async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow,
   const state = current?.state
   const requeued = Boolean(state?.requeued)
   if (subscriptions.length) {
-    let tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
+    const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
       .filter((ticket): ticket is TicketRow => ticket !== undefined)
-    if (input.liveOnly)
-      tickets = tickets.filter(ticket => triggerRouting.isLiveTicket(ticket))
-    const plan = courier.recipients({ thread, tickets, human: input.human, mentioned: input.mentioned, fresh: input.fresh, revive: input.revive })
+    const plan = courier.recipients({ thread, tickets, human: input.human, mentioned: input.mentioned, fresh: input.fresh, body: input.text })
     if (!state) {
       const fanout = [
         ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
@@ -795,16 +804,8 @@ async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow,
       return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
     }
     for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-      const decision = await authorization.recheck(ticket.id)
-      if (!decision.allowed) {
-        await authorization.notifyDenied(ticket.id, decision)
+      if (!(await reviveTicketFromFollowup({ ticket, triggerId: trigger.id, body: input.text, at: trigger.at, human: input.human })))
         continue
-      }
-      if (!(await db.ticket.revive(ticket.id, trigger.at)))
-        continue
-      if (input.human)
-        await ticketMedia.ingestFromText(ticket.id, input.text, { sourceTriggerId: trigger.id, createdAt: trigger.at }).catch(() => undefined)
-      await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
       offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
       pendingClaims.push(ticket.id)
     }
@@ -812,7 +813,10 @@ async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow,
       if (input.human)
         await ticketMedia.ingestFromText(ticket.id, input.text, { sourceTriggerId: trigger.id, createdAt: trigger.at }).catch(() => undefined)
       if (input.fresh && input.human && trigger.kind === 'comment') {
-        if (trigger.channelId === 'github' && ticket.status === 'ready' && !ticket.paused) {
+        if (input.onSubscribedTicket) {
+          await input.onSubscribedTicket(ticket)
+        }
+        else if (trigger.channelId === 'github' && ticket.status === 'ready' && !ticket.paused) {
           const decision = await authorization.recheck(ticket.id)
           if (!decision.allowed)
             await authorization.notifyDenied(ticket.id, decision)
@@ -850,30 +854,4 @@ async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow,
   if (input.fresh)
     await triggerRouting.recordEvaluationSkipped(trigger.id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())
   return { status: 'skipped', reason: requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', created: 0 }
-}
-
-/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
-async function deliveryTargetSuffix(row: InboxRow): Promise<string> {
-  const thread = row.threadId
-    ? await db.thread.findById(row.threadId)
-    : (row.triggerId ? await db.trigger.findById(row.triggerId).then(trigger => trigger ? db.thread.findById(trigger.threadId) : undefined) : undefined)
-  return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : ''
-}
-
-/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: ThreadRow, target: Resource, ticketProjectId?: string): Promise<{ id: string }> {
-  let project: { id: string } | undefined
-  try {
-    project = await port.projectFor(target, ticketProjectId)
-  }
-  catch (error) {
-    if (!(error instanceof ChannelError) || error.code !== 'unknown_repository')
-      throw error
-  }
-  if (project)
-    return project
-  const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
-  const remoteList = boundRepos.map(repo => repo.remoteUrl).filter(Boolean).join(', ')
-  const scope = port.scope(target)
-  throw new ChannelError('unknown_repository', undefined, undefined, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`)
 }

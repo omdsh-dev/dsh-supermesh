@@ -3770,16 +3770,24 @@ const cases = {
     const thread = await recordThread({ channel: 'github', refId: 'example/completed-thread:1', kind: 'issue', title: 'Completed thread', url: 'https://github.com/example/completed-thread/issues/1', createdAt: now, updatedAt: now, projectId: p.id })
     await db.thread.claim(thread.id, p.id, now)
     const researchId = 'completed-thread-research'
-    await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'done', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, paused: 0, prepareError: null })
+    await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     await db.ticketThread.link(researchId, thread.id, now)
+    const { authorization } = await import('@/service/authorization.ts')
+    await authorization.confirm(researchId)
+    await db.ticket.finish(researchId, 'done', now, now)
     const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
     const ingestor = createGitBinding(githubProvider, github).ingestor
-    // 做完的票保留订阅：人没 @ bot 时那条线保持结束，也不改投主编排。
+    // 做完的票保留订阅：人在原话题继续说话，即使没 @ bot 也恢复这张票。
     await courier.ingest(ingestor, thread, comment(8001, 'hairyf', '就按你这个方向做'), 'comment', baseline, 'comment')
     const approvalTrigger = `${thread.id}:comment:8001`
-    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}:ticket:${researchId}`), undefined, 'a done ticket must not receive the approval')
+    assert.equal((await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}:ticket:${researchId}`))?.ticketId, researchId, 'a human follow-up without a mention must revive the done ticket and reach its manager')
     assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:main`), undefined, 'a done ticket still holds the thread against re-triage')
-    assert.equal((await db.ticket.findById(researchId))?.status, 'done', 'the done ticket must not be revived without a mention')
+    assert.equal((await db.ticket.findById(researchId))?.status, 'queued', 'the done ticket must be revived without a mention')
+    const revivedWorker = (await db.worker.listByTicket(researchId)).at(-1)
+    assert.equal(revivedWorker?.status, 'queued', 'reviving the ticket must queue a worker')
+    assert.equal(revivedWorker?.priority, 'human', 'the human follow-up must queue work at human priority')
+    await db.worker.end(revivedWorker.id, 'stopped', new Date().toISOString())
+    await db.ticket.finish(researchId, 'done', now, now)
     // 做完的票不占话题：调研结论获批后，主编排可以在同一条话题上开实施票。
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const created = await runtime.ctx.tools.execute({
@@ -3797,10 +3805,11 @@ const cases = {
     // 新票跟着之后，同一条话题上的话回到项目编排，并挂在这张票上。
     await courier.ingest(ingestor, thread, comment(8002, 'hairyf', '开始吧'), 'comment', baseline, 'comment')
     assert.equal((await db.inbox.findById(`${thread.id}:comment:8002:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId, 'the live ticket must take the thread')
-    // 人 @ bot 时只唤醒当前那张票：更早的调研票保持结束，不会被一起拉起来。
+    // 已有活票且没有明确指向旧票时只跟进活票，更早的调研票保持结束。
     await courier.ingest(ingestor, thread, comment(8003, 'hairyf', '@hairyfbot 继续'), 'comment', baseline, 'comment')
     assert.equal((await db.ticket.findById(researchId))?.status, 'done', 'an older done ticket must stay finished')
-    assert.deepEqual(await db.worker.listByTicket(researchId), [], 'an older done ticket must not queue a worker')
+    assert.deepEqual((await db.worker.listByTicket(researchId)).filter(row => row.status !== 'ended'), [], 'an older done ticket must not queue another worker')
+    assert.equal((await db.worker.listByTicket(researchId)).length, 1, 'the revived run history stays attached to its original worker record')
     assert.equal((await db.inbox.findById(`${thread.id}:comment:8003:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId)
     // 同一话题允许继续新建独立工单。
     const parallel = await runtime.ctx.tools.execute({
