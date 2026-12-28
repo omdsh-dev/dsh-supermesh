@@ -5,6 +5,7 @@ import { createGitBinding, github, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
+import { deleteProjectRows } from './__setup__/delete-project'
 
 const suffix = randomUUID().slice(0, 8)
 const repository = `owner/reingest-${suffix}`
@@ -38,6 +39,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await deleteProjectRows([projectId])
+  await db.deleteFrom('repository').where('id', '=', `repo-${suffix}`).execute()
+  await db.deleteFrom('channel_account').where('id', '=', `github:${bot}`).execute()
   await db.deleteFrom('source_admin').where('id', '=', `github:${admin}`).execute()
 })
 

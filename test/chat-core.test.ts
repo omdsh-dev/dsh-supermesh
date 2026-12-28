@@ -72,6 +72,7 @@ import { authorization } from '@/service/authorization'
 import { chat } from '@/service/chat'
 import { setting } from '@/service/setting'
 import { storage } from '@/storage'
+import { deleteProjectRows } from './__setup__/delete-project'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const suffix = randomUUID().slice(0, 8)
@@ -2252,6 +2253,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         await storage.removeItem('chat-config:qq.json')
       else
         await storage.setItem('chat-config:qq.json', prevQqConfig)
+      await deleteProjectRows([projectId])
     }
   })
 
@@ -2356,6 +2358,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         await storage.removeItem('chat-config:feishu.json')
       else
         await storage.setItem('chat-config:feishu.json', prevConfig)
+      await deleteProjectRows([projectId])
     }
   })
 
@@ -2482,6 +2485,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         await storage.removeItem('chat-config:feishu.json')
       else
         await storage.setItem('chat-config:feishu.json', prevConfig)
+      await deleteProjectRows([projectId])
     }
   })
 

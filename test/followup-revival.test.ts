@@ -1,11 +1,12 @@
 import type { ChannelId } from '@/channel/_shared/types'
 import type { ThreadRow } from '@/service/courier.types'
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createGitBinding, github, githubProvider, gitlab, gitlabProvider } from '@/channel/git'
 import { db } from '@/database'
 import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
+import { deleteProjectRows } from './__setup__/delete-project'
 
 const at = '2026-12-20T10:00:00.000Z'
 const endedAt = '2026-12-20T09:30:00.000Z'
@@ -15,6 +16,20 @@ const gitlabIngestor = createGitBinding(gitlabProvider, gitlab).ingestor
 
 let rowId = 900_000
 let caseId = 0
+const projectIds = new Set<string>()
+const accountIds = new Set<string>()
+const adminIds = new Set<string>()
+
+afterEach(async () => {
+  await deleteProjectRows([...projectIds])
+  projectIds.clear()
+  if (accountIds.size)
+    await db.deleteFrom('channel_account').where('id', 'in', [...accountIds]).execute()
+  accountIds.clear()
+  if (adminIds.size)
+    await db.deleteFrom('source_admin').where('id', 'in', [...adminIds]).execute()
+  adminIds.clear()
+})
 
 function nextId(): number {
   rowId += 1
@@ -27,6 +42,9 @@ async function setupGit(channelId: 'github' | 'gitlab') {
   const admin = `revival-admin-${tag}`
   const projectId = `project-${tag}`
   const repository = `owner/${tag}`
+  projectIds.add(projectId)
+  accountIds.add(`${channelId}:${bot}`)
+  adminIds.add(`${channelId}:${admin}`)
   await db.insertInto('channel').values({ id: channelId, name: channelId === 'github' ? 'GitHub' : 'GitLab', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('channel_account').values({ id: `${channelId}:${bot}`, channelId, role: 'bot', name: bot, avatar: null, status: 'online', createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('source_admin').values({ id: `${channelId}:${admin}`, channelId, identity: admin.toLowerCase(), name: admin, enabled: 1, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
