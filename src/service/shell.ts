@@ -96,8 +96,14 @@ export const shell = defineService({
     }
     try {
       disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
-        if (!SHELL_TOOL_NAMES.has(name) || !agent || !session.roleOf(agent))
+        if (!SHELL_TOOL_NAMES.has(name) || !agent)
           return
+        const role = session.roleOf(agent)
+        if (!role) {
+          if (session.isWorkerHint(agent))
+            return 'Supermesh Worker 身份或角色环境尚未恢复；已拒绝执行 Shell 及发布/账号操作，请重新加载插件或重启宿主。'
+          return
+        }
         if (host)
           return 'Supermesh 机器人身份只在本机 Shell 可用。'
         if (name === 'run_code')

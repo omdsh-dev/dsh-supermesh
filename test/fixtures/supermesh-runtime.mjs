@@ -60,6 +60,7 @@ const titleCases = new Set(['workerSessionTitle', 'workerTitleWorktree'])
 const worktreeCases = new Set([
   'pluginStartup',
   'workerSkillAccess',
+  'workerRoleReload',
   'mainReadOnlyTools',
   'workerDispatchWorktree',
   'workerCheckoutMode',
@@ -95,7 +96,7 @@ const worktreeCases = new Set([
 const skillCases = new Set(['roleSkills', 'pluginStartup'])
 let runtime
 
-async function start({ pluginStartup = caseName === 'pluginStartup' || caseName === 'workerSkillAccess', hold = false, legacyInjection = false, resumeBeforePlugin } = {}) {
+async function start({ pluginStartup = ['pluginStartup', 'workerSkillAccess', 'workerRoleReload'].includes(caseName), hold = false, legacyInjection = false, resumeBeforePlugin } = {}) {
   const ctx = new Context()
   const loader = new Loader(ctx, { baseUrl: pathToFileURL(`${process.env.DSH_INSTALL_DIR}/`).href })
   const webServer = new WebServer(ctx, { host: '127.0.0.1', port: 0 })
@@ -128,7 +129,7 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
       return next()
     if (titleCases.has(caseName))
       return next()
-    if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
+    if (['pluginStartup', 'workerSkillAccess', 'workerRoleReload', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
       const step = await next()
       if (step.kind === 'reject')
         return step
@@ -192,7 +193,8 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-client-file-upload', {}],
     ['dsh-agent-preset-registry', { default: 'standard' }],
     ['dsh-api-session-controller', {}],
-    ...caseName === 'shell' || caseName === 'resultHumanMerge' ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
+    ...['shell', 'resultHumanMerge'].includes(caseName) ? [['dsh-working-directory', {}], [`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
+    ...caseName === 'workerRoleReload' ? [[`dsh-${dialect}-local`, {}], [`dsh-tool-${dialect}`, {}]] : [],
     ...caseName === 'niubWorkerShell' || caseName === 'runCodeWorkerShell'
       ? [
           ['dsh-working-directory', {}],
@@ -252,13 +254,19 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
       }
       const wake = hold ? holdPreStep() : null
       const entry = await import('@/index.ts')
-      const plugin = ctx.plugin(legacyInjection ? { apply: entry.apply, inject: entry.inject.filter(name => name !== 'workingDirectory') } : entry)
+      let plugin = ctx.plugin(legacyInjection ? { apply: entry.apply, inject: entry.inject.filter(name => name !== 'workingDirectory') } : entry)
       await plugin.await()
       assert.equal(plugin.state, 2, 'Supermesh must activate alongside the host filesystem provider')
       return {
         ctx,
         proposals,
         wake,
+        async reload() {
+          await plugin.dispose()
+          plugin = ctx.plugin(entry)
+          await plugin.await()
+          assert.equal(plugin.state, 2, 'Supermesh must reactivate in the same Host process')
+        },
         async close() {
           wake?.release()
           await plugin.dispose()
@@ -4001,6 +4009,103 @@ const cases = {
     assert.ok('agent' in resumed)
     await check(resumed.agent, false)
     await checkInvocation(resumed.agent, false, 'resumed')
+  },
+  async workerRoleReload() {
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const fixture = await prepareWorkerRoleShell('role-reload')
+    const { shell } = await import('@/service/shell.ts')
+    await shell.refresh()
+    const ticketId = 'role-reload-ticket'
+    await db.ticket.create({ id: ticketId, projectId: fixture.projectId, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    await db.ticket.setPaused(ticketId, true, now)
+    const worker = { id: crypto.randomUUID() }
+    await db.insertInto('worker').values({
+      id: worker.id,
+      ticketId,
+      status: 'queued',
+      priority: 'background',
+      createdAt: now,
+      startedAt: null,
+      endedAt: null,
+      title: ticketId,
+      endedReason: null,
+      workspaceDir: null,
+      directCheckout: 0,
+      reportState: null,
+      report: null,
+      reportAt: null,
+      backgroundUntil: null,
+      recoveryNote: null,
+      retryAttempts: 0,
+      retryAt: null,
+    }).execute()
+    await session.create('worker', { sessionId: worker.id, ticketId, projectId: fixture.projectId, directory: fixture.linked })
+    const agent = await session.activate(worker.id)
+    const { assembleContextFor } = await import('@deepseek-ai/dsh-agent')
+    const callShell = async (command) => {
+      const batch = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `role-reload-${Math.random()}`, name: dialect, arguments: JSON.stringify({ command, description: 'Verify reloaded Worker role runtime', workdir: fixture.linked }) }],
+        signal: AbortSignal.timeout(30000),
+        agent,
+      })
+      return batch.results[0].result
+    }
+    const run = async (command) => {
+      const result = await callShell(command)
+      assert.equal(result.isError, false, JSON.stringify(result.error ?? result))
+      return { code: result.value.exitCode, output: result.value.stdout.text, error: result.value.stderr.text }
+    }
+    const check = async (stage) => {
+      assert.equal(session.roleOf(agent), 'worker', `${stage}: worker role must be recovered from persisted binding`)
+      const assembly = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
+      assert.equal(assembly.sections.filter(section => section.name === 'supermesh:worker').length, 1, `${stage}: worker prompt must be installed once`)
+      const prompt = assembly.sections.find(section => section.name === 'supermesh:worker')
+      assert.ok(prompt?.text.length > 0, `${stage}: worker prompt must not be empty`)
+      const tools = new Set(assembly.tools.map(tool => tool.name))
+      for (const name of ['read_channel', 'hand_back_trigger', 'report', 'ask'])
+        assert.equal(assembly.tools.filter(tool => tool.name === name).length, 1, `${stage}: worker tool ${name} must be installed once`)
+      assert.ok(tools.has('read_channel') && tools.has('hand_back_trigger') && tools.has('report') && tools.has('ask'), `${stage}: four worker tools must exist`)
+      assert.ok(assembly.contexts.some(item => item.name === 'supermesh:chat-environment' && item.text.length > 0), `${stage}: chat environment context must be installed`)
+      assert.equal(runtime.ctx.shellEnv.collect({ agent }).DSH_SUPERMESH_ROLE, 'worker', `${stage}: role marker must be collected`)
+      const skills = await runtime.ctx.sessionSkillCatalog.list({ sessionId: agent.id }, AbortSignal.timeout(15000))
+      assert.equal(skills.skills.filter(item => item.name === 'create-pr').length, 1, `${stage}: worker skill must be installed once`)
+      const which = await run(dialect === 'pwsh' ? '(Get-Command gh).Source' : 'command -v gh')
+      assert.equal(which.code, 0, `${stage}: gh must resolve from the role PATH: ${JSON.stringify(which)}`)
+      assert.match(which.output.replaceAll('\\', '/'), /role-cli\/bin\/gh(?:\.cmd)?/i)
+      const token = await run('gh auth token')
+      assert.equal(token.code, 0, `${stage}: gh auth token must succeed: ${JSON.stringify(token)}`)
+      assert.equal(token.output.trim(), fixture.botToken, `${stage}: gh must use the isolated bot credential`)
+      assert.equal(token.output.includes(fixture.personalToken), false)
+      const identity = await run('git config user.name && git config user.email')
+      assert.equal(identity.code, 0, `${stage}: git identity must resolve: ${JSON.stringify(identity)}`)
+      assert.equal(identity.output.includes(fixture.metadata.commitName), true)
+      assert.equal(identity.output.includes(fixture.metadata.commitEmail), true)
+      return assembly
+    }
+    await check('initial')
+    await runtime.reload()
+    await check('reloaded')
+    await runtime.reload()
+    await check('reloaded-again')
+    await db.ticket.save(ticketId, { status: 'cancelled', updatedAt: new Date().toISOString() })
+    await session.send(worker.id, '继续核实', 'queue', 'owner-role-reload-check')
+    await agent.whenIdle()
+    const notice = agent.session.snapshotEvents().filter(event => event.type === 'user/message').at(-1)
+    assert.equal(notice?.data.source.kind, 'supermesh-worker', 'reloaded pre-step must reject an owner prompt on a terminal ticket')
+    assert.match(notice.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), /已取消/)
+    await db.deleteFrom('worker').where('id', '=', worker.id).execute()
+    await runtime.reload()
+    assert.equal(session.roleOf(agent), null, 'deleted worker binding must no longer be reported as a confirmed role')
+    for (const command of [
+      'git push origin dsh/shell-test',
+      'gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test',
+      'gh api user',
+    ]) {
+      const result = await callShell(command)
+      assert.equal(result.isError, true, `missing worker role must block publishing: ${command}`)
+      assert.match(result.error.message, /Worker 身份|角色环境/)
+      assert.equal(JSON.stringify(result).includes(fixture.personalToken), false)
+    }
   },
   async workerSkillAccess() {
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
