@@ -1,0 +1,101 @@
+{
+  "arm": "after",
+  "capturedAt": "2026-12-28T04:37:50.092Z",
+  "dshVersion": "0.3.0-rc.4",
+  "pluginSnapshot": "da1a1d7 (main after #275)",
+  "inputs": {
+    "project": {
+      "id": "proj_orbit_evidence",
+      "name": "Orbit Gateway"
+    },
+    "repository": {
+      "id": "repo_orbit_evidence",
+      "name": "Orbit Gateway",
+      "slug": "orbit-gateway",
+      "workspaceIdSeeded": null,
+      "workspaceIdFinal": "b7e19503-1652-4e2d-b719-577d96ed2a68",
+      "directory": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway"
+    },
+    "ticket": {
+      "id": "T-901",
+      "title": "订单事件重试",
+      "status": "running",
+      "workspaceDir": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway\\.agents\\worktrees\\dsh\\task-d6b560"
+    },
+    "worker": {
+      "id": "4f020878-aa7e-4ab6-936e-aaec55e61a3a",
+      "status": "ended",
+      "startedAt": "2026-12-28T04:36:54.214Z",
+      "endedAt": "2026-12-28T04:36:54.295Z",
+      "endedReason": "failed",
+      "title": "订单事件重试",
+      "workspaceDir": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway\\.agents\\worktrees\\dsh\\task-d6b560"
+    },
+    "ticketRepository": {
+      "worktreePath": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway\\.agents\\worktrees\\dsh\\task-d6b560",
+      "branch": "dsh/task-d6b560",
+      "status": "pending"
+    }
+  },
+  "sidebarMembership": [
+    {
+      "id": "6ba9ce44-1067-4974-b295-b24ea1b3fbc8",
+      "title": "代理工作区",
+      "path": "$DSH_HOME\\.supermesh\\workspace",
+      "sessionIds": [
+        "session-2fa108a0-14d2-49a6-b099-3e1fbe9e744c",
+        "25fe2323-3f99-41b9-99b9-6361d2cda113"
+      ],
+      "containsWorker": false
+    },
+    {
+      "id": "b7e19503-1652-4e2d-b719-577d96ed2a68",
+      "title": "Orbit Gateway",
+      "path": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway",
+      "sessionIds": [
+        "4f020878-aa7e-4ab6-936e-aaec55e61a3a"
+      ],
+      "containsWorker": true
+    }
+  ],
+  "workerSession": {
+    "file": "$DSH_HOME\\sessions\\--G-Projects-dsh-supermesh-.agents-worktrees-dsh-verify-t144-audit-and-workspace-screenshots-.temp-evidence-fixtures-after-orbit-gateway--\\4f020878-aa7e-4ab6-936e-aaec55e61a3a\\session.v4.jsonl.zstd",
+    "headerCwd": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway",
+    "headerId": "4f020878-aa7e-4ab6-936e-aaec55e61a3a",
+    "eventTypes": [
+      "session",
+      "permission/preset",
+      "sandbox/mode",
+      "approval/policy",
+      "model/selection",
+      "workspace-root/change",
+      "agent/inbox/spliced",
+      "plugin:worktree/created",
+      "plugin:timeline/import",
+      "plugin:timeline/import-ready",
+      "turn/start",
+      "step/start",
+      "system/message",
+      "user/message",
+      "request/header",
+      "request/context",
+      "session/title",
+      "session/title-llm-request",
+      "assistant/attempt",
+      "step/end",
+      "turn/end"
+    ]
+  },
+  "checks": {
+    "workerSessionArchived": false,
+    "workerOwnedBy": [
+      "Orbit Gateway"
+    ],
+    "afterFixExpectation": "worker owned by Orbit Gateway project workspace",
+    "beforeFixExpectation": "worker owned by generic 代理工作区"
+  },
+  "worktreeOnDisk": {
+    "repoLocalOfficialPool": true,
+    "legacyTicketDir": false
+  }
+}

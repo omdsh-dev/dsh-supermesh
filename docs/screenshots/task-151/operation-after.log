@@ -1,0 +1,5 @@
+$ dsh --profile supermesh-evidence --from-default-profile web --dump-config -> 0
+$ dsh plugin --profile supermesh-evidence add --ignore-scripts link:$REPO -> 0
+seed: {"seeded":true,"home":"$REPO\\.temp\\evidence\\home-after","repoDir":"$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway","projectId":"proj_orbit_evidence","repoId":"repo_orbit_evidence","ticketId":"T-901","workerId":"4f020878-aa7e-4ab6-936e-aaec55e61a3a"}
+started host pid=9796 port=49392
+dispatched worker startedAt=2026-12-28T04:36:54.214Z workspaceDir=$REPO\.temp\evidence\fixtures-after\orbit-gateway\.agents\worktrees\dsh\task-d6b560

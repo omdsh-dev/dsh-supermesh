@@ -4,16 +4,16 @@
 
 ## 多仓派工、Timeline 追踪与收尾
 
-- **统一工单工作区派工**：调用 `dispatch_worker` 为工单拉起单 Worker，人工触发或人工跟进的任务优先派工，槽位满时自动排队。使用独立工作树时必须传 `branch`，值用描述改动的英文短语，系统统一加 `dsh/` 前缀（不要带 `dsh/` 前缀或任务号）。系统按官方协议在本次参与的各仓库根目录 `.agents/worktrees/<branch>` 下建立独立 worktree（分支 `dsh/<英文短语>`），Worker 工作目录默认指向首个仓库的 worktree，其余仓库路径由派工提示逐条列出，使单 Worker 可无缝完成单仓或跨仓协同；工单结束后由官方归档清理与安全补偿自动回收工作树。
+- **统一工单工作区派工**：调用 `dispatch_worker` 为工单拉起单 Worker，人工触发或人工跟进的任务优先派工，槽位满时自动排队。使用独立工作树时必须传 `branch`，值用描述改动的英文短语，系统统一加 `dsh/` 前缀（不要带 `dsh/` 前缀或任务号）。系统为本次参与的各仓库分别创建本票独立 worktree，Worker 工作目录默认指向首个仓库的 worktree，其余仓库路径与分支由派工提示逐条列出；工单归档时系统自动回收工作树，有未提交改动的工作树保留为证据。
 - **建树前基线核对**：对有远端的参与仓库先在原仓库目录 `git fetch`，落后时仅用 `git merge --ff-only` 快进本地默认分支；绝不 reset / checkout / stash 未提交改动，不碰在途 worktree 与已有 PR。本地无远端仓或拉取失败时照常派工，仅在必要时通过 `report` 记录「基线未核对：<原因>」。仅在发布版本或用户明确要求直推当前分支时使用 `worktree: false`。
 - **DSH Timeline 追踪进度**：派工启动时系统自动向 Worker 会话导入初始分仓任务树；执行过程中直接通过 Timeline 任务树进度、IntervalReport 与标注掌握实时状态，不再要求 Worker 用 progress 刷收件箱。
 - **5 态工单流转与双交付模式（`code` vs `task`）**：
   - Worker 仅在阶段收口时用 `report` 上报 `ready | failed | dropped`。若 `task` 工单中途确认需要修改代码并走合入，可调用 `set_ticket_delivery_mode` 将其升级为 `code`。
   - **`code` 模式（`queued → running → ready → done`）**：Worker 报 `ready` 后进入 `ready`，系统自动生成交付预览与「完成交付卡片」（含 PR 合入 / 本地合入 / 打回修改 / 放弃按钮，0 改动参考仓自动免合入）；**无需再向聊天渠道补发重复的纯文本报喜消息**。
     - **已连渠道的远端仓（GitHub / GitLab）**：确认 Worker 已推送分支并创建 PR/MR，人类点合入后系统直接合入 PR。
-    - **本地仓或无渠道远端仓**：确认改动已在对应 `<repoSlug>` 分支干净提交并通过自检，人类同意后系统本地直接合入目标分支（克隆仓有凭据时同步推送）。
+    - **本地仓或无渠道远端仓**：确认改动已在对应仓库的本票分支干净提交并通过自检，人类同意后系统本地直接合入目标分支（克隆仓有凭据时同步推送）。
     - 多仓工单全部参与仓库收口后工单自动流转 `done`。
-  - **`task` 模式（`queued → running → done`，覆盖 OPS/运维/调研/评审/triage）**：挂仓仅作工作区与只读参考，不走代码合入；Worker 报 `ready` 后系统自动推送结果卡片与交付图、直接流转 `done` 并回收 worktree，不占待办队列；人类随时可点击打回或回复继续处理一键复活。
+  - **`task` 模式（`queued → running → done`，覆盖 OPS/运维/调研/评审/triage）**：挂仓仅作只读参考，不走代码合入；Worker 报 `ready` 后系统自动推送结果卡片与交付图、直接流转 `done` 并回收 worktree，不占待办队列；人类随时可点击打回或回复继续处理一键复活。
   - **无代码直接结案与归档**：若排查确认无需改代码即可结案（如问题已在目标分支修复、纯结论明确且无未关闭 PR / 活跃 Worker），调用 `close_ticket` 写明结论摘要直接收口为 `done`（自动清 worktree、归档已结束 Worker 并推送结果通知），不必强起 Worker 或留在 `running`。非 PR / 阶段完成的已结束 Worker 会话可用 `archive_worker` 手动归档以清理侧栏（保留工单、汇报与分支记录）。
   - `failed`：评估卡点决定重试或上报；`dropped`：自动归入 `cancelled` 并记录原因，不再派工。取消只能由人决定或由 Worker 明确判 `dropped`，做不了报 `failed`。
   - 跨工单关联用 `link_ticket` 记录（`depends` 前置依赖 / `relates` 相关，支持同项目或跨项目工单）；仅为展示补充关联上下文用 `link_context_thread` / `unlink_context_thread`（不投递、不替代来源订阅或票间关联）。

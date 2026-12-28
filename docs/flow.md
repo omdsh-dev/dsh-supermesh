@@ -1,6 +1,6 @@
 # 跨代理流程
 
-Supermesh 通过前台接待、主编排、项目编排与执行会话四层协作，以「项目 → 多仓库 → 5 态工单 → 共享工作区单 Worker → 双模交付」闭环完成研发与协作任务。数据模型以 `prisma/schema/` 为准；角色边界见 [Supermesh 代理](agents.md)。
+Supermesh 通过前台接待、主编排、项目编排与执行会话四层协作，以「项目 → 多仓库 → 5 态工单 → 工单隔离工作区单 Worker → 双模交付」闭环完成研发与协作任务。数据模型以 `prisma/schema/` 为准；角色边界见 [Supermesh 代理](agents.md)。
 
 ## 全景
 
@@ -66,11 +66,11 @@ stateDiagram-v2
 ## 统一多仓工作区与双模合入
 
 - **项目与仓库模型**：1 个 `Project` 绑定 1..N 个 `Repository`，每个仓库具备项目内唯一 `slug`、`directory`、可选 `remoteUrl` / `defaultBranch` 与来源类型 `sourceKind`（`local | clone | init`）。主编排新增、克隆或初始化仓库前必须先经 `ask_user` 获得人类确认，且受敏感路径护栏保护。
-- **工单工作区**：系统通过官方 `ctx.worktrees` 服务为每个参与仓库（`TicketRepository`）在仓库根目录 `.agents/worktrees/<branch>` 创建独立 worktree（分支 `dsh/<英文短语>`，按工单标题生成，无可用 ASCII 时用任务号摘要兜底），创建记录写入 Worker 会话日志以接入官方归档清理；Worker 工作目录指向首个仓库 worktree，其余仓库路径写入派工提示。
+- **工单工作区**：系统通过官方 `ctx.worktrees` 服务为每个参与仓库（`TicketRepository`）在仓库根目录 `.agents/worktrees/<branch>` 创建本票独立 worktree（分支 `dsh/<英文短语>`），记录接入官方归档清理；Worker 工作目录指向首个仓库 worktree，其余仓库路径写入派工提示，有未提交改动或仍被引用的工作树保留为证据。
 - **仓库级状态（`TicketRepository.status`）**：`pending | ready | merged | closed | rejected`。
 - **双模交付与合入**：
   - **远端仓（GitHub / GitLab）**：Worker 推本票分支并开 PR/MR，在 `report` 绑定真实 `changeRequest` / `pullRequests`（单票可跟踪多条 PR/MR）；Web 结果页 `/result/:id` 同时呈现 PR/CI 状态与本地 Diff，支持一键合入 PR 或仅验收；Git 渠道维持原样评论通知。
-  - **本地仓（无 `remoteUrl`）**：Worker 在 `<repo.slug>` 的工单分支上做出干净提交并验证后直接报 `ready`；Web 结果页实时展示相对 `baseBranch` 的 Diff（文件列表、增删行数、patch），支持人类一键本地 `merge` 或 `squash` 合入目标分支。若发生冲突，系统自动中止合入、返回冲突文件列表并支持一键「交回 Worker 解冲突」；合入成功后自动清理 worktree。
+  - **本地仓（无 `remoteUrl`）**：Worker 在对应仓库 worktree 的本票分支上做出干净提交并验证后直接报 `ready`；Web 结果页实时展示相对 `baseBranch` 的 Diff（文件列表、增删行数、patch），支持人类一键本地 `merge` 或 `squash` 合入目标分支。若发生冲突，系统自动中止合入、返回冲突文件列表并支持一键「交回 Worker 解冲突」；合入成功后自动清理 worktree。
   - **多仓收口与打回**：多仓工单支持单仓独立操作或一键全部合入，所有参与仓库收口后工单自动流转 `done`；任意仓库支持「打回修改」，将人类反馈续推原 Worker 在原分支继续修复。
 
 ## DSH Timeline 深度结合
