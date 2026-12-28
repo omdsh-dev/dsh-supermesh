@@ -7,7 +7,7 @@ import type { DB, WorkerPriority } from '@/database/types'
 import type { TransientFailure } from '@/utils/worker-retry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { access, realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -17,7 +17,6 @@ import { isBotChannelId } from '@/channel/bot'
 import { finalizeFeishuProgressCard, startFeishuProgressCard } from '@/channel/chat/progress-card'
 import { isChatChannelId } from '@/channel/chat/registry'
 import { notifyTicketReady } from '@/channel/chat/result-card'
-import { ticketWorkspaceDir } from '@/config/paths'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { singlet } from '@/runtime/singlet'
@@ -197,6 +196,8 @@ const archiveEndedWorkers = singlet(
         })
         if (archived)
           ctx.logger.info('supermesh: reclaimed worker session ticket=%s session=%s at=%s', ticketId, current.id, new Date().toISOString())
+        if (finished)
+          await worktree.waitForCleanup(current.id).catch(() => undefined)
       }
     }
     if (finished) {
@@ -204,7 +205,7 @@ const archiveEndedWorkers = singlet(
       await worktree.cleanupTicketWorkspace(ticketId, repos).catch(() => undefined)
       const now = new Date().toISOString()
       for (const repo of repos) {
-        if (repo.worktreePath)
+        if (repo.worktreePath && !(await access(repo.worktreePath).then(() => true, () => false)))
           await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now).catch(() => undefined)
       }
     }
@@ -328,7 +329,7 @@ async function dispatchRetry(worker: Selectable<DB['worker']>, ticket: Selectabl
           baseBranch: repo.baseBranch,
           worktreePath: repo.worktreePath,
         })),
-        { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
+        { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title, agent },
       )
       targetDir = prepared.workspaceDir
       for (const entry of prepared.entries) {
@@ -429,8 +430,8 @@ export const worker = defineService({
     const direct = current.directCheckout === 1
     const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
     const expectedDir = direct
-      ? (current.workspaceDir || ticket.workspaceDir || ticketWorkspaceDir(ticket.id))
-      : (ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id))
+      ? (current.workspaceDir || ticket.workspaceDir || attached[0]?.directory || '')
+      : (ticket.workspaceDir || current.workspaceDir || attached.find(repo => repo.worktreePath)?.worktreePath || attached[0]?.directory || '')
     const activeDir = ctx.workingDirectory.get(agent.session)
     if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || !samePath(activeDir, expectedDir))
       return { allowed: false, notice: owner ? `工单 ${ticket.id} 的执行会话状态已变化，不能继续执行；请让项目编排重新派工后再试。` : undefined }
@@ -583,6 +584,23 @@ export const worker = defineService({
         const direct = workerRow.directCheckout === 1
         if (direct && await db.worker.projectCheckoutBusy(project.id, workerRow.id))
           continue
+        const existingIdentity = await session.resolve(workerRow.id)
+        if (existingIdentity) {
+          const targetWorkspace = await session.resolveWorkerWorkspace(ticket.id, project.id)
+          const headerCwd = (await session.history(workerRow.id)).session.cwd
+          const canonicalHeader = headerCwd ? await realpath(headerCwd).catch(() => headerCwd) : ''
+          if (!canonicalHeader || !samePath(canonicalHeader, targetWorkspace.path)) {
+            const rotatedAt = new Date().toISOString()
+            await db.worker.end(workerRow.id, 'stopped', rotatedAt)
+            const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.directCheckout === 1, true, priority).catch(() => undefined)
+            if (replacement && !rotated.has(ticket.id)) {
+              rotated.add(ticket.id)
+              queueable.set(replacement.id, replacement)
+            }
+            getServerContext<Context>(server).logger.info('supermesh: rotated worker %s with non-project cwd %s for ticket %s', workerRow.id, headerCwd ?? '', ticket.id)
+            continue
+          }
+        }
         let started = false
         let createdSession = false
         try {
@@ -603,29 +621,45 @@ export const worker = defineService({
           }
           const prepAt = new Date().toISOString()
           await db.ticket.start(ticket.id, prepAt, prepAt)
+          const repoInputs = attached.map(repo => ({
+            repositoryId: repo.repositoryId,
+            directory: repo.directory,
+            slug: repo.repositorySlug,
+            defaultBranch: repo.defaultBranch,
+            branch: repo.branch,
+            baseBranch: repo.baseBranch,
+            worktreePath: repo.worktreePath,
+          }))
+          const preferredBranch = attached.find(repo => repo.branch)?.branch?.trim() || undefined
+          const directDirectory = attached[0]?.directory ?? ''
+          if (direct && !directDirectory)
+            throw new Error('repository_required')
           let targetDir: string
+          if (!direct)
+            await worktree.assertPreparable(ticket.id, repoInputs, { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title })
+          const existing = await session.resolve(workerRow.id)
+          if (!existing) {
+            if (session.isArchived(workerRow.id))
+              throw new Error('session_identity_conflict')
+            await session.create('worker', {
+              sessionId: workerRow.id,
+              ticketId: ticket.id,
+              projectId: project.id,
+              ...(direct ? { directory: directDirectory } : {}),
+              title: workerRow.title ?? ticket.title,
+            })
+            createdSession = true
+            if (stopped)
+              throw new Error('worker_stopped')
+          }
+          const agent = await session.activate(workerRow.id)
           if (direct) {
-            targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id)
-            if (!attached[0]?.directory)
-              await mkdir(targetDir, { recursive: true })
+            targetDir = directDirectory
             await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt)
             await db.worker.setWorkspaceDir(workerRow.id, targetDir)
           }
           else {
-            const preferredBranch = attached.find(repo => repo.branch)?.branch?.trim() || undefined
-            const prepared = await worktree.prepareTicketWorkspace(
-              ticket.id,
-              attached.map(repo => ({
-                repositoryId: repo.repositoryId,
-                directory: repo.directory,
-                slug: repo.repositorySlug,
-                defaultBranch: repo.defaultBranch,
-                branch: repo.branch,
-                baseBranch: repo.baseBranch,
-                worktreePath: repo.worktreePath,
-              })),
-              { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
-            )
+            const prepared = await worktree.prepareTicketWorkspace(ticket.id, repoInputs, { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title, agent, enterReused: createdSession })
             targetDir = prepared.workspaceDir
             await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, prepAt)
             await db.worker.setWorkspaceDir(workerRow.id, prepared.workspaceDir)
@@ -637,25 +671,6 @@ export const worker = defineService({
               }, prepAt)
             }
           }
-          if (stopped)
-            throw new Error('worker_stopped')
-
-          const existing = await session.resolve(workerRow.id)
-          if (!existing) {
-            if (session.isArchived(workerRow.id))
-              throw new Error('session_identity_conflict')
-            await session.create('worker', {
-              sessionId: workerRow.id,
-              ticketId: ticket.id,
-              projectId: project.id,
-              directory: targetDir,
-              title: workerRow.title ?? ticket.title,
-            })
-            createdSession = true
-            if (stopped)
-              throw new Error('worker_stopped')
-          }
-          const agent = await session.activate(workerRow.id)
           const wd = getServerContext<Context>(server).workingDirectory
           if (wd && !samePath(wd.get(agent.session), targetDir))
             await wd.set(agent, targetDir)
@@ -1032,9 +1047,11 @@ export const worker = defineService({
               baseBranch: repo.baseBranch,
               worktreePath: repo.worktreePath,
             })),
-            { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title },
+            { ...(preferredBranch ? { branch: preferredBranch } : {}), title: ticket.title, agent },
           )
           targetDir = prepared.workspaceDir
+          await db.ticket.setWorkspaceDir(ticket.id, targetDir, new Date().toISOString())
+          await db.worker.setWorkspaceDir(workerRow.id, targetDir)
           for (const entry of prepared.entries) {
             await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
               worktreePath: entry.worktreePath,
@@ -1045,6 +1062,8 @@ export const worker = defineService({
         }
         else if (direct && attached[0]) {
           targetDir = attached[0].directory
+          await db.ticket.setWorkspaceDir(ticket.id, targetDir, new Date().toISOString())
+          await db.worker.setWorkspaceDir(workerRow.id, targetDir)
         }
         const wd = getServerContext<Context>(server).workingDirectory
         if (wd && targetDir && !samePath(wd.get(agent.session), targetDir))
@@ -1096,6 +1115,13 @@ export const worker = defineService({
     }
     for (const ticketId of staleTickets)
       await archiveEndedWorkers(ticketId)
+    for (const ticketId of await worktree.legacyTicketDirectories()) {
+      if (stopped)
+        break
+      const ticket = await db.ticket.findById(ticketId).catch(() => undefined)
+      if (ticket && closed(ticket))
+        await archiveEndedWorkers(ticket.id).catch(() => undefined)
+    }
   }),
   async observe(source: Session, event: SessionEvent): Promise<void> {
     if (!observing || stopped || event.type !== 'turn/end')

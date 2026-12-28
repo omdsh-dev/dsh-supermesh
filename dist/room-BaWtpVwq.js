@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { Model } from "kysely-model";
 import { Migrator } from "kysely/migration";
 import { execFile, spawn } from "node:child_process";
-import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { access as access$1, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { LlmAdapter, LlmError, ReasoningEffortId, ToolCallId, boundContextSummary, createUserMessage, isAgentLoopRequest, joinAssistantStreamText } from "@deepseek-ai/dsh-llm";
 import { getServerContext, getServerOptions } from "dsh-h3/utils";
@@ -21128,52 +21128,6 @@ function worktreeBranch(title, ticketId) {
 	const digest = createHash("sha256").update(ticketId).digest("hex").slice(0, 6);
 	return `dsh/${slug ? `${slug}-${digest}` : `task-${digest}`}`;
 }
-// src/utils/remove-tree.ts
-function isMissing(error) {
-	return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-/**
-* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
-* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
-*/
-async function unlinkAsarFiles(target) {
-	let info;
-	try {
-		info = await lstat(target);
-	} catch (error) {
-		if (isMissing(error)) return;
-		throw error;
-	}
-	if (!info.isDirectory()) {
-		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
-			if (!isMissing(error)) throw error;
-		});
-		return;
-	}
-	let entries;
-	try {
-		entries = await readdir(target, { withFileTypes: true });
-	} catch (error) {
-		if (isMissing(error)) return;
-		throw error;
-	}
-	for (const entry of entries) {
-		const child = join(target, entry.name);
-		if (entry.isDirectory()) await unlinkAsarFiles(child);
-		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
-			if (!isMissing(error)) throw error;
-		});
-	}
-}
-async function removeTree(target) {
-	await unlinkAsarFiles(target);
-	await rm(target, {
-		recursive: true,
-		force: true,
-		maxRetries: 3,
-		retryDelay: 50
-	});
-}
 // src/service/worktree.ts
 const execute$1 = promisify(execFile);
 const repoQueues = /* @__PURE__ */ new Map();
@@ -21197,6 +21151,7 @@ const TRANSIENT_ERROR_PATTERNS = [
 	/unable to create .*\.lock/i,
 	/\b(?:eperm|ebusy|eacces)\b/i
 ];
+const OFFICIAL_POOL = [".agents", "worktrees"];
 let controller$2 = new AbortController();
 const worktree = defineService({
 	start() {
@@ -21281,7 +21236,7 @@ const worktree = defineService({
 				defaultBranch
 			};
 		} finally {
-			await removeTree(temporary).catch(() => void 0);
+			await removeTree$1(temporary).catch(() => void 0);
 		}
 	}),
 	async init(target, defaultBranch = "main", signal) {
@@ -21326,14 +21281,38 @@ const worktree = defineService({
 			defaultBranch: branch
 		};
 	},
+	async assertPreparable(ticketId, repos, options) {
+		for (const repo of repos) {
+			const root = await realpath(repo.directory);
+			const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
+			if (!isSafeWorktreeName(options?.branch?.trim() || repo.branch?.trim() || worktreeBranch(options?.title ?? "", ticketId))) throw new Error("invalid_worktree_name");
+			await git$2(root, [
+				"rev-parse",
+				"--verify",
+				`${await resolveBaseRef$1(root, baseBranch)}^{commit}`
+			]);
+			if (repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0) continue;
+			const ancestor = await existingAncestor(join(root, ...OFFICIAL_POOL));
+			if (ancestor) {
+				const realRoot = await realpath(root);
+				const realAncestor = await realpath(ancestor);
+				if (!samePath$3(realRoot, realAncestor) && !isInside$2(realRoot, realAncestor)) throw new Error("worktree_pool_conflict");
+			}
+		}
+	},
 	async prepareTicketWorkspace(ticketId, repos, options) {
-		const workspaceDir = ticketWorkspaceDir(ticketId);
-		await mkdir(workspaceDir, { recursive: true });
+		if (!repos.length) throw new Error("no_repositories");
 		const entries = [];
 		for (const repo of repos) {
 			controller$2.signal.throwIfAborted();
-			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? "");
+			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? "", options?.agent, options?.enterReused === true);
 			entries.push(prepared);
+		}
+		const legacyRoot = await realpath(ticketWorkspaceDir(ticketId)).catch(() => void 0);
+		const workspaceDir = Boolean(legacyRoot) && entries.every((entry) => isInside$2(legacyRoot, entry.worktreePath)) ? legacyRoot : entries[0].worktreePath;
+		if (options?.agent) {
+			const wd = getServerContext(server).workingDirectory;
+			if (wd && !samePath$3(wd.get(options.agent.session), workspaceDir)) await wd.set(options.agent, workspaceDir, controller$2.signal);
 		}
 		return {
 			workspaceDir,
@@ -21343,25 +21322,39 @@ const worktree = defineService({
 	async removeRepoWorktree(repoDir, worktreePath, options) {
 		const root = await worktreeRoot(repoDir);
 		const actual = resolve(worktreePath);
-		if (!isManagedWorktreePath(root, actual)) return {
+		if (!await pathExists(actual)) return {
 			path: null,
-			missing: !await pathExists(actual)
+			missing: true
 		};
-		return serializeRepo(root || actual, async () => {
-			const entry = root && !samePath$3(root, actual) ? await worktreeEntry(root, actual).catch(() => void 0) : void 0;
-			if (entry && entry.some((field) => field === "locked" || field.startsWith("locked "))) return {
+		const entryStat = await lstat(actual).catch(() => void 0);
+		if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isDirectory()) return {
+			path: null,
+			missing: false
+		};
+		const realActual = await realpath(actual).catch(() => void 0);
+		if (!realActual || !await isManagedExistingWorktree(root, realActual)) return {
+			path: null,
+			missing: false
+		};
+		return serializeRepo(root || realActual, async () => {
+			const registration = root && !samePath$3(root, realActual) ? await worktreeEntry(root, realActual).catch(() => void 0) : void 0;
+			if (registration && registration.some((field) => field === "locked" || field.startsWith("locked "))) return {
 				path: null,
 				missing: false
 			};
 			if (root) {
-				await git$2(root, [
+				let removed = false;
+				if (registration) removed = await git$2(root, [
 					"worktree",
 					"remove",
-					"--force",
-					actual
-				]).catch(async () => {
-					await removeTree(actual).catch(() => void 0);
-				});
+					"--",
+					realActual
+				]).then(() => true, () => false);
+				if (!removed) removed = await removeEmptyDirectoryTree(realActual);
+				if (!removed) return {
+					path: null,
+					missing: false
+				};
 				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
 				if (options?.deleteBranch?.trim()) {
 					const branch = options.deleteBranch.trim();
@@ -21371,31 +21364,71 @@ const worktree = defineService({
 						branch
 					]).catch(() => void 0);
 				}
-			} else await removeTree(actual).catch(() => void 0);
+				return {
+					path: realActual,
+					missing: !registration
+				};
+			}
 			return {
-				path: await pathExists(actual) ? null : actual,
-				missing: !entry
+				path: await removeEmptyDirectoryTree(realActual) ? realActual : null,
+				missing: false
 			};
 		});
 	},
 	async cleanupTicketWorkspace(ticketId, repos = []) {
+		const ctx = serverContext();
+		const candidates = [];
+		const seen = /* @__PURE__ */ new Set();
+		const addCandidate = (directory, path) => {
+			if (!path) return;
+			const resolved = resolve(path);
+			const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+			if (seen.has(key)) return;
+			seen.add(key);
+			candidates.push({
+				directory,
+				path: resolved
+			});
+		};
 		for (const repo of repos) {
-			if (!repo.worktreePath) continue;
-			await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => void 0);
+			addCandidate(repo.directory, repo.worktreePath);
+			const slug = repo.repositorySlug ?? repo.slug;
+			if (slug) try {
+				addCandidate(repo.directory, ticketRepoWorktreeDir(ticketId, slug));
+			} catch {}
 		}
-		const workspaceDir = ticketWorkspaceDir(ticketId);
-		if (isInside$2(DSH_TICKET_WORKSPACES_HOME, workspaceDir)) await removeTree(workspaceDir).catch(() => void 0);
+		let retained = false;
+		if (ctx) {
+			const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
+			retained = (await db.worker.listByTicket(ticketId).catch(() => [])).some((worker) => worker.status === "running" || worker.status === "queued" || Boolean(worker.startedAt) && !archived.has(worker.id));
+			if (!retained) for (const candidate of candidates) {
+				if (!await pathExists(candidate.path)) continue;
+				if (await isWorktreeReferenced(ctx, candidate.path)) continue;
+				await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
+			}
+		} else for (const candidate of candidates) {
+			if (!await pathExists(candidate.path)) continue;
+			await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
+		}
+		const legacyRoot = ticketWorkspaceDir(ticketId);
+		const realLegacy = await realpath(legacyRoot).catch(() => void 0);
+		const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
+		if (!retained && realLegacy && realLegacyHome && isInside$2(realLegacyHome, realLegacy)) await removeEmptyDirectoryTree(realLegacy);
 	},
 	async waitForCleanup(id) {
 		const { worktrees } = getServerContext(server);
-		if (!worktrees) return;
+		if (!worktrees?.cleanupOf) return;
 		const cleanup = await worktrees.cleanupOf(id, null).catch(() => null);
 		if (cleanup?.status === "scheduled") await worktrees.cleanupOf(id, cleanup.revision).catch(() => void 0);
+	},
+	async legacyTicketDirectories() {
+		return (await readdir(DSH_TICKET_WORKSPACES_HOME, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()).map((entry) => entry.name);
 	},
 	verify: singlet((_directory, target) => `worktree:verify:${resolve(target)}`, async (directory, target, branch) => {
 		const root = await realpath(directory);
 		const actual = await realpath(target);
 		if (samePath$3(root, actual)) throw new Error("worktree_path_conflict");
+		if (!await isManagedExistingWorktree(root, actual)) throw new Error("worktree_path_conflict");
 		const registered = await worktreeEntry(root, actual);
 		if (!registered || registered.some((field) => field === "locked" || field.startsWith("locked "))) throw new Error("worktree_registration_conflict");
 		if (!samePath$3(resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"])), resolve(actual, await git$2(actual, ["rev-parse", "--git-common-dir"])))) throw new Error("worktree_registration_conflict");
@@ -21405,114 +21438,239 @@ const worktree = defineService({
 		return worktree.removeRepoWorktree(directory, target);
 	})
 });
-async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "") {
+async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "", agent, enterReused = false) {
 	const root = await realpath(repo.directory);
-	const targetPath = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : ticketRepoWorktreeDir(ticketId, repo.slug);
 	const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
 	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId);
+	if (!isSafeWorktreeName(desiredBranch)) throw new Error("invalid_worktree_name");
+	const baseRef = await resolveBaseRef$1(root, baseBranch);
 	return serializeRepo(root, async () => {
 		controller$2.signal.throwIfAborted();
-		await mkdir(dirname(targetPath), { recursive: true });
-		if (await worktreeEntry(root, targetPath).catch(() => void 0) && await pathExists(targetPath)) {
-			const currentBranch = await git$2(targetPath, ["branch", "--show-current"]).catch(() => "");
-			if (currentBranch === desiredBranch) return {
-				repositoryId: repo.repositoryId,
-				worktreePath: await realpath(targetPath),
-				branch: desiredBranch,
-				baseBranch
-			};
-			if (desiredBranch) {
-				if (await refExists(root, desiredBranch)) {
-					if (!await isBranchCheckedOutElsewhere(root, desiredBranch, targetPath)) await git$2(targetPath, ["switch", desiredBranch]).catch(() => void 0);
-				} else await git$2(targetPath, [
-					"switch",
-					"-c",
-					desiredBranch
-				]).catch(() => void 0);
-				if (await git$2(targetPath, ["branch", "--show-current"]).catch(() => "") === desiredBranch) return {
+		const recorded = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0;
+		if (recorded) {
+			const reused = await reuseExistingWorktree(repo, root, recorded, desiredBranch, baseBranch, agent, enterReused);
+			if (reused) return reused;
+		}
+		const official = serverContext()?.worktrees;
+		if (agent && official && typeof official.create === "function" && typeof official.restore === "function" && typeof official.enter === "function") return createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef);
+		return createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef);
+	});
+}
+async function reuseExistingWorktree(repo, root, targetPath, desiredBranch, baseBranch, agent, enterReused = false) {
+	const actual = await realpath(resolve(targetPath)).catch(() => void 0);
+	if (!actual || !await isManagedExistingWorktree(root, actual)) return null;
+	const entry = await worktreeEntry(root, actual).catch(() => void 0);
+	if (!entry) return null;
+	if (entry.some((field) => field === "detached" || field.startsWith("prunable"))) return null;
+	let branch = await git$2(actual, ["branch", "--show-current"]).catch(() => "");
+	if (!branch) return null;
+	if (branch !== desiredBranch && desiredBranch) {
+		if (await refExists(root, desiredBranch)) {
+			if (!await isBranchCheckedOutElsewhere(root, desiredBranch, actual)) {
+				controller$2.signal.throwIfAborted();
+				await git$2(actual, ["switch", desiredBranch], controller$2.signal).catch(() => void 0);
+				if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
+			}
+		} else {
+			controller$2.signal.throwIfAborted();
+			await git$2(actual, [
+				"switch",
+				"-c",
+				desiredBranch
+			], controller$2.signal).catch(() => void 0);
+			if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
+		}
+	}
+	if (enterReused) await enterExistingWorktree(agent, root, actual);
+	return {
+		repositoryId: repo.repositoryId,
+		worktreePath: actual,
+		branch,
+		baseBranch
+	};
+}
+async function enterExistingWorktree(agent, root, target) {
+	if (!agent) return;
+	const ctx = getServerContext(server);
+	const wd = ctx.workingDirectory;
+	if (!wd) return;
+	const current = wd.get(agent.session);
+	if (samePath$3(current, target)) return;
+	const pool = await realpath(join(root, ...OFFICIAL_POOL)).catch(() => void 0);
+	if (pool && isInside$2(pool, target) && ctx.worktrees.enter) {
+		if (!samePath$3(current, root)) await wd.set(agent, root, controller$2.signal);
+		const name = relative(pool, target).split("\\").join("/");
+		try {
+			await ctx.worktrees.enter(agent, { name }, controller$2.signal);
+			return;
+		} catch (error) {
+			if (controller$2.signal.aborted) throw error;
+		}
+	}
+	if (!samePath$3(wd.get(agent.session), target)) await wd.set(agent, target, controller$2.signal);
+}
+async function createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef) {
+	const ctx = getServerContext(server);
+	const wd = ctx.workingDirectory;
+	if (wd && !samePath$3(wd.get(agent.session), root)) await wd.set(agent, root, controller$2.signal);
+	let lastError;
+	for (let suffix = 1; suffix <= 5; suffix++) {
+		controller$2.signal.throwIfAborted();
+		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
+		if (!isSafeWorktreeName(branchName)) break;
+		const poolPath = officialWorktreePath(root, branchName);
+		if (await pathExists(poolPath)) {
+			lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${poolPath}`);
+			continue;
+		}
+		const branchExists = await refExists(root, branchName);
+		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, poolPath)) {
+			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
+			continue;
+		}
+		try {
+			if (branchExists) {
+				const tip = await git$2(root, [
+					"rev-parse",
+					"--verify",
+					`${branchName}^{commit}`
+				], controller$2.signal);
+				await ctx.worktrees.restore(agent, {
+					path: poolPath,
+					branch: branchName,
+					baseCommit: tip,
+					repositoryRoot: root
+				}, controller$2.signal);
+				return {
 					repositoryId: repo.repositoryId,
-					worktreePath: await realpath(targetPath),
-					branch: desiredBranch,
+					worktreePath: await realpath(poolPath),
+					branch: branchName,
 					baseBranch
 				};
 			}
-			if (currentBranch) return {
+			const created = await ctx.worktrees.create(agent, {
+				name: branchName,
+				from: baseRef
+			}, controller$2.signal);
+			return {
 				repositoryId: repo.repositoryId,
-				worktreePath: await realpath(targetPath),
-				branch: currentBranch,
+				worktreePath: created.path,
+				branch: created.branch,
 				baseBranch
 			};
+		} catch (error) {
+			lastError = error;
+			if (controller$2.signal.aborted) throw error;
+			if (isAlreadyExistsError(error)) continue;
+			throw worktreeCreateFailure(branchName, baseRef, root, poolPath, ["worktrees.create", branchName], error, 1);
 		}
+	}
+	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
+}
+async function createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef) {
+	const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
+	await ensureManualPool(root);
+	let lastError;
+	for (let suffix = 1; suffix <= 5; suffix++) {
+		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
+		if (!isSafeWorktreeName(branchName)) break;
+		const targetPath = officialWorktreePath(root, branchName);
 		if (await pathExists(targetPath)) {
-			await git$2(root, [
-				"worktree",
-				"remove",
-				"--force",
-				targetPath
-			]).catch(() => void 0);
-			await removeTree(targetPath).catch(() => void 0);
-		}
-		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-		const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
-		const baseRef = await resolveBaseRef$1(root, baseBranch);
-		let lastError;
-		for (let suffix = 1; suffix <= 5; suffix++) {
-			const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
-			const branchExists = await refExists(root, branchName);
-			if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, targetPath)) {
-				lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
+			if (!await removeEmptyDirectoryTree(targetPath)) {
+				lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${targetPath}`);
 				continue;
 			}
-			const args = branchExists ? [
-				"worktree",
-				"add",
-				targetPath,
-				branchName
-			] : [
-				"worktree",
-				"add",
-				"-b",
-				branchName,
-				targetPath,
-				baseRef
-			];
-			for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
-				controller$2.signal.throwIfAborted();
-				try {
-					await git$2(root, args);
-					return {
-						repositoryId: repo.repositoryId,
-						worktreePath: await realpath(targetPath),
-						branch: branchName,
-						baseBranch: baseRef === "HEAD" ? baseBranch : baseRef
-					};
-				} catch (error) {
-					lastError = error;
-					if (controller$2.signal.aborted) throw error;
-					if (isTransientError(error)) {
-						const lockPath = `${join(gitCommonDir, "refs", "heads", ...branchName.split("/"))}.lock`;
-						await rm(lockPath, {
-							force: true,
-							maxRetries: 3,
-							retryDelay: 50
-						}).catch(() => void 0);
-						await removeTree(targetPath).catch(() => void 0);
-						await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-						if (attempt < TRANSIENT_MAX_ATTEMPTS) {
-							await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
-							continue;
-						}
-						throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
-					}
-					if (isAlreadyExistsError(error)) break;
-					await removeTree(targetPath).catch(() => void 0);
+		}
+		const branchExists = await refExists(root, branchName);
+		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, targetPath)) {
+			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
+			continue;
+		}
+		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+		const args = branchExists ? [
+			"worktree",
+			"add",
+			targetPath,
+			branchName
+		] : [
+			"worktree",
+			"add",
+			"-b",
+			branchName,
+			targetPath,
+			baseRef
+		];
+		for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
+			controller$2.signal.throwIfAborted();
+			try {
+				await git$2(root, args, controller$2.signal);
+				return {
+					repositoryId: repo.repositoryId,
+					worktreePath: await realpath(targetPath),
+					branch: branchName,
+					baseBranch: baseRef === "HEAD" ? baseBranch : baseRef
+				};
+			} catch (error) {
+				lastError = error;
+				if (controller$2.signal.aborted) throw error;
+				if (isTransientError(error)) {
+					const lockPath = `${join(gitCommonDir, "refs", "heads", ...branchName.split("/"))}.lock`;
+					await rm(lockPath, {
+						force: true,
+						maxRetries: 3,
+						retryDelay: 50
+					}).catch(() => void 0);
+					await removeEmptyDirectoryTree(targetPath);
 					await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+					if (attempt < TRANSIENT_MAX_ATTEMPTS) {
+						await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
+						continue;
+					}
 					throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 				}
+				if (isAlreadyExistsError(error)) break;
+				await removeEmptyDirectoryTree(targetPath);
+				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+				throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
 			}
 		}
-		throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
-	});
+	}
+	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
+}
+async function ensureManualPool(root) {
+	const pool = join(root, ...OFFICIAL_POOL);
+	const existing = await lstat(pool).catch(() => void 0);
+	if (existing) {
+		if (existing.isSymbolicLink() || !existing.isDirectory()) throw new Error("worktree_pool_conflict");
+		if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
+		return;
+	}
+	await mkdir(pool, { recursive: true });
+	if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
+	await writeFile(join(pool, ".gitignore"), "*\n", { flag: "wx" }).catch(() => void 0);
+}
+function worktreePoolDir(root) {
+	return join(root, ...OFFICIAL_POOL);
+}
+function officialWorktreePath(root, name) {
+	if (!isSafeWorktreeName(name)) throw new Error("invalid_worktree_name");
+	return join(worktreePoolDir(root), ...name.split("/"));
+}
+function isSafeWorktreeName(name) {
+	if (!name || name.startsWith("-") || name.includes("\\") || name.includes(":")) return false;
+	return name.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+function isManagedWorktreePath(repoRoot, candidate) {
+	if (isInside$2(DSH_TICKET_WORKSPACES_HOME, candidate)) return true;
+	if (repoRoot && isInside$2(worktreePoolDir(repoRoot), candidate)) return true;
+	return false;
+}
+async function isManagedExistingWorktree(repoRoot, candidate) {
+	if (!repoRoot || samePath$3(repoRoot, candidate)) return false;
+	const realRoot = await realpath(repoRoot).catch(() => void 0);
+	if (realRoot && isInside$2(worktreePoolDir(realRoot), candidate)) return true;
+	const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
+	return Boolean(realLegacyHome && isInside$2(realLegacyHome, candidate));
 }
 function worktreeCreateFailure(branch, baseRef, repoRoot, targetPath, argv, error, attempts) {
 	const message = error instanceof Error ? error.message.trim() : String(error);
@@ -21529,7 +21687,89 @@ function worktreeCreateFailure(branch, baseRef, repoRoot, targetPath, argv, erro
 		})}`,
 		...stderr && !message.includes(stderr) ? [`stderr=${stderr}`] : []
 	];
-	return new Error(`worktree.prepareTicketWorkspace(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(" | ")}`, { cause: error });
+	return new Error(`worktree.create(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(" | ")}`, { cause: error });
+}
+async function isWorktreeReferenced(ctx, candidate) {
+	const realTarget = await realpath(candidate).catch(() => void 0);
+	if (!realTarget) return false;
+	const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
+	const contains = (cwd) => {
+		if (!cwd) return false;
+		const resolved = resolve(cwd);
+		return samePath$3(resolved, realTarget) || isInside$2(realTarget, resolved);
+	};
+	for (const agent of ctx.agents.list()) {
+		if (archived.has(agent.session.id)) continue;
+		if (contains(ctx.workingDirectory?.get?.(agent.session) ?? agent.session.header.cwd)) return true;
+	}
+	if (ctx.sessionQuery?.listSessions) {
+		let records = [];
+		try {
+			records = await ctx.sessionQuery.listSessions(controller$2.signal);
+		} catch {
+			records = [];
+		}
+		for (const record of records) {
+			const id = record.header.id;
+			if (archived.has(id) || record.header.origin === "subagent" || record.header.parentSession) continue;
+			let observation;
+			try {
+				observation = await ctx.sessionQuery.observeSession(id, {
+					signal: controller$2.signal,
+					projectionMode: "all"
+				});
+			} catch {
+				continue;
+			}
+			try {
+				const values = observation.projections?.values ?? {};
+				if (contains(typeof values.workingDirectory === "string" ? values.workingDirectory : void 0)) return true;
+				const creationState = values.worktree;
+				if (creationState?.created?.some((item) => item.worktree?.path && samePath$3(resolve(item.worktree.path), realTarget))) return true;
+				if (creationState?.entered?.some((item) => item.path && samePath$3(resolve(item.path), realTarget))) return true;
+			} finally {
+				try {
+					observation[Symbol.dispose]?.();
+				} catch {}
+			}
+		}
+	}
+	return false;
+}
+function serverContext() {
+	try {
+		return getServerContext(server);
+	} catch {
+		return;
+	}
+}
+async function removeEmptyDirectoryTree(target) {
+	const entry = await lstat(target).catch(() => void 0);
+	if (!entry) return true;
+	if (entry.isSymbolicLink()) return false;
+	if (!entry.isDirectory()) return false;
+	let entries;
+	try {
+		entries = await readdir(target);
+	} catch {
+		return false;
+	}
+	for (const child of entries) if (!await removeEmptyDirectoryTree(join(target, child))) return false;
+	try {
+		await rmdir(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
+async function existingAncestor(candidate) {
+	let current = resolve(candidate);
+	while (true) {
+		if (await pathExists(current)) return current;
+		const parent = dirname(current);
+		if (parent === current) return void 0;
+		current = parent;
+	}
 }
 async function resolveBaseRef$1(root, baseBranch) {
 	if (await refExists(root, baseBranch)) return baseBranch;
@@ -21579,11 +21819,6 @@ async function isBranchCheckedOutElsewhere(root, branch, allowedPath) {
 		const wt = fields.find((field) => field.startsWith("worktree "))?.slice(9);
 		if (fields.find((field) => field.startsWith("branch "))?.slice(7) === `refs/heads/${branch}` && wt && !samePath$3(wt, allowedPath)) return true;
 	}
-	return false;
-}
-function isManagedWorktreePath(repoRoot, candidate) {
-	if (isInside$2(DSH_TICKET_WORKSPACES_HOME, candidate)) return true;
-	if (repoRoot && isInside$2(join(repoRoot, ".agents", "worktrees"), candidate)) return true;
 	return false;
 }
 async function worktreeRoot(directory) {
@@ -21695,6 +21930,14 @@ async function git$2(cwd, args, signal, timeout = 15e3) {
 }
 function samePath$3(left, right) {
 	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
+}
+async function removeTree$1(target) {
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
 }
 async function readOriginFromConfig(configPath) {
 	let text;
@@ -25315,6 +25558,52 @@ function wrapperRoleGuardCmd() {
 		`if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`
 	];
 }
+// src/utils/remove-tree.ts
+function isMissing(error) {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+/**
+* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
+* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
+*/
+async function unlinkAsarFiles(target) {
+	let info;
+	try {
+		info = await lstat(target);
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	if (!info.isDirectory()) {
+		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+		return;
+	}
+	let entries;
+	try {
+		entries = await readdir(target, { withFileTypes: true });
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	for (const entry of entries) {
+		const child = join(target, entry.name);
+		if (entry.isDirectory()) await unlinkAsarFiles(child);
+		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+	}
+}
+async function removeTree(target) {
+	await unlinkAsarFiles(target);
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
+}
 // src/service/git.ts
 const channels = /* @__PURE__ */ new Map();
 const lastCollectedAt = /* @__PURE__ */ new Map();
@@ -28445,7 +28734,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CloriN2l.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Cfe0ddB6.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28493,7 +28782,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-C7sPzJ3U.js");
+					const { chat } = await import("./chat-_LM6IVXT.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28513,10 +28802,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-C7sPzJ3U.js");
+			const { chat } = await import("./chat-_LM6IVXT.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CloriN2l.js");
+			const { bot } = await import("./bot-Cfe0ddB6.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -35103,6 +35392,13 @@ const session = defineService({
 		const identity = await session.resolve(id);
 		return identity?.role === "reception" && (identity.mainAgentId ?? "default") === targetId ? id : null;
 	},
+	async resolveWorkerWorkspace(ticketId, projectId) {
+		const workspace = await workerWorkspace(ticketId, projectId);
+		return {
+			id: workspace.id,
+			path: workspace.path
+		};
+	},
 	create: singlet((role, options) => `session:create:${role}:${role === "worker" ? options.sessionId : role === "manager" ? options.projectId : options.mainAgentId ?? "default"}`, async (role, options) => {
 		if (stopped$1) throw new Error("runtime_stopping");
 		const ctx = getServerContext(server);
@@ -35147,9 +35443,8 @@ const session = defineService({
 			const ticket = worker ? await db.ticket.findById(worker.ticketId) : void 0;
 			if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === "ended" || !project || ticket.projectId !== project.id) throw new Error("worker_binding_required");
 			workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title;
-			workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id);
-			await mkdir(workerDirectory, { recursive: true });
-			const workspace = await workerWorkspace(ticket.id);
+			workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || void 0;
+			const workspace = await workerWorkspace(ticket.id, project.id);
 			created = await ctx.sessionController.create({
 				sessionId: SessionId(requestedId),
 				workspaceId: workspace.id,
@@ -35168,7 +35463,7 @@ const session = defineService({
 			await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => void 0);
 			throw new Error("session_identity_conflict");
 		}
-		if (workerDirectory && ctx.workingDirectory) {
+		if (workerDirectory && ctx.workingDirectory && await realpathNormalize(workerDirectory).catch(() => void 0)) {
 			const agent = ctx.agents.get(SessionId(id));
 			if (!agent) throw new Error("worker_agent_missing");
 			await ctx.workingDirectory.set(agent, workerDirectory);
@@ -35388,28 +35683,65 @@ async function bindWorkspace(id, cwd) {
 	}
 	await (await ctx.workspaceRegistry.create(actual, basename(actual)).catch(() => void 0))?.attachSession(sid).catch(() => void 0);
 }
-async function workerWorkspace(ticketId) {
+async function ensureRepositoryWorkspace(repo) {
 	const ctx = getServerContext(server);
+	const directory = await realpathNormalize(repo.directory).catch(() => void 0);
+	if (!directory) return void 0;
+	if (!(await lstat(directory).catch(() => void 0))?.isDirectory()) return void 0;
+	const registry = ctx.workspaceRegistry;
+	let workspace = repo.workspaceId ? registry.get(WorkspaceId(repo.workspaceId)) : void 0;
+	if (!workspace || workspace.path !== directory || await workspace.status() !== "ok") {
+		workspace = registry.list().find((item) => item.path === directory);
+		if (!workspace) workspace = await registry.create(directory, repo.name);
+	}
+	if (workspace && repo.workspaceId !== workspace.id) await db.repository.save(repo.id, {
+		workspaceId: workspace.id,
+		updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+	}).catch(() => void 0);
+	return workspace;
+}
+async function workerWorkspace(ticketId, projectId) {
+	const ticket = await db.ticket.findById(ticketId);
+	const targetProjectId = projectId ?? ticket?.projectId;
+	const candidates = [];
 	for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
 		const repo = await db.repository.findById(linked.repositoryId);
-		if (!repo?.workspaceId) continue;
-		const workspace = ctx.workspaceRegistry.get(WorkspaceId(repo.workspaceId));
-		if (!workspace || await workspace.status() !== "ok") continue;
-		if (await realpathNormalize(repo.directory).catch(() => void 0) === workspace.path) return workspace;
+		if (repo) candidates.push(repo);
 	}
-	return session.workspace();
+	if (!candidates.length && targetProjectId) for (const repo of await db.repository.listByProject(targetProjectId)) candidates.push(repo);
+	for (const repo of candidates) {
+		const workspace = await ensureRepositoryWorkspace(repo);
+		if (workspace) return workspace;
+	}
+	throw new Error("project_workspace_missing");
 }
 async function bindWorkerWorkspace(id, ticketId, headerCwd) {
 	const ctx = getServerContext(server);
 	const sid = SessionId(id);
 	if (ctx.workspaceRegistry.list().some((workspace) => workspace.sessionIds.includes(sid))) return;
-	const workspace = await workerWorkspace(ticketId);
 	const storedCwd = headerCwd ?? (await ctx.sessionQuery.readSession(sid)).session.cwd ?? "";
 	const cwd = await realpathNormalize(storedCwd).catch(() => void 0);
-	if (!cwd || cwd !== workspace.path) return;
+	if (!cwd) return;
+	const workspace = await workspaceForRepositoryCwd(ticketId, cwd);
+	if (!workspace || workspace.path !== cwd) return;
 	await workspace.attachSession(sid).catch((error) => {
 		ctx.logger.warn("supermesh: worker workspace attach failed for %s: %s", id, error instanceof Error ? error.message : String(error));
 	});
+}
+async function workspaceForRepositoryCwd(ticketId, cwd) {
+	const ticket = await db.ticket.findById(ticketId);
+	const repos = [];
+	for (const linked of await db.ticketRepository.listWithRepositoryByTicket(ticketId)) {
+		const repo = await db.repository.findById(linked.repositoryId);
+		if (repo) repos.push(repo);
+	}
+	if (ticket) {
+		for (const repo of await db.repository.listByProject(ticket.projectId)) if (!repos.some((item) => item.id === repo.id)) repos.push(repo);
+	}
+	for (const repo of repos) {
+		if (await realpathNormalize(repo.directory).catch(() => void 0) !== cwd) continue;
+		return ensureRepositoryWorkspace(repo);
+	}
 }
 function isHumanUserMessage(message) {
 	if (message.source.kind !== "user" && message.source.kind !== "retry") return false;
@@ -35749,10 +36081,22 @@ async function mergePullRequest(repo, strategy = "merge") {
 async function finishTicketIfAllSettled(ticketId, now) {
 	if (!await db.ticketRepository.areAllSettled(ticketId)) return false;
 	await db.ticket.finish(ticketId, "done", now, now);
+	await cleanupClosedTicket(ticketId);
+	return true;
+}
+async function cleanupClosedTicket(ticketId) {
+	await worker.archiveSessions(ticketId).catch(() => void 0);
 	const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
 	await worktree.cleanupTicketWorkspace(ticketId, repos);
-	await worker.archiveSessions(ticketId).catch(() => void 0);
-	return true;
+	const now = (/* @__PURE__ */ new Date()).toISOString();
+	for (const repo of repos) {
+		if (!repo.worktreePath) continue;
+		if (!await access$1(repo.worktreePath).then(() => true, () => false)) await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, {
+			worktreePath: null,
+			branch: repo.branch,
+			baseBranch: repo.baseBranch
+		}, now);
+	}
 }
 const result = defineService({
 	buildResultUrl(ticketId, origin) {
@@ -35891,8 +36235,8 @@ const result = defineService({
 					mergeError: null
 				});
 				if (repo.worktreePath) {
-					await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => void 0);
-					await db.ticketRepository.setWorktree(ticketId, repositoryId, {
+					const cleanup = await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => null);
+					if (cleanup && (cleanup.path || cleanup.missing)) await db.ticketRepository.setWorktree(ticketId, repositoryId, {
 						worktreePath: null,
 						branch: repo.branch,
 						baseBranch: repo.baseBranch
@@ -36079,8 +36423,8 @@ const result = defineService({
 				mergeError: null
 			});
 			if (repo.worktreePath) {
-				await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: branch }).catch(() => void 0);
-				await db.ticketRepository.setWorktree(ticketId, repositoryId, {
+				const cleanup = await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: branch }).catch(() => null);
+				if (cleanup && (cleanup.path || cleanup.missing)) await db.ticketRepository.setWorktree(ticketId, repositoryId, {
 					worktreePath: null,
 					branch,
 					baseBranch
@@ -36196,20 +36540,9 @@ const result = defineService({
 		if (ticket.status === "cancelled") throw new Error("ticket_cancelled");
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
-		for (const repo of repos) {
-			if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
-			if (repo.worktreePath) {
-				await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => void 0);
-				await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, {
-					worktreePath: null,
-					branch: repo.branch,
-					baseBranch: repo.baseBranch
-				}, now);
-			}
-		}
+		for (const repo of repos) if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
 		await db.ticket.finish(ticketId, "done", now, now);
-		await worktree.cleanupTicketWorkspace(ticketId, repos);
-		await worker.archiveSessions(ticketId).catch(() => void 0);
+		await cleanupClosedTicket(ticketId);
 		await refreshResultCard(ticketId).catch(() => void 0);
 	},
 	async dismiss(ticketId, reason) {
@@ -36217,19 +36550,8 @@ const result = defineService({
 		const now = (/* @__PURE__ */ new Date()).toISOString();
 		await worker.stopTicket(ticketId, reason ?? "cancelled_by_user");
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
-		for (const repo of repos) {
-			if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
-			if (repo.worktreePath) {
-				await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => void 0);
-				await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, {
-					worktreePath: null,
-					branch: repo.branch,
-					baseBranch: repo.baseBranch
-				}, now);
-			}
-		}
-		await worktree.cleanupTicketWorkspace(ticketId, repos);
-		await worker.archiveSessions(ticketId).catch(() => void 0);
+		for (const repo of repos) if (repo.status !== "merged" && repo.status !== "closed") await db.ticketRepository.setStatus(ticketId, repo.repositoryId, "closed", now, { mergeError: null });
+		await cleanupClosedTicket(ticketId);
 		await refreshResultCard(ticketId).catch(() => void 0);
 		await finalizeFeishuProgressCard(ticketId, "cancelled", reason).catch(() => void 0);
 	}
@@ -36546,12 +36868,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CloriN2l.js");
+			const { bot } = await import("./bot-Cfe0ddB6.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-C7sPzJ3U.js");
+			const { chat } = await import("./chat-_LM6IVXT.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36610,7 +36932,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-C7sPzJ3U.js");
+	const { chat } = await import("./chat-_LM6IVXT.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38316,7 +38638,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-C7sPzJ3U.js");
+	const { chat } = await import("./chat-_LM6IVXT.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38411,7 +38733,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-C7sPzJ3U.js");
+		const { chat } = await import("./chat-_LM6IVXT.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -38746,9 +39068,9 @@ function formatWorkerSourceLines(sources, refs, context = "") {
 function formatWorkerDispatchPrompt(input, refs) {
 	const checkout = input.worktree === false ? "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
 	const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length ? [
-		`共享工单工作区：${input.ticket.workspaceDir ?? "."}`,
-		"参与仓库（各子目录均为独立 Git worktree）：",
-		...input.repositories.map((repo) => `- ./${repo.slug} (${repo.name}) | branch=${repo.branch ?? "-"} | base=${repo.baseBranch ?? "-"} | mode=${repo.remoteUrl ? "remote" : "local"}`)
+		`工作目录：${input.ticket.workspaceDir ?? "."}`,
+		"参与仓库（各自为独立的 Git worktree，位于仓库根目录 .agents/worktrees 下；多仓时按下列路径访问）：",
+		...input.repositories.map((repo) => `- ${repo.slug} (${repo.name}) | path=${repo.worktreePath ?? "-"} | branch=${repo.branch ?? "-"} | base=${repo.baseBranch ?? "-"} | mode=${repo.remoteUrl ? "remote" : "local"}`)
 	].join("\n") : "";
 	const modeLine = !input.dispatched && input.ticket.deliveryMode === "task" ? "交付模式：task（非代码执行，如 OPS 运维/排障/调研/报告/评审）。挂载仓库仅作工作区与参考，不要提交代码或开 PR，完成后通过 report(ready) 交付摘要与 deliverables 产物即可自动收口。" : "";
 	const mediaLines = !input.dispatched && input.inputMedia?.length ? ["工单发起图片（可直接用读图工具查看）：", ...input.inputMedia.map((item) => `- ${item.path}${item.caption ? ` (${item.caption})` : ""}`)].join("\n") : "";
@@ -38940,13 +39262,14 @@ const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, 
 				ctx.logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
 				return false;
 			})) ctx.logger.info("supermesh: reclaimed worker session ticket=%s session=%s at=%s", ticketId, current.id, (/* @__PURE__ */ new Date()).toISOString());
+			if (finished) await worktree.waitForCleanup(current.id).catch(() => void 0);
 		}
 	}
 	if (finished) {
 		const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId);
 		await worktree.cleanupTicketWorkspace(ticketId, repos).catch(() => void 0);
 		const now = (/* @__PURE__ */ new Date()).toISOString();
-		for (const repo of repos) if (repo.worktreePath) await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, {
+		for (const repo of repos) if (repo.worktreePath && !await access$1(repo.worktreePath).then(() => true, () => false)) await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, {
 			worktreePath: null,
 			branch: repo.branch,
 			baseBranch: repo.baseBranch
@@ -39051,7 +39374,8 @@ async function dispatchRetry(worker, ticket, project, now) {
 				worktreePath: repo.worktreePath
 			})), {
 				...preferredBranch ? { branch: preferredBranch } : {},
-				title: ticket.title
+				title: ticket.title,
+				agent
 			});
 			targetDir = prepared.workspaceDir;
 			for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
@@ -39152,7 +39476,7 @@ const worker = defineService({
 		const ctx = getServerContext(server);
 		const direct = current.directCheckout === 1;
 		const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id);
-		const expectedDir = direct ? current.workspaceDir || ticket.workspaceDir || ticketWorkspaceDir(ticket.id) : ticket.workspaceDir || current.workspaceDir || ticketWorkspaceDir(ticket.id);
+		const expectedDir = direct ? current.workspaceDir || ticket.workspaceDir || attached[0]?.directory || "" : ticket.workspaceDir || current.workspaceDir || attached.find((repo) => repo.worktreePath)?.worktreePath || attached[0]?.directory || "";
 		const activeDir = ctx.workingDirectory.get(agent.session);
 		if (stopped || signal.aborted || session.isArchived(id) || ctx.agents.get(id) !== agent || !samePath(activeDir, expectedDir)) return {
 			allowed: false,
@@ -39294,6 +39618,22 @@ const worker = defineService({
 				}
 				const direct = workerRow.directCheckout === 1;
 				if (direct && await db.worker.projectCheckoutBusy(project.id, workerRow.id)) continue;
+				if (await session.resolve(workerRow.id)) {
+					const targetWorkspace = await session.resolveWorkerWorkspace(ticket.id, project.id);
+					const headerCwd = (await session.history(workerRow.id)).session.cwd;
+					const canonicalHeader = headerCwd ? await realpath(headerCwd).catch(() => headerCwd) : "";
+					if (!canonicalHeader || !samePath(canonicalHeader, targetWorkspace.path)) {
+						const rotatedAt = (/* @__PURE__ */ new Date()).toISOString();
+						await db.worker.end(workerRow.id, "stopped", rotatedAt);
+						const replacement = await db.worker.queue(ticket.id, ticket.projectId, workerRow.directCheckout === 1, true, priority).catch(() => void 0);
+						if (replacement && !rotated.has(ticket.id)) {
+							rotated.add(ticket.id);
+							queueable.set(replacement.id, replacement);
+						}
+						getServerContext(server).logger.info("supermesh: rotated worker %s with non-project cwd %s for ticket %s", workerRow.id, headerCwd ?? "", ticket.id);
+						continue;
+					}
+				}
 				let started = false;
 				let createdSession = false;
 				try {
@@ -39311,25 +39651,47 @@ const worker = defineService({
 					}
 					const prepAt = (/* @__PURE__ */ new Date()).toISOString();
 					await db.ticket.start(ticket.id, prepAt, prepAt);
+					const repoInputs = attached.map((repo) => ({
+						repositoryId: repo.repositoryId,
+						directory: repo.directory,
+						slug: repo.repositorySlug,
+						defaultBranch: repo.defaultBranch,
+						branch: repo.branch,
+						baseBranch: repo.baseBranch,
+						worktreePath: repo.worktreePath
+					}));
+					const preferredBranch = attached.find((repo) => repo.branch)?.branch?.trim() || void 0;
+					const directDirectory = attached[0]?.directory ?? "";
+					if (direct && !directDirectory) throw new Error("repository_required");
 					let targetDir;
+					if (!direct) await worktree.assertPreparable(ticket.id, repoInputs, {
+						...preferredBranch ? { branch: preferredBranch } : {},
+						title: ticket.title
+					});
+					const existing = await session.resolve(workerRow.id);
+					if (!existing) {
+						if (session.isArchived(workerRow.id)) throw new Error("session_identity_conflict");
+						await session.create("worker", {
+							sessionId: workerRow.id,
+							ticketId: ticket.id,
+							projectId: project.id,
+							...direct ? { directory: directDirectory } : {},
+							title: workerRow.title ?? ticket.title
+						});
+						createdSession = true;
+						if (stopped) throw new Error("worker_stopped");
+					}
+					const agent = await session.activate(workerRow.id);
 					if (direct) {
-						targetDir = attached[0]?.directory ?? ticketWorkspaceDir(ticket.id);
-						if (!attached[0]?.directory) await mkdir(targetDir, { recursive: true });
+						targetDir = directDirectory;
 						await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt);
 						await db.worker.setWorkspaceDir(workerRow.id, targetDir);
 					} else {
-						const preferredBranch = attached.find((repo) => repo.branch)?.branch?.trim() || void 0;
-						const prepared = await worktree.prepareTicketWorkspace(ticket.id, attached.map((repo) => ({
-							repositoryId: repo.repositoryId,
-							directory: repo.directory,
-							slug: repo.repositorySlug,
-							defaultBranch: repo.defaultBranch,
-							branch: repo.branch,
-							baseBranch: repo.baseBranch,
-							worktreePath: repo.worktreePath
-						})), {
+						const prepared = await worktree.prepareTicketWorkspace(ticket.id, repoInputs, {
 							...preferredBranch ? { branch: preferredBranch } : {},
-							title: ticket.title
+							title: ticket.title,
+							agent,
+							enterReused: createdSession
 						});
 						targetDir = prepared.workspaceDir;
 						await db.ticket.setWorkspaceDir(ticket.id, prepared.workspaceDir, prepAt);
@@ -39340,21 +39702,6 @@ const worker = defineService({
 							baseBranch: entry.baseBranch
 						}, prepAt);
 					}
-					if (stopped) throw new Error("worker_stopped");
-					const existing = await session.resolve(workerRow.id);
-					if (!existing) {
-						if (session.isArchived(workerRow.id)) throw new Error("session_identity_conflict");
-						await session.create("worker", {
-							sessionId: workerRow.id,
-							ticketId: ticket.id,
-							projectId: project.id,
-							directory: targetDir,
-							title: workerRow.title ?? ticket.title
-						});
-						createdSession = true;
-						if (stopped) throw new Error("worker_stopped");
-					}
-					const agent = await session.activate(workerRow.id);
 					const wd = getServerContext(server).workingDirectory;
 					if (wd && !samePath(wd.get(agent.session), targetDir)) await wd.set(agent, targetDir);
 					if (stopped) throw new Error("worker_stopped");
@@ -39689,15 +40036,22 @@ const worker = defineService({
 						worktreePath: repo.worktreePath
 					})), {
 						...preferredBranch ? { branch: preferredBranch } : {},
-						title: ticket.title
+						title: ticket.title,
+						agent
 					});
 					targetDir = prepared.workspaceDir;
+					await db.ticket.setWorkspaceDir(ticket.id, targetDir, (/* @__PURE__ */ new Date()).toISOString());
+					await db.worker.setWorkspaceDir(workerRow.id, targetDir);
 					for (const entry of prepared.entries) await db.ticketRepository.setWorktree(ticket.id, entry.repositoryId, {
 						worktreePath: entry.worktreePath,
 						branch: entry.branch,
 						baseBranch: entry.baseBranch
 					});
-				} else if (direct && attached[0]) targetDir = attached[0].directory;
+				} else if (direct && attached[0]) {
+					targetDir = attached[0].directory;
+					await db.ticket.setWorkspaceDir(ticket.id, targetDir, (/* @__PURE__ */ new Date()).toISOString());
+					await db.worker.setWorkspaceDir(workerRow.id, targetDir);
+				}
 				const wd = getServerContext(server).workingDirectory;
 				if (wd && targetDir && !samePath(wd.get(agent.session), targetDir)) await wd.set(agent, targetDir);
 				const activity = await session.activity(workerRow.id);
@@ -39735,6 +40089,11 @@ const worker = defineService({
 			if (ticket && closed(ticket)) staleTickets.add(ticket.id);
 		}
 		for (const ticketId of staleTickets) await archiveEndedWorkers(ticketId);
+		for (const ticketId of await worktree.legacyTicketDirectories()) {
+			if (stopped) break;
+			const ticket = await db.ticket.findById(ticketId).catch(() => void 0);
+			if (ticket && closed(ticket)) await archiveEndedWorkers(ticket.id).catch(() => void 0);
+		}
 	}),
 	async observe(source, event) {
 		if (!observing || stopped || event.type !== "turn/end") return;

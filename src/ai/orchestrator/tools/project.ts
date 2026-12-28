@@ -196,7 +196,7 @@ export const request_add_repository = defineTool({
     },
     slug: {
       type: 'string',
-      description: '可选同项目内唯一目录 slug（用于共享工单工作区 <ticketId>/<repoSlug>）。',
+      description: '可选同项目内唯一目录 slug（用于工单提示与仓库工作树记录）。',
     },
     defaultBranch: {
       type: 'string',
