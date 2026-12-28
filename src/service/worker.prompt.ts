@@ -42,6 +42,7 @@ export interface WorkerDispatchPromptInput {
   inputMedia?: readonly WorkerPromptMedia[]
   dispatched: boolean
   worktree?: boolean
+  plainDirectory?: boolean
   recoveryNote?: string | null
   resumeNote: string
 }
@@ -138,7 +139,9 @@ export function formatWorkerSourceLines(sources: readonly WorkerPromptSource[], 
 
 export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, refs: ShortIds): string {
   const checkout = input.worktree === false
-    ? '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。'
+    ? input.plainDirectory
+      ? '工作目录：原目录直推模式（worktree: false）。参与目录中含普通非 Git 目录：普通目录不要执行 git init、分支、提交或 PR/MR，直接在该目录内完成工作并验证；Git 仓库仍按既有分支/交付流程处理。需要 Git 的独立 worktree、分支与 PR/MR 对普通目录不可用。'
+      : '工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。'
     : ''
   const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length
     ? [

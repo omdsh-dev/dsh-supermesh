@@ -46,6 +46,7 @@ export interface TicketRepositoryResultView {
   directory: string
   remoteUrl: string | null
   sourceKind: RepositorySourceKind
+  gitAvailable: boolean
   worktreePath: string | null
   branch: string | null
   baseBranch: string | null
