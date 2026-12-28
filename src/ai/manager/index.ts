@@ -52,6 +52,7 @@ export const manager = definePreset({
     plugins.agentInstructions,
     plugins.compaction,
     plugins.commandGoal,
+    plugins.progressUpdates,
     {
       ...plugins.skillFilesystem,
       config: {

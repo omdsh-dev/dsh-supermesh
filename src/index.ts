@@ -13,11 +13,12 @@ import { registerDsBot } from '@/channel/bot/ds-bot/driver'
 import { handleAgentCreated, restoreAgentRuntime } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
+import { auxiliary } from '@/service/auxiliary'
 import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
 
-export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'sessions', 'credentials', 'connection', 'connection.authentication', 'webServer', 'workingDirectory', 'worktrees', 'forgeSession', 'shellEnv', 'tools', 'timeline']
+export const inject = ['agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'sessionQuery', 'sessionData', 'sessions', 'credentials', 'connection', 'connection:authentication', 'webServer', 'workingDirectory', 'worktrees', 'forgeSession', 'shellEnv', 'tools', 'timeline']
 
 export async function apply(ctx: Context): Promise<void> {
   await ctx.effect(async function* () {
@@ -38,6 +39,7 @@ export async function apply(ctx: Context): Promise<void> {
     yield server(ctx, {
       admit: event => ctx.connection.admit({ headers: event.req.headers }),
     })
+    yield auxiliary.install(ctx)
     yield await skill.install(ctx)
     // 宿主恢复的会话不会重播 agent/created；插件重载后同样需要恢复完整角色运行时。
     for (const agent of existing) {

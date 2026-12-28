@@ -105,7 +105,6 @@ export const delegation: PresetPlugin = {
   id: 'delegation',
   name: 'cordis:group',
   group: true,
-  isolate: { workflowEngine: true },
   config: [
     {
       id: 'tool-subagent-control',
@@ -126,18 +125,12 @@ export const delegation: PresetPlugin = {
       name: '@deepseek-ai/dsh-tool-subagent',
       config: { provider: 'fork', toolName: 'subagent_fork' },
     },
-    {
-      id: 'workflow-ptc',
-      name: '@deepseek-ai/dsh-workflow-ptc',
-      disabled: true,
-      config: { provider: 'spawn' },
-    },
-    {
-      id: 'tool-workflow',
-      name: '@deepseek-ai/dsh-tool-workflow',
-      disabled: true,
-    },
   ],
+}
+
+export const progressUpdates: PresetPlugin = {
+  id: 'progress-updates',
+  name: '@deepseek-ai/dsh-progress-updates',
 }
 
 export const toolTodo: PresetPlugin = {

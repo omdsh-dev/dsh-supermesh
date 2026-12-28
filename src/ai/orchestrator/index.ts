@@ -53,6 +53,7 @@ export const orchestrator = definePreset({
     plugins.agentInstructions,
     plugins.compaction,
     plugins.commandGoal,
+    plugins.progressUpdates,
     plugins.skillFilesystem,
     plugins.timeContext,
     plugins.toolFsRead,

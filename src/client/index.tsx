@@ -44,7 +44,7 @@ function SessionRoleIcon({ sessionId }: { sessionId: string }) {
 const PANEL_ID = 'dsh-supermesh' as MainPanelId
 const NS = 'dshSupermesh' as const
 
-export const inject = ['slots', 'locale', 'sessions', 'layout', 'uiWorkspace', 'uiConversation', 'configForms', 'remote', 'remote.agentPresets']
+export const inject = ['slots', 'locale', 'sessions', 'layout', 'uiWorkspace', 'uiConversation', 'configForms', 'remote', 'remote:agentPresets']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(
@@ -92,6 +92,7 @@ export function apply(ctx: ClientContext): void {
           t: props.t,
           useStore: props.useStore,
           actions: props.actions,
+          renderFactorySlot: props.renderFactorySlot,
         }}
         >
           <TicketSessionsProvider useSessions={props.useSessions} useWorkspaces={props.useWorkspaces}>
