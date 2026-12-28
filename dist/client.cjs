@@ -90224,7 +90224,7 @@ const OUTCOME = {
 	ready: "ticketReported",
 	dropped: "ticketDropped"
 };
-function Executions({ executions, waitingForAnswer = false }) {
+function Executions({ executions, waitingForAnswer = false, closed = false }) {
 	const { t } = useTranslation();
 	const ctx = useDshContext();
 	const sessions = useTicketSessions();
@@ -90242,7 +90242,7 @@ function Executions({ executions, waitingForAnswer = false }) {
 			children: [...executions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((exec) => {
 				const start = exec.startedAt ?? exec.createdAt;
 				const sessionId = sessions.get(exec.id);
-				const endedReason = exec.endedReason === "completed" && !exec.reportState ? "idle" : exec.endedReason;
+				const endedReason = !closed && exec.endedReason === "completed" && !exec.reportState ? "idle" : exec.endedReason;
 				const state = endedReason === "idle" && waitingForAnswer ? "ticketWorkerWaitingHuman" : endedReason ? OUTCOME[endedReason] : STATUS[exec.status];
 				const report = exec.reportState ? OUTCOME[exec.reportState] : null;
 				const failed = exec.reportState === "failed" || exec.endedReason === "failed";
@@ -91896,7 +91896,8 @@ function TicketDetail() {
 						detail.repositories.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Repositories, { repositories: detail.repositories }),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Executions, {
 							executions: detail.executions,
-							waitingForAnswer: pendingAsks.length > 0
+							waitingForAnswer: pendingAsks.length > 0,
+							closed
 						})
 					]
 				})]

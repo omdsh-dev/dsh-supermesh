@@ -252,7 +252,7 @@ export function TicketDetail(): ReactNode {
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Arrivals key={task.id} triggers={detail.triggers} inbox={detail.inbox} followups={detail.followups} labels={markdownLabels} />
               {detail.repositories.length > 1 && <Repositories repositories={detail.repositories} />}
-              <Executions executions={detail.executions} waitingForAnswer={pendingAsks.length > 0} />
+              <Executions executions={detail.executions} waitingForAnswer={pendingAsks.length > 0} closed={closed} />
             </aside>
           </div>
         </>
