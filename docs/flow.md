@@ -37,7 +37,7 @@ Worker 无独立收件箱，由项目编排通过 `dispatch_worker` / `send` 驱
 
 1. 采集器将渠道事件写入 `Trigger` 并归入 `Thread`；同一事件编辑原地更新原触发，重读后按最新事实处理。
 2. 聊天渠道入站先进入同主代理的 `reception`：日常问答与工单进度查询直接回复；需查仓、排查或研发交付时按实时权限档位（`canReadRepo` / `canPropose` / `canDispatch`）分流或发 `ask_user(approval)` 经管理员批准后委派 `orchestrator`。
-3. 话题已有活票订阅时投递给对应 `manager`；仅剩 `cancelled` 票时人类新消息回到 `orchestrator` 重评；`done` 终态票保留订阅但不阻塞新建工单。
+3. 话题已有活票订阅时投递给对应 `manager`；`done` 终态票保留订阅，不阻塞新建工单，并在人类于原话题发新消息时（无论是否 `@`）恢复同票并重新入队，原已结束运行记录保持不变。同话题只有一张结束票且未指向 `cancelled` 票时直接恢复；多张结束票需正文票号或引用对应结果卡片/消息明确指向一张，指向不同票的后续可分别恢复，指不清或涉及 `cancelled` 时交 `orchestrator` 分诊，不默认只唤醒最后一张。机器人、CI、系统事件与 `cancelled` 票不恢复；仅剩 `cancelled` 票时人类新消息回到 `orchestrator` 重评。
 4. 无有效订阅时，`Thread.triage=pending` 投 `orchestrator`，`claimed` 投归属 `manager`，`ignored` 仅记录；未 `@` 且不满足准入策略的触发不唤醒角色。
 5. `TicketThread` 统一承载 `source`（来源）、`followed`（跟进）与 `context`（仅上下文）三种关联；`context` 关联仅作参考，不参与路由、归属或授权。
 

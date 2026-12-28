@@ -64,6 +64,8 @@ const worktreeCases = new Set([
   'mainReadOnlyTools',
   'workerDispatchWorktree',
   'workerCheckoutMode',
+  'plainDirectoryProject',
+  'plainDirectoryPromotion',
   'workerDispatchFailure',
   'workerRedispatch',
   'workerTransientRetry',
@@ -129,7 +131,7 @@ async function start({ pluginStartup = ['pluginStartup', 'workerSkillAccess', 'w
       return next()
     if (titleCases.has(caseName))
       return next()
-    if (['pluginStartup', 'workerSkillAccess', 'workerRoleReload', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
+    if (['pluginStartup', 'workerSkillAccess', 'workerRoleReload', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput', 'plainDirectoryProject', 'plainDirectoryPromotion'].includes(caseName)) {
       const step = await next()
       if (step.kind === 'reject')
         return step
@@ -1255,8 +1257,17 @@ const cases = {
     assert.equal((await db.project.findById(project.id)).enabled, 0, '手动停用的项目不得在群目录同步时被重新启用')
     const plain = join(process.cwd(), 'mesh-room-plain')
     await mkdir(plain)
+    await writeFile(join(plain, 'notes.md'), '# plain room\n')
     await registerMeshWorkspaces([plain], runtime.ctx.workspaceRegistry)
-    assert.equal(runtime.ctx.workspaceRegistry.list().some(item => item.path === plain), false, '非 Git 群目录不得登记为工作区')
+    const plainWorkspace = runtime.ctx.workspaceRegistry.list().find(item => item.path === plain)
+    assert.ok(plainWorkspace, '普通非 Git 群目录应登记为独立工作区')
+    await projects.sync()
+    const plainRepo = await db.repository.findByWorkspace(plainWorkspace.id)
+    assert.ok(plainRepo, '普通目录工作区应同步为本地目录项目')
+    assert.notEqual(plainRepo.projectId, project.id, '普通目录不得与 Git 仓库合并为同一个项目')
+    assert.equal(plainRepo.remoteUrl, null)
+    assert.equal(plainRepo.defaultBranch, null)
+    assert.equal(existsSync(join(plain, '.git')), false, '同步普通目录不得自动 git init')
   },
   async roleImageOffload() {
     const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
@@ -2590,6 +2601,243 @@ const cases = {
     assert.notEqual((await db.worker.findById(queued.id)).startedAt, null, '补建工作树之后 Worker 必须真的起过')
     assert.equal((await db.ticket.findById(ticketId)).prepareError, null, '真正派工成功之后票面上不该留准备阶段的错误')
   },
+  async plainDirectoryProject() {
+    const { repository } = await import('@/service/repository.ts')
+    const { result } = await import('@/service/result.ts')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const firstDir = join(process.cwd(), 'plain-first')
+    const secondDir = join(process.cwd(), 'plain-second')
+    await mkdir(firstDir)
+    await mkdir(secondDir)
+    await writeFile(join(firstDir, 'deliverable.md'), '# first plain project\n')
+    await writeFile(join(secondDir, 'deliverable.md'), '# second plain project\n')
+
+    const first = await repository.addLocal({ directory: firstDir })
+    const second = await repository.addLocal({ directory: secondDir })
+    assert.notEqual(first.project.id, second.project.id, '两个普通目录必须分别建立独立项目')
+    assert.notEqual(first.repository.id, second.repository.id)
+    assert.equal(first.repository.remoteUrl, null)
+    assert.equal(first.repository.defaultBranch, null)
+    assert.equal(second.repository.remoteUrl, null)
+    assert.equal(second.repository.defaultBranch, null)
+    const firstWorkspace = runtime.ctx.workspaceRegistry.list().find(item => item.path === first.repository.directory)
+    const secondWorkspace = runtime.ctx.workspaceRegistry.list().find(item => item.path === second.repository.directory)
+    assert.ok(firstWorkspace, '普通目录应登记为官方独立工作区')
+    assert.ok(secondWorkspace, '另一个普通目录也应登记为官方独立工作区')
+    assert.notEqual(firstWorkspace.id, secondWorkspace.id, '未版本控制目录不能共用默认身份桶')
+    assert.equal((await db.repository.findByWorkspace(firstWorkspace.id))?.id, first.repository.id)
+    assert.equal((await db.repository.findByWorkspace(secondWorkspace.id))?.id, second.repository.id)
+    await projects.sync()
+    assert.equal((await db.repository.findByWorkspace(firstWorkspace.id))?.projectId, first.project.id)
+    assert.equal((await db.repository.findByWorkspace(secondWorkspace.id))?.projectId, second.project.id)
+    assert.equal(existsSync(join(firstDir, '.git')), false, '普通目录项目不得自动 git init')
+    assert.equal(existsSync(join(secondDir, '.git')), false, '第二个普通目录项目也不得自动 git init')
+
+    const reopened = await repository.addLocal({ directory: firstDir })
+    assert.equal(reopened.project.id, first.project.id)
+    assert.equal(reopened.repository.id, first.repository.id)
+    const listed = (await projects.list()).find(row => row.id === first.project.id)
+    assert.ok(listed)
+    assert.equal(listed.available, true)
+    assert.equal(listed.repositories[0]?.gitAvailable, false)
+    assert.equal(listed.repositories[0]?.remoteUrl, null)
+
+    const ticketId = 'plain-directory-ticket'
+    await db.ticket.create({ id: ticketId, projectId: first.project.id, channelId: 'github', title: '普通目录交付', description: '直接修改目录中的文件并交付，不需要 Git。', status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    const manager = await session.activate(await session.create('manager', { projectId: first.project.id }))
+    const callOn = async (agent, name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `plain-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(30000),
+        agent,
+      })
+      return outcome.results[0].result
+    }
+    const textOfTool = result => result.isError
+      ? String(result.error?.message ?? JSON.stringify(result))
+      : (result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : String(result.value))
+
+    const isolated = await callOn(manager, 'dispatch_worker', { ticketId, branch: 'plain-attempt' })
+    assert.equal(isolated.isError, true, '默认独立 worktree 应明确说明普通目录需要 Git')
+    const isolatedError = textOfTool(isolated)
+    assert.match(isolatedError, /普通目录|Git worktree|worktree/, isolatedError)
+    assert.match(isolatedError, /worktree:\s*false/, isolatedError)
+    assert.equal((await db.worker.listByTicket(ticketId)).length, 0, '被拒绝的 worktree 派工不得创建 Worker')
+    assert.equal(existsSync(join(firstDir, '.git')), false)
+
+    const held = runtime.holdPreStep()
+    const dispatchPromise = callOn(manager, 'dispatch_worker', { ticketId, worktree: false })
+    await held.entered
+    const workersOfTicket = await db.worker.listByTicket(ticketId)
+    assert.equal(workersOfTicket.length, 1)
+    const workerRow = workersOfTicket[0]
+    assert.equal(workerRow.directCheckout, 1)
+    const workerAgent = runtime.ctx.agents.get(SessionId(workerRow.id)) ?? await session.activate(workerRow.id)
+    assert.ok(workerAgent)
+    assert.equal(runtime.ctx.workingDirectory.get(workerAgent.session), first.repository.directory)
+    assert.equal(workerRow.workspaceDir, first.repository.directory)
+    assert.match((await dispatchPrompts(workerRow.id, ticketId))[0], /原目录直推模式（worktree: false）/)
+    assert.match((await dispatchPrompts(workerRow.id, ticketId))[0], /不要执行 git init/)
+    assert.match((await dispatchPrompts(workerRow.id, ticketId))[0], /需要 Git 的独立 worktree、分支与 PR\/MR 对普通目录不可用/)
+    assert.equal(existsSync(join(firstDir, '.git')), false)
+
+    const prReport = await callOn(workerAgent, 'report', { state: 'ready', summary: '尝试绑定 PR', changeRequest: 'https://github.com/example/plain-directory/pull/1' })
+    assert.equal(prReport.isError, true, '普通目录不能绑定远端 PR/MR')
+    assert.match(textOfTool(prReport), /普通目录项目不是 Git 仓库，不支持绑定 PR\/MR/)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'running', '失败的 PR 汇报不得改变工单状态')
+    assert.equal(existsSync(join(firstDir, '.git')), false)
+
+    await writeFile(join(firstDir, 'deliverable.md'), '# updated directly without git\n')
+    const readyReport = await callOn(workerAgent, 'report', { state: 'ready', summary: '已直接更新 deliverable.md 并验证内容。' })
+    assert.equal(readyReport.isError, false, JSON.stringify(readyReport))
+    held.release()
+    const dispatched = await dispatchPromise
+    assert.equal(dispatched.isError, false, JSON.stringify(dispatched))
+    await waitFor(async () => (await db.ticket.findById(ticketId)).status === 'ready')
+    await settle()
+    const readyTicket = await db.ticket.findById(ticketId)
+    assert.equal(readyTicket.resultSummary, '已直接更新 deliverable.md 并验证内容。')
+    assert.equal(readyTicket.workspaceDir, first.repository.directory)
+    const repoOfTicket = await primaryRepoOf(ticketId)
+    assert.equal(repoOfTicket.worktreePath, null)
+    assert.equal(repoOfTicket.branch, null)
+    assert.equal(repoOfTicket.status, 'ready')
+    assert.equal((await db.worker.findById(workerRow.id)).status, 'ended')
+
+    const readyResult = await result.getTicketResult(ticketId)
+    assert.equal(readyResult.repositories[0].gitAvailable, false)
+    assert.deepEqual(readyResult.repositories[0].availableMergeMethods, [])
+    assert.equal(readyResult.repositories[0].diff.filesChanged, 0)
+    assert.equal(readyResult.repositories[0].diff.error, null)
+    const merge = await result.mergeRepository(ticketId, first.repository.id, { method: 'merge' })
+    assert.equal(merge.ok, false)
+    assert.match(merge.error, /^git_required:/)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'ready')
+    await result.accept(ticketId)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'done')
+    assert.equal(existsSync(join(firstDir, '.git')), false)
+    assert.equal(await readFile(join(firstDir, 'deliverable.md'), 'utf8'), '# updated directly without git\n')
+
+    const afterDone = await repository.addLocal({ directory: firstDir })
+    assert.equal(afterDone.project.id, first.project.id)
+    assert.equal((await db.ticket.listByProject(first.project.id)).some(row => row.id === ticketId && row.status === 'done'), true, '重开普通目录项目必须保留已完成任务')
+    assert.equal((await db.ticket.listByProject(second.project.id)).length, 0, '另一个普通目录项目不得混入本目录任务')
+  },
+  async plainDirectoryPromotion() {
+    const { repository } = await import('@/service/repository.ts')
+    const { result } = await import('@/service/result.ts')
+    const { repositoryBadgePlan } = await import('@/client/pages/project/model.ts')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doUpdateSet({ enabled: 1 })).execute()
+    const directory = join(process.cwd(), 'plain-promotion')
+    await mkdir(directory)
+    await writeFile(join(directory, 'notes.md'), 'plain before external Git initialization\n')
+    const created = await repository.addLocal({ directory })
+    const ticketId = 'plain-promotion-ready'
+    await db.ticket.create({ id: ticketId, projectId: created.project.id, channelId: 'github', title: '普通目录既有任务', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    await db.ticketRepository.attachMany(ticketId, [created.repository.id], now)
+    await db.ticketRepository.markAllReady(ticketId, now)
+    await db.ticket.markReady(ticketId, '普通目录阶段已直接交付。', now)
+    const beforeList = (await projects.list()).find(row => row.id === created.project.id)
+    assert.equal(beforeList.repositories[0].gitAvailable, false)
+    assert.equal(beforeList.repositories[0].available, true)
+    const beforeResult = await result.getTicketResult(ticketId)
+    assert.equal(beforeResult.repositories[0].gitAvailable, false)
+    assert.deepEqual(beforeResult.repositories[0].availableMergeMethods, [])
+    assert.equal(beforeResult.repositories[0].diff.error, null)
+    assert.equal(existsSync(join(directory, '.git')), false)
+
+    await git('git', ['init', '-b', 'main'], { cwd: directory })
+    await git('git', ['config', 'user.name', 'External User'], { cwd: directory })
+    await git('git', ['config', 'user.email', 'external@example.invalid'], { cwd: directory })
+    await writeFile(join(directory, 'notes.md'), 'committed by the external user\n')
+    await git('git', ['add', '.'], { cwd: directory })
+    await git('git', ['commit', '-m', 'External user initialized Git'], { cwd: directory })
+    await git('git', ['remote', 'add', 'origin', 'https://github.com/example/plain-promotion.git'], { cwd: directory })
+    const externalHead = (await git('git', ['rev-parse', 'HEAD'], { cwd: directory })).stdout.trim()
+
+    await projects.sync()
+    const promotedRepo = await db.repository.findById(created.repository.id)
+    assert.equal(promotedRepo.projectId, created.project.id, '外部初始化为 Git 后必须保留同一项目身份')
+    assert.equal(promotedRepo.directory, created.repository.directory)
+    assert.equal(promotedRepo.remoteUrl, 'https://github.com/example/plain-promotion')
+    assert.equal(promotedRepo.defaultBranch, 'main')
+    assert.equal(promotedRepo.sourceKind, 'local')
+    const matchingProjects = (await projects.list()).filter(row => row.repositories.some(repo => repo.id === created.repository.id))
+    assert.equal(matchingProjects.length, 1, '重新识别后不得重复建项目')
+    assert.equal(matchingProjects[0].id, created.project.id)
+    assert.equal(matchingProjects[0].repositories.length, 1)
+    assert.equal(matchingProjects[0].repositories[0].gitAvailable, true)
+    assert.equal(matchingProjects[0].repositories[0].available, true)
+    assert.equal(repositoryBadgePlan(matchingProjects[0].repositories[0]).kind, 'git')
+    assert.equal(repositoryBadgePlan(matchingProjects[0].repositories[0]).showPlain, false)
+    assert.equal((await db.repository.listByProject(created.project.id)).length, 1)
+    const oldTicket = await db.ticket.findById(ticketId)
+    assert.equal(oldTicket.projectId, created.project.id)
+    assert.equal(oldTicket.status, 'ready')
+    assert.equal(oldTicket.resultSummary, '普通目录阶段已直接交付。')
+    const afterResult = await result.getTicketResult(ticketId)
+    assert.equal(afterResult.repositories[0].gitAvailable, true)
+    assert.deepEqual(afterResult.repositories[0].availableMergeMethods, [])
+    assert.equal(afterResult.repositories[0].diff.error, 'branch_not_found', '既有普通目录票没有旧分支，不能伪装成可合并的新限制')
+    assert.equal(existsSync(join(directory, '.agents', 'worktrees')), false)
+    assert.equal((await git('git', ['rev-parse', 'HEAD'], { cwd: directory })).stdout.trim(), externalHead, 'Supermesh 不得在外部仓库上新建提交')
+    assert.equal((await git('git', ['status', '--porcelain'], { cwd: directory })).stdout.trim(), '', '同步不得改写外部 Git 工作区')
+
+    const gitTicket = 'plain-promotion-git-work'
+    await db.ticket.create({ id: gitTicket, projectId: created.project.id, channelId: 'github', title: '升级后走官方 worktree 与 PR', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    const manager = await session.activate(await session.create('manager', { projectId: created.project.id }))
+    const callOn = async (agent, name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `promotion-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(30000),
+        agent,
+      })
+      return outcome.results[0].result
+    }
+    const textOf = item => item.content ? item.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : String(item.value)
+    const held = runtime.holdPreStep()
+    const dispatchPromise = callOn(manager, 'dispatch_worker', { ticketId: gitTicket, branch: 'promoted-git-workflow' })
+    await held.entered
+    const gitWorkerRow = (await db.worker.listByTicket(gitTicket))[0]
+    assert.ok(gitWorkerRow)
+    const gitWorkerAgent = runtime.ctx.agents.get(SessionId(gitWorkerRow.id)) ?? await session.activate(gitWorkerRow.id)
+    assert.ok(gitWorkerAgent)
+    const expectedWorktree = join(created.repository.directory, '.agents', 'worktrees', 'dsh', 'promoted-git-workflow')
+    const gitTicketRepo = await primaryRepoOf(gitTicket)
+    assert.equal(gitWorkerRow.directCheckout, 0, '升级为 Git 仓库后默认派工必须走独立 worktree')
+    assert.equal(gitTicketRepo.worktreePath, expectedWorktree)
+    assert.equal(gitTicketRepo.branch, 'dsh/promoted-git-workflow')
+    assert.equal(gitTicketRepo.baseBranch, 'main')
+    assert.notEqual(gitTicketRepo.worktreePath, directory)
+    assert.equal(existsSync(gitTicketRepo.worktreePath), true)
+    assert.equal(runtime.ctx.workingDirectory.get(gitWorkerAgent.session), expectedWorktree)
+    const prompt = (await dispatchPrompts(gitWorkerRow.id, gitTicket))[0]
+    assert.ok(prompt)
+    assert.match(prompt, /独立工作树|独立 Git worktree|\.agents[\\/]worktrees/)
+    assert.match(prompt, /dsh\/promoted-git-workflow/)
+    assert.doesNotMatch(prompt, /原目录直推模式|不要执行 git init/, '升级后派工提示不得残留普通目录限制')
+
+    const prUrl = 'https://github.com/example/plain-promotion/pull/42'
+    const reported = await callOn(gitWorkerAgent, 'report', { state: 'ready', summary: '外部升级后已在官方 worktree 完成并绑定仓库级 PR。', changeRequest: prUrl })
+    assert.equal(reported.isError, false, JSON.stringify(reported))
+    assert.match(textOf(reported), /recorded plain-promotion-git-work · ready/)
+    const boundRepo = await primaryRepoOf(gitTicket)
+    assert.equal(boundRepo.prUrl, prUrl)
+    assert.equal(boundRepo.prState, 'open')
+    held.release()
+    const dispatched = await dispatchPromise
+    assert.equal(dispatched.isError, false, JSON.stringify(dispatched))
+    await waitFor(async () => (await db.ticket.findById(gitTicket)).status === 'ready')
+    await settle()
+    const promotedResult = await result.getTicketResult(gitTicket)
+    assert.equal(promotedResult.repositories[0].gitAvailable, true)
+    assert.equal(promotedResult.repositories[0].prUrl, prUrl)
+    assert.equal(promotedResult.repositories[0].status, 'ready')
+    assert.deepEqual(promotedResult.repositories[0].availableMergeMethods, ['pr', 'merge', 'squash'])
+    assert.equal((await db.ticket.findById(ticketId)).resultSummary, '普通目录阶段已直接交付。')
+    assert.equal((await git('git', ['rev-parse', 'HEAD'], { cwd: directory })).stdout.trim(), externalHead)
+    assert.equal((await git('git', ['status', '--porcelain'], { cwd: directory })).stdout.trim(), '')
+  },
   async workerCheckoutMode() {
     const p = await project('checkout-mode-project')
     await initRepository(p.directory)
@@ -3778,16 +4026,24 @@ const cases = {
     const thread = await recordThread({ channel: 'github', refId: 'example/completed-thread:1', kind: 'issue', title: 'Completed thread', url: 'https://github.com/example/completed-thread/issues/1', createdAt: now, updatedAt: now, projectId: p.id })
     await db.thread.claim(thread.id, p.id, now)
     const researchId = 'completed-thread-research'
-    await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'done', createdAt: now, updatedAt: now, startedAt: now, endedAt: now, paused: 0, prepareError: null })
+    await db.ticket.create({ id: researchId, projectId: p.id, channelId: 'github', title: '调研兼容方案', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
     await db.ticketThread.link(researchId, thread.id, now)
+    const { authorization } = await import('@/service/authorization.ts')
+    await authorization.confirm(researchId)
+    await db.ticket.finish(researchId, 'done', now, now)
     const comment = (id, login, body, type = 'User') => ({ id, body, html_url: `${thread.url}#issuecomment-${id}`, user: { login, type }, created_at: now, updated_at: now })
     const ingestor = createGitBinding(githubProvider, github).ingestor
-    // 做完的票保留订阅：人没 @ bot 时那条线保持结束，也不改投主编排。
+    // 做完的票保留订阅：人在原话题继续说话，即使没 @ bot 也恢复这张票。
     await courier.ingest(ingestor, thread, comment(8001, 'hairyf', '就按你这个方向做'), 'comment', baseline, 'comment')
     const approvalTrigger = `${thread.id}:comment:8001`
-    assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}:ticket:${researchId}`), undefined, 'a done ticket must not receive the approval')
+    assert.equal((await db.inbox.findById(`${approvalTrigger}:inbox:${p.id}:ticket:${researchId}`))?.ticketId, researchId, 'a human follow-up without a mention must revive the done ticket and reach its manager')
     assert.equal(await db.inbox.findById(`${approvalTrigger}:inbox:main`), undefined, 'a done ticket still holds the thread against re-triage')
-    assert.equal((await db.ticket.findById(researchId))?.status, 'done', 'the done ticket must not be revived without a mention')
+    assert.equal((await db.ticket.findById(researchId))?.status, 'queued', 'the done ticket must be revived without a mention')
+    const revivedWorker = (await db.worker.listByTicket(researchId)).at(-1)
+    assert.equal(revivedWorker?.status, 'queued', 'reviving the ticket must queue a worker')
+    assert.equal(revivedWorker?.priority, 'human', 'the human follow-up must queue work at human priority')
+    await db.worker.end(revivedWorker.id, 'stopped', new Date().toISOString())
+    await db.ticket.finish(researchId, 'done', now, now)
     // 做完的票不占话题：调研结论获批后，主编排可以在同一条话题上开实施票。
     const orchestrator = await session.activate(await session.create('orchestrator', {}))
     const created = await runtime.ctx.tools.execute({
@@ -3805,10 +4061,11 @@ const cases = {
     // 新票跟着之后，同一条话题上的话回到项目编排，并挂在这张票上。
     await courier.ingest(ingestor, thread, comment(8002, 'hairyf', '开始吧'), 'comment', baseline, 'comment')
     assert.equal((await db.inbox.findById(`${thread.id}:comment:8002:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId, 'the live ticket must take the thread')
-    // 人 @ bot 时只唤醒当前那张票：更早的调研票保持结束，不会被一起拉起来。
+    // 已有活票且没有明确指向旧票时只跟进活票，更早的调研票保持结束。
     await courier.ingest(ingestor, thread, comment(8003, 'hairyf', '@hairyfbot 继续'), 'comment', baseline, 'comment')
     assert.equal((await db.ticket.findById(researchId))?.status, 'done', 'an older done ticket must stay finished')
-    assert.deepEqual(await db.worker.listByTicket(researchId), [], 'an older done ticket must not queue a worker')
+    assert.deepEqual((await db.worker.listByTicket(researchId)).filter(row => row.status !== 'ended'), [], 'an older done ticket must not queue another worker')
+    assert.equal((await db.worker.listByTicket(researchId)).length, 1, 'the revived run history stays attached to its original worker record')
     assert.equal((await db.inbox.findById(`${thread.id}:comment:8003:inbox:${p.id}:ticket:${implementationId}`))?.ticketId, implementationId)
     // 同一话题允许继续新建独立工单。
     const parallel = await runtime.ctx.tools.execute({
