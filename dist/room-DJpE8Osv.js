@@ -11713,10 +11713,13 @@ function createGitBinding(provider, channel) {
 			scope: (target) => provider.source(target),
 			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
 			probe: (projectId, signal) => channel.probe(projectId, signal),
-			comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
+			comments: async (target, signal) => provider.deliveryComments ? provider.deliveryComments(channel, target, signal) : (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
 			authorId: (row) => provider.authorId(row),
 			body: (row) => provider.deliveryBody(row),
-			post: async (target, body, signal) => record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body })),
+			post: async (target, body, signal, reply) => {
+				if (reply && provider.postReply) return record$2(await provider.postReply(channel, target, body, reply, signal));
+				return record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body }));
+			},
 			commentUrl: (row, target) => provider.commentUrl(row, target),
 			skipReasons: provider.skipReasons
 		},
@@ -24894,6 +24897,87 @@ const githubPull = defineService({ async collect(remote, projectId, threadId, si
 		};
 	});
 } });
+// src/channel/git/github/reply.ts
+const MAX_PARENT_HOPS = 16;
+function missing$1(error) {
+	return error instanceof ChannelError && error.code === "not_found";
+}
+function positiveInteger(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function inThread(row, target) {
+	if (typeof row.html_url === "string" && row.html_url) try {
+		const parsed = githubResource.parse(row.html_url);
+		return parsed.kind === "pull" && parsed.repository === target.repository && parsed.number === target.number;
+	} catch {
+		return false;
+	}
+	if (typeof row.pull_request_url === "string" && row.pull_request_url) {
+		const match = /\/repos\/([^/]+\/[^/]+)\/pulls\/([1-9]\d*)$/.exec(row.pull_request_url);
+		return Boolean(match && match[1].toLowerCase() === target.repository && Number(match[2]) === target.number);
+	}
+	return true;
+}
+function triggerCommentId(reply, target) {
+	if (reply.triggerUrl) try {
+		const parsed = githubResource.parse(reply.triggerUrl);
+		if (parsed.kind !== "pull" || parsed.repository !== target.repository || parsed.number !== target.number) return null;
+		const match = /^#discussion_r([1-9]\d*)$/.exec(new URL(reply.triggerUrl).hash);
+		if (match) {
+			const id = Number(match[1]);
+			return Number.isSafeInteger(id) ? id : null;
+		}
+	} catch {
+		return null;
+	}
+	const parts = reply.triggerId.split(":");
+	if (parts.at(-2) !== "review_comment") return null;
+	const suffix = parts.at(-1);
+	if (!suffix || !/^[1-9]\d*$/.test(suffix)) return null;
+	const id = Number(suffix);
+	return Number.isSafeInteger(id) ? id : null;
+}
+async function resolveRoot(remote, target, commentId, signal) {
+	let current = commentId;
+	const seen = /* @__PURE__ */ new Set();
+	for (let hop = 0; hop < MAX_PARENT_HOPS; hop += 1) {
+		if (seen.has(current)) return null;
+		seen.add(current);
+		let row;
+		try {
+			row = record$2(await remote.request(target.site, `repos/${target.repository}/pulls/comments/${current}`, signal));
+		} catch (error) {
+			if (missing$1(error)) return null;
+			throw error;
+		}
+		if (!inThread(row, target)) return null;
+		if (positiveInteger(row.in_reply_to_id)) {
+			current = row.in_reply_to_id;
+			continue;
+		}
+		return current;
+	}
+	return null;
+}
+const githubReply = defineService({
+	async comments(remote, target, signal) {
+		const rows = (await remote.pages(target.site, githubResource.commentsPath(target), signal)).rows;
+		if (target.kind === "pull") rows.push(...(await remote.pages(target.site, `${githubResource.apiRoot(target)}/comments`, signal)).rows);
+		return rows;
+	},
+	async reply(remote, target, body, reply, signal) {
+		if (target.kind === "pull") {
+			const commentId = triggerCommentId(reply, target);
+			const root = commentId ? await resolveRoot(remote, target, commentId, signal) : null;
+			if (root) try {
+				return record$2(await remote.request(target.site, `repos/${target.repository}/pulls/${target.number}/comments/${root}/replies`, signal, "POST", { body }));
+			} catch (error) {
+				if (!missing$1(error)) throw error;
+			}
+		}
+		return record$2(await remote.request(target.site, githubResource.commentsPath(target), signal, "POST", { body }));
+	}
+});
 // src/channel/_shared/proxy.ts
 async function channelProxyEnvironment(url, inherited) {
 	const env = { ...inherited };
@@ -26440,6 +26524,8 @@ const githubProvider = {
 	apiRoot: (target) => githubResource.apiRoot(target),
 	commentsPath: (target) => githubResource.commentsPath(target),
 	threadRefId: (target) => githubResource.threadRefId(target),
+	deliveryComments: (remote, target, signal) => githubReply.comments(remote, target, signal),
+	postReply: (remote, target, body, reply, signal) => githubReply.reply(remote, target, body, reply, signal),
 	validateTopic: (row, target) => githubResource.validate(row, target),
 	item: (row, kind) => githubResource.item(row, kind),
 	fetchRepository: async (remote, site, repository, signal) => record$2(await remote.request(site, `repos/${repository}`, signal)),
@@ -26858,6 +26944,68 @@ const gitlabMergeRequest = defineService({ async observe(remote, projectId, thre
 		onClosed: (id, threadRow, outcome, at) => remote.threadClosed(id, threadRow, outcome, at)
 	});
 } });
+// src/channel/git/gitlab/reply.ts
+function missing(error) {
+	return error instanceof ChannelError && error.code === "not_found";
+}
+function notesOf(discussion) {
+	if (!Array.isArray(discussion.notes)) return [];
+	return discussion.notes.filter((note) => Boolean(note) && typeof note === "object" && !Array.isArray(note));
+}
+function numericId(value) {
+	if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
+	if (typeof value === "string" && /^[1-9]\d*$/.test(value)) {
+		const id = Number(value);
+		return Number.isSafeInteger(id) ? id : null;
+	}
+	return null;
+}
+function triggerNoteId(reply, target) {
+	if (reply.triggerUrl) try {
+		const parsed = gitlabResource.parse(reply.triggerUrl, target.site);
+		if (parsed.kind !== "pull" || parsed.repository !== target.repository || parsed.number !== target.number) return null;
+		const match = /^#note_([1-9]\d*)$/.exec(new URL(reply.triggerUrl).hash);
+		if (match) {
+			const id = Number(match[1]);
+			return Number.isSafeInteger(id) ? id : null;
+		}
+	} catch {
+		return null;
+	}
+	const parts = reply.triggerId.split(":");
+	if (parts.at(-2) !== "note") return null;
+	return numericId(parts.at(-1));
+}
+async function findDiscussion(remote, target, noteId, signal) {
+	let rows;
+	try {
+		rows = (await remote.pages(target.site, `${gitlabResource.apiRoot(target)}/discussions`, signal)).rows;
+	} catch (error) {
+		if (missing(error)) return null;
+		throw error;
+	}
+	for (const discussion of rows) {
+		const notes = notesOf(discussion);
+		if (!notes.some((note) => numericId(note.id) === noteId)) continue;
+		if (!notes.some((note) => note.type === "DiffNote" || note.position !== void 0 && note.position !== null)) return null;
+		return (typeof discussion.id === "string" ? discussion.id : typeof discussion.id === "number" && Number.isSafeInteger(discussion.id) ? String(discussion.id) : "") || null;
+	}
+	return null;
+}
+const gitlabReply = defineService({ async reply(remote, target, body, reply, signal) {
+	const topLevel = async () => record$2(await remote.request(target.site, `${gitlabResource.apiRoot(target)}/notes`, signal, "POST", { body }));
+	if (target.kind !== "pull") return topLevel();
+	const noteId = triggerNoteId(reply, target);
+	if (!noteId) return topLevel();
+	const discussionId = await findDiscussion(remote, target, noteId, signal);
+	if (!discussionId) return topLevel();
+	try {
+		return record$2(await remote.request(target.site, `${gitlabResource.apiRoot(target)}/discussions/${encodeURIComponent(discussionId)}/notes`, signal, "POST", { body }));
+	} catch (error) {
+		if (!missing(error)) throw error;
+		return topLevel();
+	}
+} });
 // src/channel/git/gitlab/runner.ts
 var GitLabError = class extends ChannelError {};
 var FetchGitLabRunner = class {
@@ -27047,6 +27195,7 @@ const gitlabProvider = {
 	apiRoot: (target) => gitlabResource.apiRoot(target),
 	commentsPath: (target) => gitlabResource.commentsPath(target),
 	threadRefId: (target) => gitlabResource.threadRefId(target),
+	postReply: (remote, target, body, reply, signal) => gitlabReply.reply(remote, target, body, reply, signal),
 	validateTopic: (row, target) => gitlabResource.validateTopic(row, target),
 	validateNote: (row, target) => gitlabResource.validateNote(row, target),
 	item: (row, kind, target) => gitlabResource.item(row, kind, target),
@@ -27542,7 +27691,7 @@ const courier = defineService({
 			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
 			const trigger = await db.trigger.findById(row.triggerId);
 			const thread = trigger && await db.thread.findById(trigger.threadId);
-			if (!thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
+			if (!trigger || !thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
 			const target = await port.parse(thread.url);
 			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
 			const project = await projectFor(port, thread, target, ticket?.projectId);
@@ -27555,7 +27704,8 @@ const courier = defineService({
 			return {
 				thread,
 				target,
-				project
+				project,
+				trigger
 			};
 		};
 		const deliver = async () => {
@@ -27617,7 +27767,7 @@ const courier = defineService({
 						ok: false,
 						reason: "delivery_superseded"
 					};
-					await destination(current);
+					const { trigger } = await destination(current);
 					await db.inbox.markSending(row.id);
 					posting = true;
 					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
@@ -27633,7 +27783,10 @@ const courier = defineService({
 							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
 						}
 					}
-					remote = await port.post(target, `${body}\n\n${marker}`, signal);
+					remote = await port.post(target, `${body}\n\n${marker}`, signal, {
+						triggerId: trigger.id,
+						triggerUrl: trigger.url
+					});
 				}
 				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
 				const result = {
@@ -28779,7 +28932,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Df0KhlKU.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-cP8pC1we.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28827,7 +28980,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-O-bGleQr.js");
+					const { chat } = await import("./chat-K7A-xjiz.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28847,10 +29000,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-O-bGleQr.js");
+			const { chat } = await import("./chat-K7A-xjiz.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Df0KhlKU.js");
+			const { bot } = await import("./bot-cP8pC1we.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -36927,12 +37080,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Df0KhlKU.js");
+			const { bot } = await import("./bot-cP8pC1we.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-O-bGleQr.js");
+			const { chat } = await import("./chat-K7A-xjiz.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36991,7 +37144,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-O-bGleQr.js");
+	const { chat } = await import("./chat-K7A-xjiz.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38697,7 +38850,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-O-bGleQr.js");
+	const { chat } = await import("./chat-K7A-xjiz.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38792,7 +38945,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-O-bGleQr.js");
+		const { chat } = await import("./chat-K7A-xjiz.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

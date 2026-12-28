@@ -30,10 +30,16 @@ export function createGitBinding(provider: GitProvider, channel: GitChannelInsta
     scope: target => provider.source(target),
     projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
     probe: (projectId, signal) => channel.probe(projectId, signal),
-    comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
+    comments: async (target, signal) => provider.deliveryComments
+      ? provider.deliveryComments(channel, target, signal)
+      : (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
     authorId: row => provider.authorId(row),
     body: row => provider.deliveryBody(row),
-    post: async (target, body, signal) => record(await channel.request(target.site, provider.commentsPath(target).split('?')[0]!, signal, 'POST', { body })),
+    post: async (target, body, signal, reply) => {
+      if (reply && provider.postReply)
+        return record(await provider.postReply(channel, target, body, reply, signal))
+      return record(await channel.request(target.site, provider.commentsPath(target).split('?')[0]!, signal, 'POST', { body }))
+    },
     commentUrl: (row, target) => provider.commentUrl(row, target),
     skipReasons: provider.skipReasons,
   }

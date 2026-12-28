@@ -14,6 +14,7 @@ import { identity, now, number, record, text, timestamp } from '@/channel/_share
 import { bindThreads } from '@/channel/_shared/thread'
 import { isSettledChangeRequest } from '@/channel/git/change-request'
 import { githubCi, githubPull } from '@/channel/git/github/ci'
+import { githubReply } from '@/channel/git/github/reply'
 import { GITHUB_SITE, githubResource } from '@/channel/git/github/resource'
 import { ExecFileGhRunner } from '@/channel/git/github/runner'
 import { db } from '@/database'
@@ -130,6 +131,8 @@ export const githubProvider: GitProvider = {
   apiRoot: target => githubResource.apiRoot(target),
   commentsPath: target => githubResource.commentsPath(target),
   threadRefId: target => githubResource.threadRefId(target),
+  deliveryComments: (remote, target, signal) => githubReply.comments(remote, target, signal),
+  postReply: (remote, target, body, reply, signal) => githubReply.reply(remote, target, body, reply, signal),
   validateTopic: (row, target) => githubResource.validate(row, target),
   item: (row, kind) => githubResource.item(row, kind),
   fetchRepository: async (remote, site, repository, signal) => record(await remote.request(site, `repos/${repository}`, signal)),
