@@ -26,7 +26,7 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 
 ## 多仓执行、Timeline 与汇报
 
-- **工单隔离工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，须传描述改动的英文短语 `branch`（自动加 `dsh/` 前缀，不带任务号）。系统按官方协议通过宿主 worktree 服务在参与仓库根目录 `.agents/worktrees/<branch>` 下创建独立 worktree（分支 `dsh/<英文短语>`）并记入 Worker 会话日志，Worker 工作目录指向首个仓库 worktree，支持单仓与多仓协同；工单结束归档时由官方机制自动回收，未覆盖的复用/多仓/历史目录由插件做幂等安全补偿。
+- **工单隔离工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，须传描述改动的英文短语 `branch`（自动加 `dsh/` 前缀，不带任务号）。系统通过宿主 worktree 服务为每个参与仓库创建本票独立 worktree 并记入 Worker 会话日志；Worker 工作目录指向首个仓库 worktree，其余仓库路径写入派工提示。工单归档时由官方机制回收，有未提交改动或仍被引用的工作树保留为证据。
 - **DSH Timeline 进度**：派工时自动向 Worker 导入初始分仓任务树；Worker 使用 `timeline_tree` / `timeline_tasks` 维护任务进度，项目编排与 Web 面板实时读取任务树、进度 `[done/total]` 与 `IntervalReport`，人类可在线标注、调整优先级与暂停/继续。
 - **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址（单票支持跟踪多条 PR/MR），本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
 - **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板）。

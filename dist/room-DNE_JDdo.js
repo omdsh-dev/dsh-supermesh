@@ -29454,7 +29454,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CHrcvnh2.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-bMlzbTiv.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29502,7 +29502,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-Dp3zF6cz.js");
+					const { chat } = await import("./chat-BWUdE-NN.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29522,10 +29522,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-Dp3zF6cz.js");
+			const { chat } = await import("./chat-BWUdE-NN.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-CHrcvnh2.js");
+			const { bot } = await import("./bot-bMlzbTiv.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -37787,12 +37787,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-CHrcvnh2.js");
+			const { bot } = await import("./bot-bMlzbTiv.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-Dp3zF6cz.js");
+			const { chat } = await import("./chat-BWUdE-NN.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37851,7 +37851,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-Dp3zF6cz.js");
+	const { chat } = await import("./chat-BWUdE-NN.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39557,7 +39557,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-Dp3zF6cz.js");
+	const { chat } = await import("./chat-BWUdE-NN.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39652,7 +39652,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-Dp3zF6cz.js");
+		const { chat } = await import("./chat-BWUdE-NN.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -39995,7 +39995,7 @@ function formatWorkerDispatchPrompt(input, refs) {
 	const checkout = input.worktree === false ? input.plainDirectory ? "工作目录：原目录直推模式（worktree: false）。参与目录中含普通非 Git 目录：普通目录不要执行 git init、分支、提交或 PR/MR，直接在该目录内完成工作并验证；Git 仓库仍按既有分支/交付流程处理。需要 Git 的独立 worktree、分支与 PR/MR 对普通目录不可用。" : "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
 	const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length ? [
 		`工作目录：${input.ticket.workspaceDir ?? "."}`,
-		"参与仓库（各自为独立的 Git worktree，位于仓库根目录 .agents/worktrees 下；多仓时按下列路径访问）：",
+		"参与仓库（各自为独立的 Git worktree，按下列路径访问）：",
 		...input.repositories.map((repo) => `- ${repo.slug} (${repo.name}) | path=${repo.worktreePath ?? "-"} | branch=${repo.branch ?? "-"} | base=${repo.baseBranch ?? "-"} | mode=${repo.remoteUrl ? "remote" : "local"}`)
 	].join("\n") : "";
 	const modeLine = !input.dispatched && input.ticket.deliveryMode === "task" ? "交付模式：task（非代码执行，如 OPS 运维/排障/调研/报告/评审）。挂载仓库仅作工作区与参考，不要提交代码或开 PR，完成后通过 report(ready) 交付摘要与 deliverables 产物即可自动收口。" : "";

@@ -71,7 +71,7 @@ async function resolveWorkerRepositories(
 
 export const dispatch_worker = defineTool({
   name: 'dispatch_worker',
-  description: '给本项目的一张票拉起单 Worker，在参与仓库本地 .agents/worktrees 的独立 worktree 中协同执行；普通非 Git 目录项目不支持 worktree（会提示需要 Git），请传 worktree: false 直接在该目录执行，系统不会自动 git init。复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
+  description: '给本项目的一张票拉起单 Worker，在参与仓库的独立 worktree 中协同执行；普通非 Git 目录项目不支持 worktree（会提示需要 Git），请传 worktree: false 直接在该目录执行，系统不会自动 git init。复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -85,7 +85,7 @@ export const dispatch_worker = defineTool({
     },
     worktree: {
       type: 'boolean',
-      description: '默认 true，通过官方 worktree 服务在参与仓库根目录 .agents/worktrees/<branch> 创建独立 worktree（需要参与目录是 Git 仓库）。仅在发布版本、用户明确要求直推当前分支，或参与目录是普通非 Git 目录时传 false（原目录直接执行，不创建分支/PR）。',
+      description: '默认 true，为参与仓库创建本票独立 worktree（需要参与目录是 Git 仓库）。仅在发布版本、用户明确要求直推当前分支，或参与目录是普通非 Git 目录时传 false（原目录直接执行，不创建分支/PR）。',
     },
     branch: {
       type: 'string',
