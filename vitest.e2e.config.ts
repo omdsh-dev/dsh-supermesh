@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
-import { closeDsh, exerciseOfflineRecovery, getDshErrors, launchDsh, launchMutableDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionMenu, openSupermeshOrchestratorSession, rebuildMutableDsh, reenableWithForge, restartDsh, supermeshRequest } from './test/__setup__/commands'
+import { closeDsh, exerciseOfflineRecovery, getDshErrors, launchDsh, launchMutableDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionMenu, openSupermeshOrchestratorSession, processingBarMetrics, rebuildMutableDsh, recoveryDbState, reenableWithForge, restartDsh, seedOverviewLoad, seedRecoveryFixture, supermeshAnonymousRequest, supermeshRequest, ticketDetailLayoutMetrics, uiClickButton, uiClickRowButton, uiOpen, uiReload, uiSetViewport, uiStopwatch, uiWaitForText } from './test/__setup__/commands'
 
 const srcDirectory = fileURLToPath(new URL('./src', import.meta.url)).replaceAll('\\', '/')
 
@@ -39,6 +39,19 @@ export default defineConfig({
         openSupermeshManagerSessionMenu,
         openSupermeshAgentsSettings,
         openSupermeshAgentsSettingsAfterSessionExpiry,
+        seedRecoveryFixture,
+        uiOpen,
+        uiClickButton,
+        uiWaitForText,
+        uiStopwatch,
+        uiClickRowButton,
+        supermeshAnonymousRequest,
+        recoveryDbState,
+        seedOverviewLoad,
+        processingBarMetrics,
+        ticketDetailLayoutMetrics,
+        uiReload,
+        uiSetViewport,
       },
     },
     sequence: {

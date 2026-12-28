@@ -45,6 +45,7 @@ export interface EventRecord {
   dispositions: readonly DispositionRecord[]
   route: RouteRecord
   contexts?: readonly EventContextRecord[]
+  canReevaluate: boolean
   skipped?: 'not-mentioned' | 'ignored'
 }
 
@@ -171,4 +172,5 @@ export const OUTCOMES: Partial<Record<string, DshSupermeshKey>> = {
   skipped: 'triggerOutcomeSkipped',
   reattached: 'triggerOutcomeReattached',
   created: 'triggerOutcomeCreated',
+  paused: 'triggerOutcomePaused',
 }

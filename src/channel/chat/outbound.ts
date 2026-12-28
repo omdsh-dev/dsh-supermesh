@@ -38,6 +38,7 @@ import { singlet } from '@/runtime/singlet'
 import { chatAdministratorsFor } from '@/service/admission'
 import { courier } from '@/service/courier'
 import { deliverable } from '@/service/deliverable'
+import { processing } from '@/service/processing'
 import { setting } from '@/service/setting'
 import { extractImagePathsFromText } from '@/service/ticket-media'
 
@@ -238,6 +239,8 @@ export function createChatOutbound(
   }
 
   async function publish(inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
+    if (await processing.isPaused())
+      return { ok: false, reason: 'processing_paused' }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
       if (!row)
@@ -693,6 +696,8 @@ export function createChatOutbound(
 
   async function flush(signal?: AbortSignal): Promise<({ id: string } & DeliveryResult)[]> {
     signal?.throwIfAborted()
+    if (await processing.isPaused())
+      return []
     if (!(await ctx.isEnabled()))
       return []
     const credentials = await ctx.deps.loadCredentials()
