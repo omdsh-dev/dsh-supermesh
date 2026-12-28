@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
+import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult, TriggerRow } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type {
   AnswerPort,
@@ -331,12 +331,12 @@ export const courier = defineService({
       await db.inbox.answerByUser(id, answer, now())
   },
   async publish<Resource>(port: DeliveryPort<Resource>, inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
-    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string } }> => {
+    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string }, trigger: TriggerRow }> => {
       if (row.type !== 'user' || !['notice', 'ask'].includes(row.kind) || !row.triggerId)
         throw new ChannelError('invalid_delivery')
       const trigger = await db.trigger.findById(row.triggerId)
       const thread = trigger && await db.thread.findById(trigger.threadId)
-      if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
+      if (!trigger || !thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
       const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
@@ -351,7 +351,7 @@ export const courier = defineService({
         if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id))
           throw new ChannelError('unsubscribed_thread')
       }
-      return { thread, target, project }
+      return { thread, target, project, trigger }
     }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
@@ -404,7 +404,7 @@ export const courier = defineService({
           const current = await db.inbox.findById(row.id)
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
-          await destination(current)
+          const { trigger } = await destination(current)
           await db.inbox.markSending(row.id)
           posting = true
           let body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
@@ -427,7 +427,7 @@ export const courier = defineService({
                 body = `${body}\n\n${extraLines.join('\n')}`
             }
           }
-          remote = await port.post(target, `${body}\n\n${marker}`, signal)
+          remote = await port.post(target, `${body}\n\n${marker}`, signal, { triggerId: trigger.id, triggerUrl: trigger.url })
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))
           throw new ChannelError('managed_comment_mismatch')
