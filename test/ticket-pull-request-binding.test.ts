@@ -74,6 +74,31 @@ describe('一条 PR 只归一张票', () => {
     expect(await ticket.claimPullRequest('T-002', thread9, url9, later)).toEqual({ ok: false, reason: 'closed' })
   })
 
+  it('原票已结束时活跃替代票可以承接 PR，原票历史绑定保持原样', async () => {
+    await ticket.finish('T-001', 'done', at, later)
+    expect(await ticket.claimPullRequest('T-002', thread7, prUrl, later)).toEqual({ ok: true })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([prUrl])
+    expect(await connection.selectFrom('ticket_repository').select(['prUrl']).where('ticketId', '=', 'T-001').execute()).toEqual([{ prUrl }])
+    const links = await connection.selectFrom('ticket_thread').select(['ticketId', 'ownsPullRequest']).where('threadId', '=', thread7).orderBy('ticketId').execute()
+    expect(links).toEqual([
+      { ticketId: 'T-001', ownsPullRequest: 0 },
+      { ticketId: 'T-002', ownsPullRequest: 1 },
+    ])
+  })
+
+  it('未显式要求承接时，已结束原票仍占用 PR，自动发现不能悄悄转交', async () => {
+    await ticket.finish('T-001', 'done', at, later)
+    expect(await ticket.claimPullRequest('T-002', thread7, prUrl, later, { allowEndedOwner: false })).toEqual({ ok: false, reason: 'owned', owner: 'T-001' })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
+  })
+
+  it('原票仍是 ready 时继续拒绝第二张活跃票占用同一 PR', async () => {
+    await connection.updateTable('ticket').set({ status: 'ready' }).where('id', '=', 'T-001').execute()
+    expect(await ticket.claimPullRequest('T-002', thread7, prUrl, later)).toEqual({ ok: false, reason: 'owned', owner: 'T-001' })
+    expect(await ticket.ownedPullRequestUrls('T-002')).toEqual([])
+    expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', thread7).execute()).toEqual([{ ticketId: 'T-001' }])
+  })
+
   it('真正的主人重复认领是幂等的', async () => {
     expect(await ticket.claimPullRequest('T-001', thread7, prUrl, later)).toEqual({ ok: true })
     expect(await connection.selectFrom('ticket_thread').select('ticketId').where('threadId', '=', thread7).execute()).toEqual([{ ticketId: 'T-001' }])

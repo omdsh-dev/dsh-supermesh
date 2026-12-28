@@ -1,28 +1,59 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-experimental-forge-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import type { Selectable } from 'kysely'
+import type { Kysely, Selectable } from 'kysely'
 import type { GitProvider } from '@/channel/git'
-import type { DB } from '@/database/types'
+import type { CiState, DB, PullRequestState } from '@/database/types'
 import { getServerContext } from 'dsh-h3/utils'
 import { now } from '@/channel/_shared/primitives'
 import { githubResource, hasGitCapability } from '@/channel/git'
 import { db } from '@/database'
+import { Thread } from '@/database/models/thread'
+import { Ticket } from '@/database/models/ticket'
+import { TicketRepository } from '@/database/models/ticket-repository'
 import { server } from '@/server'
 import { githubEvidence, shellEvidence } from '@/service/forge.evidence'
 import { git } from '@/service/git'
 import { session } from '@/service/session'
 import { defineService } from '@/utils/service'
 
-type Ticket = Selectable<DB['ticket']>
+type TicketRow = Selectable<DB['ticket']>
 type RepositoryRow = Selectable<DB['repository']>
 
 const reconciled = new Set<string>()
 const outsiders = new Set<string>()
+const CLOSED_TICKET_STATUS = new Set(['done', 'cancelled'])
 
 export type BindResult
   = | { readonly ok: true }
     | { readonly ok: false, readonly reason: 'repository' | 'closed' | 'owned', readonly owner?: string }
+
+export interface BindEntry {
+  url: string
+  repositoryId?: string
+}
+
+interface ResolvedChangeRequest {
+  url: string
+  repo: RepositoryRow
+  providerId: string
+  refId: string
+  threadTitle: string
+  threadUrl: string
+}
+
+interface ChangeRequestFacts {
+  state: PullRequestState | null
+  ciState: CiState | null
+  mergedAt: string | null
+  mergeMethod: string | null
+}
+
+class BindAbort extends Error {
+  constructor(readonly result: BindResult) {
+    super('bind_aborted')
+  }
+}
 
 export const forge = defineService({
   async observe(source: Session, event: SessionEvent): Promise<void> {
@@ -52,7 +83,7 @@ export const forge = defineService({
         const urls = await evidenceOf(source, item.repo, item.branch ?? null, settled, true)
         if (!urls.length)
           continue
-        const bound = await attachToRepository(ticket, item.repo, urls)
+        const bound = await bindChangeRequests(ticket.id, urls.map(url => ({ url, repositoryId: item.repo.id })), { allowTakeover: false })
         if (!bound.ok && bound.reason === 'owned')
           getServerContext<Context>(server).logger.warn('supermesh: forge binding for %s refused: change request already owned by %s', ticket.id, bound.owner)
       }
@@ -82,7 +113,7 @@ export const forge = defineService({
         for (const item of repos) {
           const urls = await evidenceOf(source, item.repo, item.branch ?? null, true, false)
           if (urls.length)
-            await attachToRepository(ticket, item.repo, urls)
+            await bindChangeRequests(ticket.id, urls.map(url => ({ url, repositoryId: item.repo.id })), { allowTakeover: false })
         }
       }
       catch (error) {
@@ -91,22 +122,10 @@ export const forge = defineService({
     }
   },
   async bind(ticketId: string, url: string, repositoryId?: string): Promise<BindResult> {
-    const target = url.trim()
-    if (!target)
-      return { ok: false, reason: 'repository' }
-    const ticket = await db.ticket.findById(ticketId)
-    if (!ticket || ['done', 'cancelled'].includes(ticket.status))
-      return { ok: false, reason: 'closed' }
-    const project = await db.project.findById(ticket.projectId)
-    if (!project?.enabled)
-      return { ok: false, reason: 'repository' }
-    const candidates = await candidateRepositories(ticket, repositoryId)
-    for (const repo of candidates) {
-      if (!(await changeRequestOf(repo, target)))
-        continue
-      return attachToRepository(ticket, repo, [target])
-    }
-    return { ok: false, reason: 'repository' }
+    return bindChangeRequests(ticketId, [{ url, repositoryId }], { allowTakeover: true })
+  },
+  async bindMany(ticketId: string, entries: readonly BindEntry[]): Promise<BindResult> {
+    return bindChangeRequests(ticketId, entries, { allowTakeover: true })
   },
 })
 
@@ -117,7 +136,7 @@ export function ownedChangeRequestUrls(entries: readonly { url: string, origin: 
     .filter(url => repository !== null && githubRepositoryOf(url) === repository)
 }
 
-async function ticketRepositories(ticket: Ticket): Promise<Array<{ repo: RepositoryRow, branch: string | null, prUrl: string | null, remoteUrl: string | null }>> {
+async function ticketRepositories(ticket: TicketRow): Promise<Array<{ repo: RepositoryRow, branch: string | null, prUrl: string | null, remoteUrl: string | null }>> {
   const attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
   if (attached.length) {
     const repos = await Promise.all(attached.map(async (row) => {
@@ -130,7 +149,7 @@ async function ticketRepositories(ticket: Ticket): Promise<Array<{ repo: Reposit
   return projectRepos.map(repo => ({ repo, branch: null, prUrl: null, remoteUrl: repo.remoteUrl }))
 }
 
-async function candidateRepositories(ticket: Ticket, repositoryId?: string): Promise<RepositoryRow[]> {
+async function candidateRepositories(ticket: TicketRow, repositoryId?: string): Promise<RepositoryRow[]> {
   const projectRepos = await db.repository.listByProject(ticket.projectId)
   if (repositoryId)
     return projectRepos.filter(repo => repo.id === repositoryId)
@@ -225,90 +244,152 @@ function changeRequestScopeOf(provider: GitProvider, url: string, site: string):
   }
 }
 
-async function changeRequestOf(repo: RepositoryRow, url: string): Promise<boolean> {
-  const resolved = await git.resolveForRemote(repo.remoteUrl)
-  if (!resolved)
-    return false
-  return changeRequestScopeOf(resolved.provider, url, resolved.target.site) === resolved.provider.source(resolved.target)
-}
-
-async function attachToRepository(ticket: Ticket, repo: RepositoryRow, urls: readonly string[]): Promise<BindResult> {
-  if (!urls.length)
-    return { ok: false, reason: 'repository' }
-  const owned = new Set(await db.ticket.ownedPullRequestUrls(ticket.id))
-  const pending = urls.filter(url => !owned.has(url))
-  if (!pending.length)
-    return { ok: true }
-  let refusal: BindResult | undefined
-  for (const url of pending) {
-    const current = await db.ticket.findById(ticket.id)
-    if (!current || ['done', 'cancelled'].includes(current.status))
-      return { ok: false, reason: 'closed' }
-    if (!(await changeRequestOf(repo, url))) {
-      refusal = { ok: false, reason: 'repository' }
-      continue
-    }
-    const existingOwners = await db.ticketRepository.listByPullRequest(url)
-    let ownedByOther: string | undefined
-    for (const ownerRow of existingOwners) {
-      if (ownerRow.ticketId === current.id)
-        continue
-      const ownerTicket = await db.ticket.findById(ownerRow.ticketId)
-      if (ownerTicket && ownerTicket.status !== 'cancelled') {
-        ownedByOther = ownerTicket.id
-        break
-      }
-    }
-    if (ownedByOther) {
-      refusal = { ok: false, reason: 'owned', owner: ownedByOther }
-      continue
-    }
-    const threadId = await ensureThread(current, repo, url)
-    if (!threadId) {
-      refusal = { ok: false, reason: 'repository' }
-      continue
-    }
-    const at = now()
-    const claim = await db.ticket.claimPullRequest(current.id, threadId, url, at)
-    if (!claim.ok) {
-      refusal = claim
-      continue
-    }
-    const existingRepoRow = await db.ticketRepository.find(current.id, repo.id)
-    if (!existingRepoRow)
-      await db.ticketRepository.attachMany(current.id, [repo.id], at)
-    const nextPrState = existingRepoRow?.prState === 'merged' || existingRepoRow?.prState === 'closed'
-      ? 'open'
-      : (existingRepoRow?.prState ?? 'open')
-    await db.ticketRepository.setPullRequest(current.id, repo.id, url, nextPrState, null, at)
-  }
-  return refusal ?? { ok: true }
-}
-
-async function ensureThread(ticket: Ticket, repo: RepositoryRow, url: string): Promise<string | null> {
+async function resolveChangeRequest(repo: RepositoryRow, url: string): Promise<ResolvedChangeRequest | null> {
   const resolved = await git.resolveForRemote(repo.remoteUrl)
   if (!resolved)
     return null
   const { provider, target: remoteTarget } = resolved
-  const parsed = provider.parse(url, remoteTarget.site)
+  let parsed
+  try {
+    parsed = provider.parse(url, remoteTarget.site)
+  }
+  catch {
+    return null
+  }
   if (parsed.kind !== 'pull' || provider.source(parsed) !== provider.source(remoteTarget))
     return null
   const refId = provider.threadRefId(parsed)
-  const existing = await db.thread.findByRef(provider.id, refId)
-  if (existing)
-    return existing.id
-  const at = now()
-  return (await db.thread.record({
-    id: `${provider.id}:${refId}`,
-    channelId: provider.id,
+  return {
+    url,
+    repo,
+    providerId: provider.id,
     refId,
-    kind: 'pull',
-    title: `${provider.changeRequestLabel} ${provider.changeRequestSymbol}${parsed.number}`,
-    url: provider.url(parsed),
-    createdAt: at,
-    updatedAt: at,
-    projectId: ticket.projectId,
-    triage: 'claimed',
-    triagedAt: at,
-  })).id
+    threadTitle: `${provider.changeRequestLabel} ${provider.changeRequestSymbol}${parsed.number}`,
+    threadUrl: provider.url(parsed),
+  }
+}
+
+async function bindChangeRequests(ticketId: string, entries: readonly BindEntry[], options: { allowTakeover: boolean }): Promise<BindResult> {
+  const ticket = await db.ticket.findById(ticketId)
+  if (!ticket || CLOSED_TICKET_STATUS.has(ticket.status))
+    return { ok: false, reason: 'closed' }
+  const project = await db.project.findById(ticket.projectId)
+  if (!project?.enabled)
+    return { ok: false, reason: 'repository' }
+  const resolvedEntries: ResolvedChangeRequest[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const target = entry.url.trim()
+    if (!target)
+      return { ok: false, reason: 'repository' }
+    const candidates = await candidateRepositories(ticket, entry.repositoryId)
+    let resolved: ResolvedChangeRequest | null = null
+    for (const repo of candidates) {
+      resolved = await resolveChangeRequest(repo, target)
+      if (resolved)
+        break
+    }
+    if (!resolved)
+      return { ok: false, reason: 'repository' }
+    const key = `${resolved.repo.id}|${target}`
+    if (seen.has(key))
+      continue
+    seen.add(key)
+    resolvedEntries.push(resolved)
+  }
+  if (!resolvedEntries.length)
+    return { ok: true }
+  try {
+    await db.transaction().execute(async (trx) => {
+      const current = await new Ticket(trx).findById(ticketId)
+      if (!current || CLOSED_TICKET_STATUS.has(current.status))
+        throw new BindAbort({ ok: false, reason: 'closed' })
+      const owned = new Set(await new Ticket(trx).ownedPullRequestUrls(ticketId))
+      const at = now()
+      for (const entry of resolvedEntries) {
+        if (owned.has(entry.url))
+          continue
+        const ticketModel = new Ticket(trx)
+        const repoModel = new TicketRepository(trx)
+        const threadModel = new Thread(trx)
+        const existingThread = await threadModel.findByRef(entry.providerId, entry.refId)
+        const thread = existingThread ?? await threadModel.record({
+          id: `${entry.providerId}:${entry.refId}`,
+          channelId: entry.providerId,
+          refId: entry.refId,
+          kind: 'pull',
+          title: entry.threadTitle,
+          url: entry.threadUrl,
+          createdAt: at,
+          updatedAt: at,
+          projectId: current.projectId,
+          triage: 'claimed',
+          triagedAt: at,
+        })
+        const claim = await ticketModel.claimPullRequest(ticketId, thread.id, entry.url, at, { allowEndedOwner: options.allowTakeover })
+        if (!claim.ok)
+          throw new BindAbort(claim)
+        let repoRow = await repoModel.find(ticketId, entry.repo.id)
+        if (!repoRow) {
+          await repoModel.attachMany(ticketId, [entry.repo.id], at)
+          repoRow = await repoModel.find(ticketId, entry.repo.id)
+        }
+        const facts = await changeRequestFacts(trx, thread, entry.url)
+        const sameRequest = repoRow?.prUrl === entry.url
+        const nextPrState: PullRequestState = facts.state ?? (sameRequest ? repoRow?.prState : null) ?? 'open'
+        const nextCiState = facts.ciState ?? (sameRequest ? repoRow?.ciState : null) ?? null
+        await repoModel.setPullRequest(ticketId, entry.repo.id, entry.url, nextPrState, nextCiState, at)
+        if (facts.state === 'merged' || facts.state === 'closed') {
+          await repoModel.setStatus(ticketId, entry.repo.id, facts.state, at, {
+            mergeMethod: facts.mergeMethod ?? repoRow?.mergeMethod ?? null,
+            mergedAt: facts.state === 'merged' ? (facts.mergedAt ?? at) : null,
+            mergeError: null,
+          })
+        }
+        owned.add(entry.url)
+      }
+    })
+  }
+  catch (error) {
+    if (error instanceof BindAbort)
+      return error.result
+    throw error
+  }
+  return { ok: true }
+}
+
+async function changeRequestFacts(trx: Kysely<DB>, thread: Selectable<DB['thread']>, url: string): Promise<ChangeRequestFacts> {
+  const [closedRow, links] = await Promise.all([
+    trx.selectFrom('source_state').select('value').where('channelId', '=', thread.channelId).where('name', '=', `thread_closed:${thread.id}`).executeTakeFirst(),
+    trx.selectFrom('ticket_repository').selectAll().where('prUrl', '=', url).orderBy('updatedAt', 'desc').execute(),
+  ])
+  const closed = parseClosedState(closedRow?.value)
+  const settled = links.find(row => settledStateOf(row) !== null)
+  const state = closed?.outcome ?? (settled ? settledStateOf(settled) : null) ?? links.find(row => row.prState)?.prState ?? null
+  const ciState = links.find(row => row.ciState !== null)?.ciState ?? null
+  const mergedAt = state === 'merged'
+    ? (closed?.outcome === 'merged' ? closed.at : (settled?.mergedAt ?? links.find(row => row.mergedAt)?.mergedAt ?? null))
+    : null
+  const mergeMethod = settled?.mergeMethod ?? links.find(row => row.mergeMethod)?.mergeMethod ?? null
+  return { state, ciState, mergedAt, mergeMethod }
+}
+
+function parseClosedState(value: string | undefined): { at: string, outcome: 'merged' | 'closed' } | undefined {
+  if (!value)
+    return undefined
+  try {
+    const parsed = JSON.parse(value) as { at?: unknown, outcome?: unknown }
+    if ((parsed.outcome === 'merged' || parsed.outcome === 'closed') && typeof parsed.at === 'string')
+      return { at: parsed.at, outcome: parsed.outcome }
+  }
+  catch {}
+  return undefined
+}
+
+function settledStateOf(row: Selectable<DB['ticket_repository']>): 'merged' | 'closed' | null {
+  if (row.prState === 'merged' || row.status === 'merged')
+    return 'merged'
+  if (row.prState === 'closed' || row.status === 'closed')
+    return 'closed'
+  return null
 }
