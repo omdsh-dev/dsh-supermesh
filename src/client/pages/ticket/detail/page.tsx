@@ -227,7 +227,6 @@ export function TicketDetail(): ReactNode {
               {task.resultSummary?.trim()
                 ? <OverviewText key={`summary:${task.id}`} title={t('ticketDetailResultSummaryTitle')} text={task.resultSummary} labels={markdownLabels} />
                 : task.status === 'ready' && <Section title={t('ticketDetailResultSummaryTitle')}><Empty inline title={t('actionCenterNoSummary')} /></Section>}
-              <Contexts contexts={detail.contexts} labels={markdownLabels} />
               <Subscriptions key={`subscriptions:${task.id}`} ticketId={task.id} detail={detail} />
               <Section title={t('ticketDependencies')}>
                 <Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear />
@@ -242,6 +241,7 @@ export function TicketDetail(): ReactNode {
               )}
             </div>
             <aside className="@container flex min-w-0 flex-col gap-4">
+              <Contexts contexts={detail.contexts} labels={markdownLabels} />
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Arrivals key={task.id} triggers={detail.triggers} inbox={detail.inbox} followups={detail.followups} labels={markdownLabels} />
               {detail.repositories.length > 1 && <Repositories repositories={detail.repositories} />}

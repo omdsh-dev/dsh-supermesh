@@ -76,11 +76,12 @@ export function Overview(): ReactNode {
       </section>
 
       <section className="flex flex-wrap items-center gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-4 py-3" aria-label={t('processingControl')}>
-        <Tag tone={paused ? 'warning' : 'success'}>{t(paused ? 'processingPaused' : 'processingRunning')}</Tag>
+        <Tag tone={paused ? 'warning' : 'success'} className="shrink-0">{t(paused ? 'processingPaused' : 'processingRunning')}</Tag>
         <span className="min-w-0 flex-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('processingHint')}</span>
         <Button
           size="sm"
           variant="outline"
+          className="shrink-0"
           disabled={!processing.data || toggleProcessing.isPending || processing.isLoading}
           onClick={() => {
             toggleProcessing.reset()

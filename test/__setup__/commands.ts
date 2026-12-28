@@ -66,13 +66,18 @@ export const supermeshRequest: BrowserCommand<[string, string, unknown?], { stat
 
 async function ensurePanel(page: Page): Promise<void> {
   const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
-  if (await preview.count())
+  if (await preview.count()) {
     await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click().catch(() => undefined)
+    await preview.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined)
+  }
   if (await page.getByRole('tab', { name: /^(?:工单|Tickets)$/u }).count())
     return
   const button = page.getByRole('button', { name: 'Supermesh', exact: true })
   if (await button.count())
     await button.click()
+  await page.waitForTimeout(300)
+  if (await preview.count())
+    await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click().catch(() => undefined)
 }
 
 export const seedRecoveryFixture: BrowserCommand<[], {
@@ -197,6 +202,124 @@ export const uiClickRowButton: BrowserCommand<[string, string], void> = async (c
     throw new Error('DSH page must be opened first')
   const button = page.locator('li').filter({ hasText: new RegExp(rowPattern, 'u') }).getByRole('button', { name: new RegExp(buttonPattern, 'u') }).first()
   await button.click()
+}
+
+export const uiReload: BrowserCommand<[], void> = async (context) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  await page.reload({ waitUntil: 'load' })
+  await page.getByRole('button', { name: 'Supermesh', exact: true }).waitFor({ timeout: 60_000 })
+  await ensurePanel(page)
+  await page.getByRole('tab', { name: /^(?:工单|Tickets)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
+}
+
+export const uiSetViewport: BrowserCommand<[number, number], void> = async (context, width, height) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  await page.setViewportSize({ width, height })
+  await page.waitForTimeout(400)
+}
+
+export const seedOverviewLoad: BrowserCommand<[number], string> = async (context, count) => {
+  const session = sessions.get(context.sessionId)
+  if (!session)
+    throw new Error('DSH shell must be launched first')
+  const sqlite = new DatabaseSync(join(session.scaffold.home, '.supermesh', 'data.db'))
+  sqlite.exec('PRAGMA busy_timeout = 5000;')
+  const tag = randomUUID().slice(0, 8)
+  const at = new Date().toISOString()
+  try {
+    sqlite.exec('BEGIN')
+    const channel = sqlite.prepare('INSERT OR IGNORE INTO "channel" ("id", "name", "enabled", "host", "createdAt") VALUES (?, ?, 1, NULL, ?)')
+    channel.run('github', 'GitHub', at)
+    sqlite.prepare('INSERT OR IGNORE INTO "project" ("id", "name", "enabled", "isDefault", "isGroup", "orchestratorSessionId", "defaultMainAgentId", "createdAt", "updatedAt") VALUES (?, ?, 1, 0, 0, NULL, NULL, ?, ?)')
+      .run('p-overview-load', '批量任务压测项目', at, at)
+    const maxSeq = Number((sqlite.prepare('SELECT COALESCE(MAX("seq"), 0) AS maxSeq FROM "inbox"').get() as { maxSeq: number }).maxSeq)
+    const inbox = sqlite.prepare('INSERT INTO "inbox" ("id", "seq", "type", "origin", "kind", "message", "createdAt", "projectId", "title", "status", "deliveryState", "deliveryAttempts", "escalations") VALUES (?, ?, \'user\', \'channel\', \'ask\', ?, ?, \'p-overview-load\', ?, \'pending\', \'queued\', 0, 0)')
+    for (let index = 0; index < count; index++)
+      inbox.run(`load-ask-${tag}-${index}`, maxSeq + index + 1, `待回答任务 ${tag}-${index}`, at, `待回答任务 ${tag}-${index}`)
+    const ticket = sqlite.prepare('INSERT INTO "ticket" ("id", "projectId", "channelId", "mainAgentId", "title", "description", "status", "deliveryMode", "resultSummary", "workspaceDir", "createdAt", "updatedAt", "startedAt", "endedAt", "paused", "prepareError") VALUES (?, \'p-overview-load\', \'github\', NULL, ?, NULL, \'ready\', \'code\', ?, NULL, ?, ?, ?, NULL, 0, NULL)')
+    for (let index = 0; index < count; index++)
+      ticket.run(`T-load-${tag}-${index}`, `待验收任务 ${tag}-${index}`, `交付摘要 ${tag}-${index}`, at, at, at)
+    sqlite.exec('COMMIT')
+  }
+  catch (error) {
+    sqlite.exec('ROLLBACK')
+    throw error
+  }
+  finally {
+    sqlite.close()
+  }
+  return tag
+}
+
+export const processingBarMetrics: BrowserCommand<[], {
+  count: number
+  bars: { height: number, width: number, top: number, text: string, buttons: number, listItems: number, scrollWidth: number, clientWidth: number }[]
+  viewportWidth: number
+  documentOverflow: number
+}> = async (context) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  return page.evaluate(() => {
+    const bars = [...document.querySelectorAll('section[aria-label]')]
+      .filter(element => /^(?:全局处理控制|Global processing control)$/u.test(element.getAttribute('aria-label') ?? ''))
+      .map((element) => {
+        const rect = element.getBoundingClientRect()
+        return {
+          height: rect.height,
+          width: rect.width,
+          top: rect.top,
+          text: (element.textContent ?? '').replace(/\s+/gu, ' ').trim(),
+          buttons: element.querySelectorAll('button').length,
+          listItems: element.querySelectorAll('li').length,
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        }
+      })
+    return {
+      count: bars.length,
+      bars,
+      viewportWidth: window.innerWidth,
+      documentOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })
+}
+
+export const ticketDetailLayoutMetrics: BrowserCommand<[], {
+  headings: { title: string, inAside: boolean, x: number, y: number, width: number, height: number }[]
+  asideFirstHeading: string | null
+  viewportWidth: number
+  documentOverflow: number
+}> = async (context) => {
+  const page = sessions.get(context.sessionId)?.page
+  if (!page)
+    throw new Error('DSH page must be opened first')
+  return page.evaluate(() => {
+    const titles = ['关联上下文', 'Related context', '授权与复核', 'Authorization snapshot and recheck', '触发记录', 'Trigger history', '执行会话', 'Worker executions']
+    const headingOf = (element: Element): { title: string, inAside: boolean, x: number, y: number, width: number, height: number } | null => {
+      const text = (element.textContent ?? '').replace(/\s+/gu, ' ').trim()
+      const title = titles.find(candidate => text.startsWith(candidate))
+      if (!title)
+        return null
+      const section = element.closest('section') ?? element
+      const rect = section.getBoundingClientRect()
+      return { title, inAside: Boolean(element.closest('aside')), x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+    const headings = [...document.querySelectorAll('h3')].map(headingOf).filter((item): item is NonNullable<typeof item> => item !== null)
+    const aside = document.querySelector('aside')
+    const asideHeadings = aside ? [...aside.querySelectorAll('h3')].map(element => (element.textContent ?? '').replace(/\s+/gu, ' ').trim()) : []
+    const firstTitle = asideHeadings.map(text => titles.find(candidate => text.startsWith(candidate))).find(Boolean) ?? null
+    return {
+      headings,
+      asideFirstHeading: firstTitle,
+      viewportWidth: window.innerWidth,
+      documentOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })
 }
 
 export const supermeshAnonymousRequest: BrowserCommand<[string, string, unknown?], { status: number, body: unknown }> = async (context, path, method, body) => {

@@ -10925,995 +10925,6 @@ const processing = defineService({
 		return operation;
 	}
 });
-// src/utils/disposition.ts
-const ADMISSION_REASONS = {
-	self_actor: "我方账号发出的消息不作为外部触发",
-	bot_actor: "机器人消息只作上下文，不唤醒代理",
-	bot_message: "机器人消息只作上下文，不唤醒代理",
-	historical: "早于采集基线的历史消息，已跳过",
-	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
-	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
-	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
-	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
-	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
-	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
-	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
-	passive_disabled: "未 @ 提及且未开启群聊旁听；请 @ 提及机器人或开启旁听",
-	group_unsupported: "该渠道不支持群聊",
-	direct_disabled: "该会话的私聊触发已关闭；请在渠道设置中开启",
-	direct_not_mentioned: "私聊未提及机器人",
-	empty_message: "消息没有可处理的正文",
-	self_message: "机器人自己的消息不触发",
-	wrong_thread: "消息不属于当前机器人或会话",
-	unmatched_answer: "未匹配到待回答的问题",
-	already_answered: "问题已回答，不再重复处理",
-	channel_disabled: "渠道未开启监听",
-	duplicate_event: "重复事件，不重复处理",
-	duplicate_message: "重复消息，不重复处理",
-	observer_ignored: "群聊旁听判定为无需处理",
-	observer_error: "群聊旁听评估失败，消息已暂存",
-	hourly_budget_exceeded: "群聊旁听达到每小时预算，消息已暂存",
-	rejected: "未通过来源准入"
-};
-function admissionReason(code) {
-	return ADMISSION_REASONS[code] ?? "未通过来源准入";
-}
-function conciseReason(value, fallback, maxLength = 160) {
-	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
-}
-// src/service/trigger-routing.ts
-const CLOSED_STATUS$1 = ["done", "cancelled"];
-function isLiveTicket(ticket) {
-	return !CLOSED_STATUS$1.includes(ticket.status);
-}
-function ticketTarget(ticket) {
-	return {
-		key: `${ticket.projectId}:ticket:${ticket.id}`,
-		type: "manager",
-		projectId: ticket.projectId,
-		ticketId: ticket.id
-	};
-}
-function models(trx) {
-	return {
-		inbox: new Inbox(trx),
-		thread: new Thread(trx),
-		ticket: new Ticket(trx),
-		trigger: new Trigger(trx),
-		route: new TriggerRoute(trx),
-		disposition: new TriggerDisposition(trx),
-		links: new TicketThread(trx)
-	};
-}
-function transact(work) {
-	return db.transaction().execute((trx) => work(models(trx)));
-}
-function readModels() {
-	return models(db);
-}
-async function ownersWithin(m, trigger) {
-	if (!trigger.human) return [];
-	return (await m.route.owners(trigger.id)).map((owner) => owner.ticketId);
-}
-async function deliverWithin(m, triggerId, entries, evaluationReason, at, reopen = false) {
-	const pending = [];
-	for (const entry of entries) {
-		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
-		const existing = await m.inbox.findById(inboxId);
-		if (existing) {
-			if (!reopen || existing.status === "pending" && existing.releasedAt === null) continue;
-			pending.push({
-				entry,
-				inboxId,
-				reopened: true
-			});
-			continue;
-		}
-		pending.push({
-			entry,
-			inboxId,
-			reopened: false
-		});
-	}
-	if (!pending.length) return { created: 0 };
-	await m.disposition.appendIfLatestDiffers({
-		triggerId,
-		stage: "evaluation",
-		outcome: "entered",
-		reason: evaluationReason,
-		at
-	});
-	for (const { entry, inboxId, reopened } of pending) {
-		const payload = {
-			id: inboxId,
-			type: entry.target.type,
-			origin: entry.origin,
-			kind: entry.kind,
-			mainAgentId: entry.target.mainAgentId ?? null,
-			message: entry.message,
-			title: entry.title ?? null,
-			projectId: entry.target.projectId,
-			ticketId: entry.target.ticketId,
-			triggerId,
-			threadId: entry.threadId ?? null
-		};
-		if (reopened) await m.inbox.reopenForTrigger(payload);
-		else await m.inbox.enqueue(payload);
-		await m.disposition.append({
-			triggerId,
-			stage: "delivery",
-			outcome: "queued",
-			reason: entry.reason,
-			at,
-			ticketId: entry.target.ticketId
-		});
-	}
-	return { created: pending.length };
-}
-async function queueReassessmentWithin(m, trigger, at) {
-	const state = await m.route.find(trigger.id);
-	if (!state || state.requeued) return false;
-	const thread = await m.thread.findById(trigger.threadId);
-	const reasons = state.handbacks.map((item) => `${item.ticketId}：${item.reason}`).join("\n");
-	await m.inbox.enqueue({
-		id: `${trigger.id}:inbox:main:reassess`,
-		type: "orchestrator",
-		origin: "channel",
-		kind: "trigger",
-		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
-		title: thread?.title ?? null,
-		projectId: thread?.projectId ?? null,
-		ticketId: null,
-		triggerId: trigger.id,
-		threadId: trigger.threadId
-	});
-	await m.route.markRequeued(trigger.id, at);
-	return true;
-}
-function evaluationLabel(targets) {
-	const labels = targets.map((target) => {
-		if (target.type === "orchestrator") return "主编排";
-		if (target.ticketId) return `工单 ${target.ticketId}`;
-		return "项目编排";
-	});
-	return `进入评估：${[...new Set(labels)].join("、")}`;
-}
-const triggerRouting = defineService({
-	ticketTarget,
-	isLiveTicket,
-	async state(triggerId) {
-		const trigger = await db.trigger.findById(triggerId);
-		return trigger ? {
-			trigger,
-			state: await db.triggerRoute.find(trigger.id)
-		} : void 0;
-	},
-	async recordAdmission(triggerId, outcome, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		if (!await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "admission",
-			outcome,
-			reason,
-			at
-		})) return false;
-		if (outcome !== "admitted") await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "evaluation",
-			outcome: "skipped",
-			reason: "未通过来源准入，未进入评估",
-			at
-		});
-		return true;
-	},
-	async recordAdmitted(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		return triggerRouting.recordAdmission(triggerId, "admitted", reason, at);
-	},
-	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
-	},
-	async recordDeferred(triggerId, reason = "全局处理已暂停，恢复后重新评估", at = (/* @__PURE__ */ new Date()).toISOString()) {
-		await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "evaluation",
-			outcome: "paused",
-			reason,
-			at
-		});
-	},
-	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "evaluation",
-			outcome: "skipped",
-			reason,
-			at
-		});
-	},
-	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
-		const detail = note ? conciseReason(note, "", 120) : "";
-		await db.triggerDisposition.append({
-			triggerId,
-			stage: "ticket",
-			outcome: "created",
-			reason: detail ? `已创建工单 ${ticketId}：${detail}` : `已创建工单 ${ticketId}`,
-			at,
-			ticketId
-		});
-	},
-	async recordApprovalDenied(triggerId, code, actorName, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const actor = actorName?.trim();
-		await db.triggerDisposition.append({
-			triggerId,
-			stage: "approval",
-			outcome: code,
-			reason: actor ? `${actor} 不是管理员，不能审批建单；请由管理员确认` : `${admissionReason(code)}；审批未通过`,
-			at
-		});
-	},
-	async recordFanout(triggerId, entries) {
-		const trigger = await db.trigger.findById(triggerId);
-		if (!trigger) return void 0;
-		const normalized = entries.map((entry) => typeof entry === "string" ? {
-			ticketId: entry,
-			role: "follow"
-		} : entry);
-		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString(), options) {
-		if (await processing.isPaused()) {
-			await triggerRouting.recordDeferred(triggerId, void 0, at);
-			return { created: 0 };
-		}
-		const targets = entries.map((entry) => entry.target);
-		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at, options?.reopen ?? false));
-	},
-	async isContextOnly(triggerId, ticketId) {
-		return await db.triggerRoute.relationOf(triggerId, ticketId) === "context";
-	},
-	async deliverToTicket(triggerId, thread, ticket, title, message, relation) {
-		const context = relation === "context";
-		await triggerRouting.deliver(triggerId, [{
-			target: ticketTarget(ticket),
-			origin: "channel",
-			kind: context ? "notice" : "trigger",
-			title: context ? `仅上下文 · ${title}` : title,
-			message,
-			threadId: thread.id,
-			reason: context ? `仅上下文投递：${ticket.id}` : `发给工单 ${ticket.id} 的项目编排`
-		}], context ? `仅上下文投递：工单 ${ticket.id}` : evaluationLabel([ticketTarget(ticket)]));
-	},
-	async owners(triggerId) {
-		const trigger = await db.trigger.findById(triggerId);
-		return trigger ? ownersWithin(readModels(), trigger) : [];
-	},
-	async traces(triggerIds) {
-		const ids = triggerIds ?? (await db.trigger.listRecent(1e3)).map((row) => row.id);
-		if (!ids.length) return [];
-		const [routes, dispositions] = await Promise.all([db.triggerRoute.listStates(ids), db.triggerDisposition.listByTriggers(ids)]);
-		const dispositionsByTrigger = /* @__PURE__ */ new Map();
-		for (const row of dispositions) {
-			const entry = {
-				id: row.id,
-				triggerId: row.triggerId,
-				stage: row.stage,
-				outcome: row.outcome,
-				reason: row.reason,
-				at: row.at,
-				ticketId: row.ticketId
-			};
-			const list = dispositionsByTrigger.get(row.triggerId);
-			if (list) list.push(entry);
-			else dispositionsByTrigger.set(row.triggerId, [entry]);
-		}
-		const traces = [];
-		for (const triggerId of ids) {
-			const route = routes.get(triggerId);
-			const rows = dispositionsByTrigger.get(triggerId) ?? [];
-			if (!route && !rows.length) continue;
-			traces.push({
-				triggerId,
-				requeued: route?.requeued ?? false,
-				requeuedAt: route?.requeuedAt ?? null,
-				fanout: route?.fanouts ?? [],
-				handbacks: route?.handbacks ?? [],
-				dispositions: rows
-			});
-		}
-		return traces;
-	},
-	async dispatchToSubscribedTickets(triggerId, thread, ticketsOrTitle, titleOrMessage, explicitMessage) {
-		if (await processing.isPaused()) {
-			await triggerRouting.recordDeferred(triggerId);
-			return true;
-		}
-		const title = typeof ticketsOrTitle === "string" ? ticketsOrTitle : titleOrMessage;
-		const message = typeof ticketsOrTitle === "string" ? titleOrMessage : explicitMessage ?? title;
-		const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : void 0;
-		return transact(async (m) => {
-			const trigger = await m.trigger.findById(triggerId);
-			if (!trigger || !trigger.human) return false;
-			const state = await m.route.find(trigger.id);
-			if (state?.requeued) return true;
-			const links = await m.links.listByThread(thread.id);
-			const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
-			const live = (passedTickets ?? (await Promise.all(links.map((link) => m.ticket.findById(link.ticketId)))).filter((ticket) => ticket !== void 0)).filter((ticket) => isLiveTicket(ticket));
-			if (!live.length) return false;
-			const full = live.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
-			const context = live.filter((ticket) => relationByTicket.get(ticket.id) === "context");
-			let allowedFull;
-			let allowedContext = [];
-			if (state) {
-				const returned = new Set(state.handbacks.map((item) => item.ticketId));
-				allowedFull = full.filter((ticket) => state.fanout.includes(ticket.id) && !returned.has(ticket.id));
-			} else {
-				allowedFull = full;
-				allowedContext = context;
-				await m.route.ensureFanout(trigger.id, [...allowedFull.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: relationByTicket.get(ticket.id) ?? "followed"
-				})), ...allowedContext.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: "context"
-				}))], (/* @__PURE__ */ new Date()).toISOString());
-			}
-			const at = (/* @__PURE__ */ new Date()).toISOString();
-			const entries = [...allowedFull.map((ticket) => ({
-				target: ticketTarget(ticket),
-				origin: "channel",
-				kind: "trigger",
-				title,
-				message,
-				threadId: thread.id,
-				reason: `发给工单 ${ticket.id} 的项目编排`
-			})), ...allowedContext.map((ticket) => ({
-				target: ticketTarget(ticket),
-				origin: "channel",
-				kind: "notice",
-				title: `仅上下文 · ${title}`,
-				message,
-				threadId: thread.id,
-				reason: `仅上下文投递：${ticket.id}`
-			}))];
-			if (entries.length) await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map((entry) => entry.target)), at);
-			if (state) return state.entries.some((item) => item.relation !== "context") || allowedFull.length > 0;
-			return allowedFull.length > 0;
-		});
-	},
-	async handback(ticketId, triggerId, reason, actor) {
-		const trimmed = reason.trim();
-		if (!trimmed) throw new Error("交回触发必须说明原因");
-		const clean = conciseReason(trimmed, trimmed, 200);
-		return transact(async (m) => {
-			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
-			if (!ticket || !trigger) throw new Error("工单或触发不存在");
-			if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
-			if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
-			const mails = (await m.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
-			if (await m.route.relationOf(trigger.id, ticketId) === "context") throw new Error("仅上下文订阅不能接手或交回触发");
-			let state = await m.route.find(trigger.id);
-			if (!state) {
-				if (!mails.length) throw new Error("该触发未投递给此工单");
-				state = await m.route.ensureFanout(trigger.id, [{
-					ticketId,
-					role: "follow"
-				}], (/* @__PURE__ */ new Date()).toISOString());
-			}
-			if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
-			const now = (/* @__PURE__ */ new Date()).toISOString();
-			if (await m.route.handbackOf(trigger.id, ticketId)) return {
-				handedBack: false,
-				alreadyHandedBack: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			if (mails.some((mail) => mail.releasedAt)) return {
-				handedBack: false,
-				alreadyReleased: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			if (!(await m.route.recordHandback(trigger.id, ticketId, clean, now)).added) return {
-				handedBack: false,
-				alreadyHandedBack: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "handback",
-				outcome: "handed_back",
-				reason: clean,
-				at: now,
-				ticketId
-			});
-			for (const mail of mails) if (mail.status === "pending") await m.inbox.markDone(mail.id, now);
-			if (actor?.role === "worker") await m.inbox.enqueue({
-				id: `supermesh:handback:${trigger.id}:${ticketId}`,
-				type: "manager",
-				projectId: ticket.projectId,
-				origin: "worker",
-				kind: "notice",
-				ticketId,
-				threadId: trigger.threadId,
-				triggerId: trigger.id,
-				title: "触发已交回",
-				message: `${ticketId} 已交回触发 ${trigger.id}：${clean}。这条通知只做收尾，不需要据此派工或回复。`
-			});
-			const owners = await ownersWithin(m, trigger);
-			if (owners.length) {
-				await m.disposition.append({
-					triggerId: trigger.id,
-					stage: "reassess",
-					outcome: "waiting",
-					reason: `仍有其他工单在处理：${owners.join("、")}，暂不重新评估`,
-					at: now
-				});
-				return {
-					handedBack: true,
-					queued: false,
-					owners
-				};
-			}
-			const queued = await queueReassessmentWithin(m, trigger, now);
-			if (queued) await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "reassess",
-				outcome: "queued",
-				reason: "相关工单已全部交回，已交主编排重新评估",
-				at: now
-			});
-			return {
-				handedBack: true,
-				queued,
-				owners: []
-			};
-		});
-	},
-	async attach(ticketId, triggerId, note) {
-		return transact(async (m) => {
-			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
-			if (!ticket || !trigger) throw new Error("工单或触发不存在");
-			if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
-			const now = (/* @__PURE__ */ new Date()).toISOString();
-			const currentRelation = await m.links.findRelation(ticket.id, trigger.threadId);
-			if (currentRelation === "context") await m.links.setRelation(ticket.id, trigger.threadId, "followed");
-			else if (!currentRelation) await m.links.link(ticket.id, trigger.threadId, now, "followed");
-			const state = await m.route.reattach(trigger.id, ticket.id, "attach", now);
-			const thread = await m.thread.findById(trigger.threadId);
-			const trimmed = note?.trim() ?? "";
-			const message = trimmed ? `${trimmed}\n\n${trigger.text}` : trigger.text;
-			const reopened = await m.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null, ticket.projectId, `${trigger.id}:inbox:${ticketTarget(ticket).key}`);
-			if (!reopened) {
-				const target = ticketTarget(ticket);
-				await m.inbox.enqueue({
-					id: `${trigger.id}:inbox:${target.key}`,
-					type: "manager",
-					origin: "channel",
-					kind: "trigger",
-					message,
-					title: thread?.title ?? null,
-					projectId: ticket.projectId,
-					ticketId: ticket.id,
-					triggerId: trigger.id,
-					threadId: trigger.threadId
-				});
-			}
-			const detail = trimmed ? conciseReason(trimmed, "", 120) : "";
-			await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "attach",
-				outcome: "reattached",
-				reason: detail ? `重新挂到该工单：${detail}` : "重新挂到该工单并恢复待处理",
-				at: now,
-				ticketId: ticket.id
-			});
-			return {
-				ticketId: ticket.id,
-				triggerId: trigger.id,
-				fanout: state.fanout,
-				reopened: Boolean(reopened)
-			};
-		});
-	},
-	async claim(ticketId, triggerId) {
-		return db.triggerRoute.claim(ticketId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async claimPendingForTicket(ticketId) {
-		return db.triggerRoute.claimPendingForTicket(ticketId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async claimForReply(projectId, triggerId) {
-		return db.triggerRoute.claimForProject(projectId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async reconcileClosed(at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const rows = await db.selectFrom("inbox").innerJoin("ticket", "ticket.id", "inbox.ticketId").select(["inbox.ticketId", "ticket.status"]).distinct().where("inbox.kind", "=", "trigger").where("inbox.triggerId", "is not", null).where("inbox.status", "=", "pending").where("inbox.releasedAt", "is", null).where("ticket.status", "in", [...CLOSED_STATUS$1]).execute();
-		for (const row of rows) {
-			if (!row.ticketId) continue;
-			await db.transaction().execute((trx) => new TriggerRoute(trx).releaseTicket(row.ticketId, row.status, at));
-		}
-		return rows.length;
-	},
-	async followup(row, role) {
-		if (!row.triggerId) return void 0;
-		const relation = row.ticketId ? await db.triggerRoute.relationOf(row.triggerId, row.ticketId) : void 0;
-		if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) return void 0;
-		const [handback, ownerRows, route] = await Promise.all([
-			row.ticketId ? db.triggerRoute.handbackOf(row.triggerId, row.ticketId) : Promise.resolve(void 0),
-			db.triggerRoute.owners(row.triggerId),
-			db.triggerRoute.route(row.triggerId)
-		]);
-		const owners = ownerRows.map((owner) => ({
-			ticketId: owner.ticketId,
-			role: "manager",
-			read: owner.read,
-			claimed: owner.claimed
-		}));
-		const read = row.readAt !== null;
-		const claimed = row.claimedAt !== null;
-		let state;
-		if (relation === "context" && row.kind !== "trigger") state = row.releasedAt ? "released" : row.status === "done" ? "resolved" : "context";
-		else if (handback) state = "handed-back";
-		else if (row.releasedAt) state = row.type === "orchestrator" && row.releasedTo === "orchestrator" && row.status === "pending" ? "returned" : "released";
-		else if (row.claimedAt) state = "claimed";
-		else if (row.readAt) state = "read";
-		else if (row.status === "pending") state = "delivered";
-		else state = "resolved";
-		let owner = null;
-		if (owners.length === 1) owner = {
-			role: "manager",
-			ticketId: owners[0].ticketId
-		};
-		else if (owners.length === 0 && (row.type === "orchestrator" || row.releasedTo === "orchestrator" || Boolean(route?.requeuedAt))) owner = {
-			role: "orchestrator",
-			ticketId: null
-		};
-		let needsAction = false;
-		const active = row.status === "pending";
-		if (active && !row.releasedAt && !handback) {
-			if (role === "manager") needsAction = row.type === "manager" && Boolean(row.ticketId) && relation !== "context";
-			else if (role === "orchestrator" && row.type === "orchestrator") needsAction = owners.length === 0;
-		} else if (active && row.type === "orchestrator" && row.releasedAt && row.releasedTo === "orchestrator" && role === "orchestrator") needsAction = owners.length === 0;
-		return {
-			relation: relation ?? null,
-			state,
-			read,
-			claimed,
-			owners,
-			owner,
-			ownerRole: owner?.role ?? null,
-			ownerTicketId: owner?.ticketId ?? null,
-			needsAction
-		};
-	},
-	async ticketFollowups(ticketId) {
-		const rows = await db.inbox.listByTicket(ticketId);
-		const result = [];
-		for (const row of rows) {
-			if (!row.triggerId) continue;
-			const relation = await db.triggerRoute.relationOf(row.triggerId, ticketId);
-			if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) continue;
-			const followup = await triggerRouting.followup(row, "manager");
-			if (followup) result.push({
-				...row,
-				followup
-			});
-		}
-		return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.seq - left.seq);
-	},
-	async ticketFollowupsCompact(ticketId) {
-		return (await triggerRouting.ticketFollowups(ticketId)).filter((row) => row.followup.state !== "resolved").map((row) => ({
-			triggerId: row.triggerId,
-			threadId: row.threadId,
-			relation: row.followup.relation,
-			state: row.followup.state,
-			read: row.followup.read,
-			claimed: row.followup.claimed,
-			ownerRole: row.followup.ownerRole,
-			ownerTicketId: row.followup.ownerTicketId,
-			owners: row.followup.owners,
-			needsAction: row.followup.needsAction
-		}));
-	}
-});
-const OWN_MESSAGES_STATE_KEY$1 = "own_messages";
-const SEEN_INBOUND_STATE_KEY$1 = "seen_inbound";
-const PARTICIPATED_THREADS_STATE_KEY = "participated_threads";
-const ASK_MSG_PREFIX$1 = "ask_msg:";
-const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
-const OBSERVER_LAST_SKIP_PREFIX = "observer_last_skip:";
-const OBSERVER_LAST_ERROR_PREFIX = "observer_last_error:";
-const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6e3;
-function normalizeIsoTimestamp$1(value) {
-	if (!value) return now();
-	const numeric = Number(value);
-	if (Number.isFinite(numeric) && numeric > 0) {
-		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
-		return new Date(ms).toISOString();
-	}
-	const parsed = Date.parse(value);
-	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : now();
-}
-function sameCredentials$1(left, right) {
-	if (!left || !right) return left === right;
-	return left.appId === right.appId && left.appSecret === right.appSecret && (left.domain ?? "") === (right.domain ?? "");
-}
-function serializeByKey(locks, key, fn) {
-	const next = (locks.get(key) ?? Promise.resolve()).then(fn);
-	const barrier = next.then(() => void 0, () => void 0);
-	locks.set(key, barrier);
-	return next.finally(() => {
-		if (locks.get(key) === barrier) locks.delete(key);
-	});
-}
-var BoundedFifoSet$1 = class {
-	channelId;
-	stateKey;
-	capacity;
-	list = [];
-	set = /* @__PURE__ */ new Set();
-	hydrated = false;
-	hydrating = null;
-	constructor(channelId, stateKey, capacity = 256) {
-		this.channelId = channelId;
-		this.stateKey = stateKey;
-		this.capacity = capacity;
-	}
-	async hydrate() {
-		if (this.hydrated) return;
-		if (this.hydrating) return this.hydrating;
-		this.hydrating = (async () => {
-			const row = await db.sourceState.find(this.channelId, this.stateKey);
-			if (row) try {
-				const parsed = JSON.parse(row.value);
-				if (Array.isArray(parsed)) {
-					for (const entry of parsed) if (typeof entry === "string" && entry && !this.set.has(entry)) {
-						this.list.push(entry);
-						this.set.add(entry);
-					}
-					while (this.list.length > this.capacity) {
-						const oldest = this.list.shift();
-						this.set.delete(oldest);
-					}
-				}
-			} catch {}
-			this.hydrated = true;
-		})().finally(() => {
-			this.hydrating = null;
-		});
-		return this.hydrating;
-	}
-	has(id) {
-		return this.set.has(id);
-	}
-	async add(id) {
-		await this.hydrate();
-		if (!id) return false;
-		if (this.set.has(id)) return false;
-		this.list.push(id);
-		this.set.add(id);
-		while (this.list.length > this.capacity) {
-			const oldest = this.list.shift();
-			this.set.delete(oldest);
-		}
-		await db.sourceState.set(this.channelId, this.stateKey, JSON.stringify(this.list), now());
-		return true;
-	}
-};
-function defaultTitle(driverName, scope, label, body) {
-	const snippet = sanitizeChatText(body).replace(/\s+/g, " ").trim().slice(0, 40);
-	const prefix = `${driverName}${scope === "direct" ? "私聊" : "群聊"}`;
-	const cleanLabel = formatActorDisplay(label);
-	return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
-}
-function formatDirectRef(driver, chatId) {
-	return driver.facets.threading?.formatDirectRef(chatId) ?? `c2c:${chatId}`;
-}
-function formatGroupRef(driver, chatId, rootId) {
-	const threading = driver.facets.threading;
-	if (threading) return threading.formatGroupRef(chatId, threading.perMessageRoot ? rootId : void 0);
-	return `group:${chatId}`;
-}
-function parseRootId(driver, refId) {
-	const threading = driver.facets.threading;
-	if (threading) return threading.parseRef(refId).rootId;
-}
-function resolveThreadRef(driver, message) {
-	const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : "";
-	const threading = driver.facets.threading;
-	if (threading?.resolveThreadRef) {
-		const resolved = threading.resolveThreadRef(message);
-		const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : "";
-		return {
-			refId: resolved.refId,
-			title: resolvedTitle || cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
-			url: resolved.url ?? message.url
-		};
-	}
-	if (message.refId) return {
-		refId: message.refId,
-		title: cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
-		url: message.url
-	};
-	if (message.scope === "direct") return {
-		refId: formatDirectRef(driver, message.chatId),
-		title: cleanChatTitle || defaultTitle(driver.name, "direct", message.senderName || message.chatId, message.text),
-		url: message.url
-	};
-	const anchor = threading?.perMessageRoot ? message.rootId || message.messageId : void 0;
-	return {
-		refId: formatGroupRef(driver, message.chatId, anchor),
-		title: cleanChatTitle || defaultTitle(driver.name, "group", message.chatId, message.text),
-		url: message.url
-	};
-}
-function chatTriggerId(threadId, kind, messageId) {
-	return `${threadId}:${kind}:${messageId}`;
-}
-async function lookupAskMessageRef(channelId, remoteIds) {
-	for (const remoteId of remoteIds) {
-		if (!remoteId) continue;
-		const row = await db.sourceState.find(channelId, `${ASK_MSG_PREFIX$1}${remoteId}`);
-		if (!row) continue;
-		try {
-			const parsed = JSON.parse(row.value);
-			if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.askId === "string") return parsed;
-		} catch {}
-	}
-}
-async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
-	if (existingProjectId) return existingProjectId;
-	const candidate = defaultProjectId?.trim();
-	if (!candidate) return null;
-	const project = await db.project.findById(candidate);
-	return project ? project.id : null;
-}
-async function landInboundAttachments(ctx, message, signal) {
-	if (!message.attachments?.length) return {
-		imagePaths: [],
-		files: []
-	};
-	const credentials = await ctx.deps.loadCredentials();
-	const download = ctx.driver.facets.media?.download;
-	const landed = await landChatAttachments({
-		channelId: ctx.driver.id,
-		attachments: message.attachments,
-		uploadDir: ctx.deps.uploadDir,
-		downloadAttachment: download && credentials ? (attachment, sig) => download(attachment, credentials, sig) : void 0,
-		signal
-	});
-	return {
-		imagePaths: landed.images.map((item) => item.localPath),
-		files: landed.files,
-		...landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}
-	};
-}
-function formatInboundAttachmentLines(landed) {
-	return [
-		formatLandedImageLines(landed.imagePaths),
-		formatFailedImageLines(landed.imageErrors),
-		formatAttachmentLines(landed.files)
-	].filter(Boolean).join("\n");
-}
-async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, newInboxId, doneAt) {
-	const pending = await db.inbox.listPending(ctx.targetRole);
-	for (const prior of pending) {
-		if (prior.id === newInboxId || prior.kind !== "trigger" || prior.readAt !== null) continue;
-		const sameThread = prior.threadId === threadId;
-		const sameGroupChat = !sameThread && Boolean(chatId && prior.threadId?.startsWith(`${ctx.driver.id}:`)) && (() => {
-			const extracted = extractChatScopeAndId(ctx.driver.id, prior.threadId);
-			return extracted.scope === "group" && extracted.chatId === chatId;
-		})();
-		if (!sameThread && !sameGroupChat) continue;
-		const priorTrigger = prior.triggerId ? await db.trigger.findById(prior.triggerId) : void 0;
-		if (priorTrigger && priorTrigger.channelId === ctx.driver.id && priorTrigger.mentioned === 0 && priorTrigger.ref === "passive_batch") await db.inbox.markDone(prior.id, doneAt);
-	}
-}
-async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
-	if (await processing.isPaused()) {
-		await triggerRouting.recordDeferred(triggerId);
-		return;
-	}
-	if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
-		await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
-		return;
-	}
-	await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? "群聊旁听聚合，进入评估" : mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入"), now());
-	if (!isPassiveBatch && await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, body)) {
-		await ctx.wakeMailboxes();
-		return;
-	}
-	const mainAgentId = thread.mainAgentId ?? await ctx.resolveMainAgentId();
-	const inboxId = `${triggerId}:inbox:${ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole}`;
-	if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(ctx, thread.id, chatId ?? "", inboxId, createdAt);
-	await triggerRouting.deliver(triggerId, [{
-		target: {
-			key: ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole,
-			type: ctx.targetRole,
-			...mainAgentId ? { mainAgentId } : {},
-			projectId: thread.projectId,
-			ticketId: null
-		},
-		inboxId,
-		origin: "channel",
-		kind: "trigger",
-		message: body,
-		title: thread.title,
-		threadId: thread.id,
-		reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
-	}], "进入评估：主编排", now());
-	await ctx.wakeMailboxes();
-}
-// src/channel/_shared/admission.ts
-/**
-* 准入只回答「这条消息能不能进流程」，强度回答「它算不算开工请求」。
-* 订阅话题上的消息按官方语义绕过准入：不查 @、不查发送者、不受 inferred 档位影响，只排除我们自己发的那条。
-* 没 @ bot 的消息最多是 inferred 候选，只有管理员点名或已订阅话题上的跟进才是 explicit。
-* 自己新开的 issue 是 self：只说明这是自己在别的仓库开的活，不表示有人批准过。
-*/
-function channelTriggerStrength(input) {
-	const outcome = evaluate(input);
-	return "strength" in outcome ? outcome.strength : null;
-}
-/** 被准入拒绝的原因码，用于把「消息被静默丢弃」变成可诊断的痕迹。 */
-function channelTriggerRejection(input) {
-	const outcome = evaluate(input);
-	return "reason" in outcome ? outcome.reason : null;
-}
-function evaluate(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
-	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
-	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
-	if (!input.human) return { reason: "bot_actor" };
-	if (input.historical) return { reason: "historical" };
-	if (!input.admin) return { reason: "not_administrator" };
-	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
-	if (input.mentioned) return { strength: "explicit" };
-	return input.kind === "open" && input.inferred !== "off" ? { strength: "inferred" } : { reason: "not_mentioned" };
-}
-/** 已投递的触发按当前事实判强度，供收件箱与建票闸使用；机器人不授予开工权限，只有自己新开的 issue 例外（self）。 */
-function triggerStrengthOf(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? "self" : "inferred";
-	return input.human && input.admin && (input.mentioned || input.subscribed) ? "explicit" : "inferred";
-}
-/**
-* 建票闸挑触发：先按发生时间，同一时刻优先真正点名的那条。
-* issue 正文和它的评论可能落在同一秒，不点名的那条不是开工请求。
-*/
-function latestTrigger(rows) {
-	const human = rows.filter((row) => row.human === 1);
-	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
-}
-/**
-* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
-* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
-* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
-*/
-function ticketAllowed(strength, inferred, authorized = false) {
-	if (authorized) return true;
-	return strength !== "inferred" || inferred === "auto";
-}
-/**
-* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
-* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
-*/
-function ticketAuthorizationRequired(strength, inferred) {
-	return strength !== void 0 && !ticketAllowed(strength, inferred);
-}
-/**
-* 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
-* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
-*/
-function addressedToBot(input) {
-	return input.mentioned || input.subscribed && !input.mentionedOthers;
-}
-// src/channel/_shared/repository-answers.ts
-function repositoryQuestion(message, login) {
-	return `${message}\n\n请在本话题评论开头 @${login} 直接回答。${questionReplyHint}`;
-}
-function repositoryReplies(body, login) {
-	const direct = new RegExp(`^ {0,3}@${escapeRegex$1(login)}(?=[\\s:：,，]|$)[\\s:：,，]*`, "i").exec(body);
-	const content = direct ? body.slice(direct[0].length).trim() : body;
-	const replies = [];
-	for (const line of answerLines(content)) {
-		if (!/^answer(?:[ \t:：]|$)/i.test(line)) continue;
-		const rest = line.slice(6).trim();
-		const explicit = /^(?:\[([\w:-]+)\]|([\w-]+))\s*[:：]/u.exec(rest);
-		if (explicit) {
-			replies.push({
-				id: explicit[1] ?? explicit[2],
-				text: rest.slice(explicit[0].length).trim()
-			});
-			continue;
-		}
-		if (!rest.startsWith("[")) replies.push({ text: rest.replace(/^[:：]/, "").trim() });
-	}
-	if (!replies.length && direct && content && !/^answer(?:[ \t:：]|$)|^(?:>|```|~~~)/i.test(content)) replies.push({ text: content });
-	return replies.filter((reply) => reply.text);
-}
-function repositoryAnswers(replies, pending) {
-	const answers = /* @__PURE__ */ new Map();
-	const conflicts = /* @__PURE__ */ new Set();
-	for (const reply of replies) {
-		const resolved = reply.id ? {
-			ask: pending.find((ask) => ask.id === reply.id),
-			answer: reply.text
-		} : resolveQuestionReply(reply.text, pending);
-		if (!resolved?.ask) continue;
-		const id = resolved.ask.id;
-		if (answers.has(id) && answers.get(id) !== resolved.answer) conflicts.add(id);
-		answers.set(id, resolved.answer);
-	}
-	for (const id of conflicts) answers.delete(id);
-	return answers;
-}
-const POLL_INTERVAL_MAX = 3600;
-function clampInterval(seconds) {
-	if (!Number.isFinite(seconds)) return 60;
-	return Math.min(POLL_INTERVAL_MAX, Math.max(60, Math.trunc(seconds)));
-}
-/** 服务端只要求「不早于这个间隔」轮询：比配置短的忽略，长的照办。 */
-function pollInterval(configured, requested) {
-	return Math.max(clampInterval(configured), clampInterval(requested ?? 60));
-}
-/** 距离上次采集是否已到点。last 是上次采集开始的毫秒时间戳，0 表示还没采过。 */
-function pollDue(last, intervalSeconds, now = Date.now()) {
-	return now - last >= intervalSeconds * 1e3;
-}
-// src/channel/git/binding.ts
-function createGitBinding(provider, channel) {
-	const answerer = {
-		channel: provider.id,
-		admin: (row) => provider.admin(row),
-		scope: async (thread) => provider.source(provider.parse(thread.url, await channel.site()))
-	};
-	const ingestor = {
-		channel: provider.id,
-		bots: async () => (await db.channelAccount.findByChannel(provider.id)).filter((account) => account.role === "bot"),
-		actor: (row) => provider.actor(row),
-		human: (row, bots) => provider.human(row, bots),
-		body: (row) => provider.body(row),
-		url: (row, sourceKind, thread) => provider.ingestUrl(row, sourceKind, thread),
-		ref: (row) => provider.ref(row),
-		at: (row, kind) => provider.at(row, kind),
-		createdAt: (row) => provider.createdAt(row),
-		mentioned: (body, bots) => provider.mentioned(body, bots),
-		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
-		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
-	};
-	return {
-		delivery: {
-			channel: provider.id,
-			detail: provider.detailErrors,
-			parse: async (value) => provider.parse(value, await channel.site()),
-			scope: (target) => provider.source(target),
-			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
-			comments: async (target, signal) => provider.deliveryComments ? provider.deliveryComments(channel, target, signal) : (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
-			authorId: (row) => provider.authorId(row),
-			body: (row) => provider.deliveryBody(row),
-			post: async (target, body, signal, reply) => {
-				if (reply && provider.postReply) return record$2(await provider.postReply(channel, target, body, reply, signal));
-				return record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body }));
-			},
-			commentUrl: (row, target) => provider.commentUrl(row, target),
-			skipReasons: provider.skipReasons
-		},
-		collector: {
-			channel: provider.id,
-			detail: provider.detailErrors,
-			status: true,
-			scopes: (project) => channel.scopesOf(project),
-			project: (projectId) => channel.project(projectId),
-			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
-			collect: (context, signal) => channel.collectProject(context, signal),
-			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
-			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
-		},
-		ingestor,
-		answerer
-	};
-}
 // src/channel/_shared/question.ts
 const questionParameters = {
 	question: {
@@ -12239,6 +11250,176 @@ async function relayChatAskToReception(input) {
 		}),
 		mainAgentId
 	};
+}
+const POLL_INTERVAL_MAX = 3600;
+function clampInterval(seconds) {
+	if (!Number.isFinite(seconds)) return 60;
+	return Math.min(POLL_INTERVAL_MAX, Math.max(60, Math.trunc(seconds)));
+}
+/** 服务端只要求「不早于这个间隔」轮询：比配置短的忽略，长的照办。 */
+function pollInterval(configured, requested) {
+	return Math.max(clampInterval(configured), clampInterval(requested ?? 60));
+}
+/** 距离上次采集是否已到点。last 是上次采集开始的毫秒时间戳，0 表示还没采过。 */
+function pollDue(last, intervalSeconds, now = Date.now()) {
+	return now - last >= intervalSeconds * 1e3;
+}
+// src/channel/git/binding.ts
+function createGitBinding(provider, channel) {
+	const answerer = {
+		channel: provider.id,
+		admin: (row) => provider.admin(row),
+		scope: async (thread) => provider.source(provider.parse(thread.url, await channel.site()))
+	};
+	const ingestor = {
+		channel: provider.id,
+		bots: async () => (await db.channelAccount.findByChannel(provider.id)).filter((account) => account.role === "bot"),
+		actor: (row) => provider.actor(row),
+		human: (row, bots) => provider.human(row, bots),
+		body: (row) => provider.body(row),
+		url: (row, sourceKind, thread) => provider.ingestUrl(row, sourceKind, thread),
+		ref: (row) => provider.ref(row),
+		at: (row, kind) => provider.at(row, kind),
+		createdAt: (row) => provider.createdAt(row),
+		mentioned: (body, bots) => provider.mentioned(body, bots),
+		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
+		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
+	};
+	return {
+		delivery: {
+			channel: provider.id,
+			detail: provider.detailErrors,
+			parse: async (value) => provider.parse(value, await channel.site()),
+			scope: (target) => provider.source(target),
+			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
+			probe: (projectId, signal) => channel.probe(projectId, signal),
+			comments: async (target, signal) => provider.deliveryComments ? provider.deliveryComments(channel, target, signal) : (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
+			authorId: (row) => provider.authorId(row),
+			body: (row) => provider.deliveryBody(row),
+			post: async (target, body, signal, reply) => {
+				if (reply && provider.postReply) return record$2(await provider.postReply(channel, target, body, reply, signal));
+				return record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body }));
+			},
+			commentUrl: (row, target) => provider.commentUrl(row, target),
+			skipReasons: provider.skipReasons
+		},
+		collector: {
+			channel: provider.id,
+			detail: provider.detailErrors,
+			status: true,
+			scopes: (project) => channel.scopesOf(project),
+			project: (projectId) => channel.project(projectId),
+			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
+			collect: (context, signal) => channel.collectProject(context, signal),
+			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
+			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
+		},
+		ingestor,
+		answerer
+	};
+}
+// src/channel/_shared/admission.ts
+/**
+* 准入只回答「这条消息能不能进流程」，强度回答「它算不算开工请求」。
+* 订阅话题上的消息按官方语义绕过准入：不查 @、不查发送者、不受 inferred 档位影响，只排除我们自己发的那条。
+* 没 @ bot 的消息最多是 inferred 候选，只有管理员点名或已订阅话题上的跟进才是 explicit。
+* 自己新开的 issue 是 self：只说明这是自己在别的仓库开的活，不表示有人批准过。
+*/
+function channelTriggerStrength(input) {
+	const outcome = evaluate(input);
+	return "strength" in outcome ? outcome.strength : null;
+}
+/** 被准入拒绝的原因码，用于把「消息被静默丢弃」变成可诊断的痕迹。 */
+function channelTriggerRejection(input) {
+	const outcome = evaluate(input);
+	return "reason" in outcome ? outcome.reason : null;
+}
+function evaluate(input) {
+	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
+	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
+	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
+	if (!input.human) return { reason: "bot_actor" };
+	if (input.historical) return { reason: "historical" };
+	if (!input.admin) return { reason: "not_administrator" };
+	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
+	if (input.mentioned) return { strength: "explicit" };
+	return input.kind === "open" && input.inferred !== "off" ? { strength: "inferred" } : { reason: "not_mentioned" };
+}
+/** 已投递的触发按当前事实判强度，供收件箱与建票闸使用；机器人不授予开工权限，只有自己新开的 issue 例外（self）。 */
+function triggerStrengthOf(input) {
+	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? "self" : "inferred";
+	return input.human && input.admin && (input.mentioned || input.subscribed) ? "explicit" : "inferred";
+}
+/**
+* 建票闸挑触发：先按发生时间，同一时刻优先真正点名的那条。
+* issue 正文和它的评论可能落在同一秒，不点名的那条不是开工请求。
+*/
+function latestTrigger(rows) {
+	const human = rows.filter((row) => row.human === 1);
+	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
+}
+/**
+* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
+* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
+* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
+*/
+function ticketAllowed(strength, inferred, authorized = false) {
+	if (authorized) return true;
+	return strength !== "inferred" || inferred === "auto";
+}
+/**
+* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
+* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
+*/
+function ticketAuthorizationRequired(strength, inferred) {
+	return strength !== void 0 && !ticketAllowed(strength, inferred);
+}
+/**
+* 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
+* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
+*/
+function addressedToBot(input) {
+	return input.mentioned || input.subscribed && !input.mentionedOthers;
+}
+// src/channel/_shared/repository-answers.ts
+function repositoryQuestion(message, login) {
+	return `${message}\n\n请在本话题评论开头 @${login} 直接回答。${questionReplyHint}`;
+}
+function repositoryReplies(body, login) {
+	const direct = new RegExp(`^ {0,3}@${escapeRegex$1(login)}(?=[\\s:：,，]|$)[\\s:：,，]*`, "i").exec(body);
+	const content = direct ? body.slice(direct[0].length).trim() : body;
+	const replies = [];
+	for (const line of answerLines(content)) {
+		if (!/^answer(?:[ \t:：]|$)/i.test(line)) continue;
+		const rest = line.slice(6).trim();
+		const explicit = /^(?:\[([\w:-]+)\]|([\w-]+))\s*[:：]/u.exec(rest);
+		if (explicit) {
+			replies.push({
+				id: explicit[1] ?? explicit[2],
+				text: rest.slice(explicit[0].length).trim()
+			});
+			continue;
+		}
+		if (!rest.startsWith("[")) replies.push({ text: rest.replace(/^[:：]/, "").trim() });
+	}
+	if (!replies.length && direct && content && !/^answer(?:[ \t:：]|$)|^(?:>|```|~~~)/i.test(content)) replies.push({ text: content });
+	return replies.filter((reply) => reply.text);
+}
+function repositoryAnswers(replies, pending) {
+	const answers = /* @__PURE__ */ new Map();
+	const conflicts = /* @__PURE__ */ new Set();
+	for (const reply of replies) {
+		const resolved = reply.id ? {
+			ask: pending.find((ask) => ask.id === reply.id),
+			answer: reply.text
+		} : resolveQuestionReply(reply.text, pending);
+		if (!resolved?.ask) continue;
+		const id = resolved.ask.id;
+		if (answers.has(id) && answers.get(id) !== resolved.answer) conflicts.add(id);
+		answers.set(id, resolved.answer);
+	}
+	for (const id of conflicts) answers.delete(id);
+	return answers;
 }
 // src/channel/_shared/thread-id.ts
 const GITHUB_THREAD = /^github:([a-z0-9._-]+\/[a-z0-9._-]+):([1-9]\d*)$/;
@@ -17752,7 +16933,7 @@ function credentialLocation(ref, source) {
 // src/service/chat.ts
 const AUTH_RETENTION_MS = 6e5;
 const INITIAL_QR_WAIT_MS = 4e3;
-const OBSERVER_LAST_SPEAK_PREFIX = "observer_last_speak:";
+const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
 const MAX_GROUP_INFO_LOOKUPS = 20;
 const GROUP_INFO_CONCURRENCY = 5;
 const MAX_USER_NAME_LOOKUPS = 30;
@@ -17905,7 +17086,7 @@ function buildChannelInstance(driver, instanceId) {
 	});
 }
 async function readLastSpeakAtMs(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`);
+	const row = await db.sourceState.find(channelId, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`);
 	if (!row) return void 0;
 	try {
 		const parsed = JSON.parse(row.value);
@@ -19788,1487 +18969,913 @@ async function latestTriggerStrength(threadIds, triggerId) {
 		triggerId: trigger.id
 	} : void 0;
 }
-// src/service/ask-wait.ts
-const waitersByAskId = /* @__PURE__ */ new Map();
-const waitersByScope = /* @__PURE__ */ new Map();
-const waitersBySession = /* @__PURE__ */ new Map();
-const resolvedInProcess = /* @__PURE__ */ new Set();
-function addToIndex(map, key, waiter) {
-	let set = map.get(key);
-	if (!set) {
-		set = /* @__PURE__ */ new Set();
-		map.set(key, set);
-	}
-	set.add(waiter);
+// src/utils/disposition.ts
+const ADMISSION_REASONS = {
+	self_actor: "我方账号发出的消息不作为外部触发",
+	bot_actor: "机器人消息只作上下文，不唤醒代理",
+	bot_message: "机器人消息只作上下文，不唤醒代理",
+	historical: "早于采集基线的历史消息，已跳过",
+	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
+	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
+	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
+	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
+	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
+	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
+	passive_disabled: "未 @ 提及且未开启群聊旁听；请 @ 提及机器人或开启旁听",
+	group_unsupported: "该渠道不支持群聊",
+	direct_disabled: "该会话的私聊触发已关闭；请在渠道设置中开启",
+	direct_not_mentioned: "私聊未提及机器人",
+	empty_message: "消息没有可处理的正文",
+	self_message: "机器人自己的消息不触发",
+	wrong_thread: "消息不属于当前机器人或会话",
+	unmatched_answer: "未匹配到待回答的问题",
+	already_answered: "问题已回答，不再重复处理",
+	channel_disabled: "渠道未开启监听",
+	duplicate_event: "重复事件，不重复处理",
+	duplicate_message: "重复消息，不重复处理",
+	observer_ignored: "群聊旁听判定为无需处理",
+	observer_error: "群聊旁听评估失败，消息已暂存",
+	hourly_budget_exceeded: "群聊旁听达到每小时预算，消息已暂存",
+	rejected: "未通过来源准入"
+};
+function admissionReason(code) {
+	return ADMISSION_REASONS[code] ?? "未通过来源准入";
 }
-function removeFromIndex(map, key, waiter) {
-	const set = map.get(key);
-	if (!set) return;
-	set.delete(waiter);
-	if (set.size === 0) map.delete(key);
+function conciseReason(value, fallback, maxLength = 160) {
+	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
 }
-function unregister(waiter) {
-	removeFromIndex(waitersByAskId, waiter.askId, waiter);
-	removeFromIndex(waitersByScope, waiter.scopeKey, waiter);
-	removeFromIndex(waitersBySession, waiter.sessionId, waiter);
-}
-function settle(waiter, outcome) {
-	if (waiter.settled) return;
-	waiter.settled = true;
-	unregister(waiter);
-	waiter.resolve(outcome);
-}
-function askScopeKeyOf(input) {
-	if (input.role === "worker") return `worker:${input.workerId ?? input.sessionId ?? ""}`;
-	if (input.role === "manager") return `manager:${input.projectId ?? input.sessionId ?? ""}`;
-	if (input.role === "reception") return `reception:${input.mainAgentId || "default"}`;
-	return `orchestrator:${input.mainAgentId || "default"}`;
-}
-const askWait = defineService({
-	async wait(params) {
-		const existing = await db.inbox.findById(params.askId);
-		if (!existing) return {
-			status: "interrupted",
-			askId: params.askId,
-			reason: "closed",
-			detail: "ask_not_found"
-		};
-		if (existing.status === "cancelled") return {
-			status: "dismissed",
-			askId: params.askId,
-			reason: existing.answer?.trim() || "提问已关闭/忽略"
-		};
-		if (existing.answer?.trim()) {
-			resolvedInProcess.add(params.askId);
-			return {
-				status: "answered",
-				askId: params.askId,
-				answer: existing.answer.trim()
+// src/service/courier.ts
+/** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
+const POLL_HORIZON_MS = 12096e5;
+const orchestratorDeliveryKey = "main";
+/** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
+const publishing = /* @__PURE__ */ new Map();
+const courier = defineService({
+	async state(channel, scope, name) {
+		const row = await db.sourceState.find(channel, `${scope}:${name}`);
+		return row ? JSON.parse(row.value) : void 0;
+	},
+	async record(channel, scope, name, value) {
+		await db.sourceState.set(channel, `${scope}:${name}`, JSON.stringify(value), now());
+	},
+	async pages(fetchPage) {
+		const rows = [];
+		let etag = null;
+		for (let page = 1;; page++) {
+			const value = await fetchPage(page);
+			if (page === 1) {
+				if (value.notModified) return {
+					rows: [],
+					notModified: true,
+					etag: value.etag ?? null
+				};
+				etag = value.etag ?? null;
+			}
+			rows.push(...value.rows);
+			if (value.rows.length < 100) return {
+				rows,
+				notModified: false,
+				etag
 			};
 		}
-		if (!isOpenAsk(existing)) return {
-			status: "interrupted",
-			askId: params.askId,
-			reason: "closed",
-			detail: `status=${existing.status}`
-		};
-		if (params.signal?.aborted) return {
-			status: "interrupted",
-			askId: params.askId,
-			reason: "aborted"
-		};
-		return new Promise((resolve) => {
-			const waiter = {
-				askId: params.askId,
-				sessionId: params.sessionId,
-				scopeKey: params.scopeKey,
-				resolve,
-				settled: false
-			};
-			addToIndex(waitersByAskId, waiter.askId, waiter);
-			addToIndex(waitersByScope, waiter.scopeKey, waiter);
-			addToIndex(waitersBySession, waiter.sessionId, waiter);
-			let timer;
-			let keepAlive;
-			const clearTimers = () => {
-				if (timer) {
-					clearTimeout(timer);
-					timer = void 0;
-				}
-				if (keepAlive) {
-					clearInterval(keepAlive);
-					keepAlive = void 0;
-				}
-			};
-			const onAbort = () => {
-				clearTimers();
-				settle(waiter, {
-					status: "interrupted",
-					askId: params.askId,
-					reason: "aborted"
-				});
-			};
-			const cleanup = () => {
-				clearTimers();
-				params.signal?.removeEventListener("abort", onAbort);
-			};
-			const wrappedResolve = waiter.resolve;
-			waiter.resolve = (outcome) => {
-				cleanup();
-				wrappedResolve(outcome);
-			};
-			if (params.signal) params.signal.addEventListener("abort", onAbort, { once: true });
-			if (params.timeoutMs && params.timeoutMs > 0) timer = setTimeout(() => {
-				settle(waiter, {
-					status: "interrupted",
-					askId: params.askId,
-					reason: "aborted",
-					detail: "timeout"
-				});
-			}, params.timeoutMs);
-			else keepAlive = setInterval(() => void 0, 6e4);
-		});
 	},
-	resolveAnswered(askId, answer) {
-		const set = waitersByAskId.get(askId);
-		if (!set || set.size === 0) return false;
-		resolvedInProcess.add(askId);
-		const list = [...set];
-		for (const waiter of list) settle(waiter, {
-			status: "answered",
-			askId,
-			answer
-		});
-		return true;
-	},
-	markResolvedInProcess(askId) {
-		resolvedInProcess.add(askId);
-	},
-	wasResolvedInProcess(askId) {
-		return resolvedInProcess.has(askId);
-	},
-	resolveDismissed(askId, reason = "提问已关闭/忽略") {
-		const set = waitersByAskId.get(askId);
-		if (!set || set.size === 0) return false;
-		const list = [...set];
-		for (const waiter of list) settle(waiter, {
-			status: "dismissed",
-			askId,
-			reason
-		});
-		return true;
-	},
-	interruptScope(scopeKey, detail) {
-		const set = waitersByScope.get(scopeKey);
-		if (!set || set.size === 0) return 0;
-		const list = [...set];
-		for (const waiter of list) settle(waiter, {
-			status: "interrupted",
-			askId: waiter.askId,
-			reason: "new_incoming_message",
-			detail
-		});
-		return list.length;
-	},
-	interruptSession(sessionId, detail) {
-		const set = waitersBySession.get(sessionId);
-		if (!set || set.size === 0) return 0;
-		const list = [...set];
-		for (const waiter of list) settle(waiter, {
-			status: "interrupted",
-			askId: waiter.askId,
-			reason: "new_incoming_message",
-			detail
-		});
-		return list.length;
-	},
-	isSessionWaiting(sessionId) {
-		const set = waitersBySession.get(sessionId);
-		return Boolean(set && set.size > 0);
-	},
-	hasWaiterForAsk(askId) {
-		const set = waitersByAskId.get(askId);
-		return Boolean(set && set.size > 0);
-	},
-	interruptAll(detail = "shutdown") {
-		const all = [...waitersByAskId.values()].flatMap((set) => [...set]);
-		for (const waiter of all) settle(waiter, {
-			status: "interrupted",
-			askId: waiter.askId,
-			reason: "aborted",
-			detail
-		});
-	}
-});
-// src/utils/authorization.ts
-function summarizeAuthorization(rows) {
-	const history = [...rows].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-	const current = [...history].reverse().find((row) => row.recheckResult === null) ?? null;
-	const latestRecheck = !current ? null : [...history].reverse().find((row) => row.recheckResult !== null && row.createdAt >= current.createdAt) ?? null;
-	if (!current || !latestRecheck) return {
-		current,
-		latestRecheck: null,
-		state: "pending",
-		reason: null,
-		history
-	};
-	const result = latestRecheck.recheckResult;
-	return {
-		current,
-		latestRecheck,
-		state: result === "allowed" ? "allowed" : "denied",
-		reason: result === "allowed" ? null : latestRecheck.recheckReason,
-		history
-	};
-}
-function parseAuthorizationScope(value) {
-	try {
-		const parsed = JSON.parse(value);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-		const src = parsed;
-		if (typeof src.projectId !== "string" || !Array.isArray(src.threadIds) || !src.threadIds.every((id) => typeof id === "string")) return null;
+	page(items, offset, limit) {
+		if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ChannelError("invalid_pagination");
 		return {
-			projectId: src.projectId,
-			threadIds: src.threadIds,
-			...src.chatScope === "group" || src.chatScope === "direct" ? { chatScope: src.chatScope } : {},
-			...typeof src.chatId === "string" && src.chatId ? { chatId: src.chatId } : {}
+			items: items.slice(offset, offset + limit),
+			next_offset: offset + limit < items.length ? offset + limit : null
 		};
-	} catch {
-		return null;
-	}
-}
-// src/service/authorization.ts
-const CLOSED_STATUS = ["done", "cancelled"];
-const REASON_LABELS = {
-	administrator_removed: "管理员身份已被移除",
-	permission_denied: "当前渠道权限不足",
-	group_disabled: "来源群已停用或权限降级",
-	inference_disabled: "自动推断已关闭或不再允许",
-	approval_invalid: "审批确认已失效",
-	trigger_missing: "来源触发已不存在",
-	actor_mismatch: "来源发送者身份不匹配",
-	source_unlinked: "来源话题已解除关联"
-};
-function authorizationReasonLabel(reason) {
-	return reason && reason in REASON_LABELS ? REASON_LABELS[reason] : "授权已失效";
-}
-function authorizationDenialMessage(ticketId, reason) {
-	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`;
-}
-function canonical(value) {
-	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-	if (value && typeof value === "object") {
-		const record = value;
-		return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
-	}
-	return JSON.stringify(value);
-}
-function sha256(value) {
-	return createHash("sha256").update(canonical(value)).digest("hex");
-}
-function isMessagingChannelId(value) {
-	return isChatChannelId(value) || isBotChannelId(value);
-}
-function extractScopeAndId(channelId, threadIdOrRefId) {
-	return isBotChannelId(channelId) ? extractBotScopeAndId(channelId, threadIdOrRefId) : extractChatScopeAndId(channelId, threadIdOrRefId);
-}
-async function loadChatConfig(channelId) {
-	return isBotChannelId(channelId) ? bot.loadConfig(channelId).catch(() => normalizeChatConfig(null)) : chat.loadConfig(channelId).catch(() => normalizeChatConfig(null));
-}
-async function triggerMeta(channelId, triggerId) {
-	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
-	if (!row) return void 0;
-	try {
-		const parsed = JSON.parse(row.value);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : void 0;
-	} catch {
-		return;
-	}
-}
-async function chatAdminsFor(channelId, senderId) {
-	if (isBotChannelId(channelId)) return bot.administratorsFor(channelId, senderId);
-	return administrator.identities(channelId);
-}
-async function effectiveTicketPolicy(channelId, threadId) {
-	const config = await loadChatConfig(channelId);
-	const { scope, chatId } = extractScopeAndId(channelId, threadId);
-	if (scope === "direct") return "auto_create";
-	return resolveGroupPolicy(config, chatId).passiveTicketPolicy;
-}
-async function actorIsAdmin(trigger, scope) {
-	if (!trigger.human) return false;
-	const channelId = trigger.channelId;
-	if (!isMessagingChannelId(channelId)) return administrator.isAdministrator(channelId, trigger.actorName);
-	const sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName ?? "";
-	if (!sender) return false;
-	const config = await loadChatConfig(channelId);
-	const administrators = await chatAdminsFor(channelId, sender);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return false;
-	return isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId).isAdmin : checkUserAccess(config, sender, administrators, channelId).isAdmin;
-}
-async function policyDigest(channelId, scope) {
-	const settings = await setting.load();
-	const admins = (await administrator.identities(channelId)).sort();
-	if (!isMessagingChannelId(channelId)) return sha256({
-		version: 1,
-		inferred: settings.inferred,
-		admins
-	});
-	const config = await loadChatConfig(channelId);
-	const chatId = scope.chatId ?? "";
-	const group = chatId ? resolveGroupPolicy(config, chatId) : null;
-	return sha256({
-		version: 1,
-		inferred: settings.inferred,
-		admins,
-		channelId,
-		chatScope: scope.chatScope ?? null,
-		chatId: chatId || null,
-		directEnabled: config.directEnabled,
-		publicGroupChatEnabled: config.publicGroupChatEnabled,
-		passiveGroupEnabled: config.passiveGroupEnabled,
-		passiveTicketPolicy: config.passiveTicketPolicy,
-		groupListenMode: config.groupListenMode,
-		groupListened: chatId && (scope.chatScope ?? "group") === "group" ? isGroupListened(config, chatId) : null,
-		effective: group ? {
-			directEnabled: group.directEnabled,
-			publicGroupChatEnabled: group.publicGroupChatEnabled,
-			passiveGroupEnabled: group.passiveGroupEnabled,
-			passiveTicketPolicy: group.passiveTicketPolicy
-		} : null,
-		allowUsers: [...config.access.allowUsers].map((value) => value.toLowerCase()).sort(),
-		denyUsers: [...config.access.denyUsers].map((value) => value.toLowerCase()).sort(),
-		bindings: (config.access.bindings ?? []).map((binding) => ({
-			account: binding.account.toLowerCase(),
-			userIds: binding.userIds.map((value) => value.toLowerCase()).sort()
-		})).sort((left, right) => left.account.localeCompare(right.account))
-	});
-}
-async function scopeFor(ticketId, channelId, threadId, chatScope, chatId) {
-	const links = await db.ticketThread.listByTicket(ticketId);
-	const ticket = await db.ticket.findById(ticketId);
-	const threadIds = [...new Set(links.map((link) => link.threadId))].sort();
-	if (!isMessagingChannelId(channelId) || chatScope && chatId) return {
-		projectId: ticket?.projectId ?? "",
-		threadIds,
-		...chatScope ? { chatScope } : {},
-		...chatId ? { chatId } : {}
-	};
-	const thread = threadId ? await db.thread.findById(threadId) : void 0;
-	if (!thread) return {
-		projectId: ticket?.projectId ?? "",
-		threadIds
-	};
-	const extracted = extractScopeAndId(channelId, thread.refId);
-	return {
-		projectId: ticket?.projectId ?? "",
-		threadIds,
-		chatScope: extracted.scope,
-		chatId: extracted.chatId
-	};
-}
-async function prepareGrant(input) {
-	const trigger = input.triggerId ? await db.trigger.findById(input.triggerId) : void 0;
-	const threadId = input.threadId ?? trigger?.threadId ?? input.threadIds[0] ?? null;
-	const messaging = isMessagingChannelId(input.channelId);
-	const meta = trigger && messaging ? await triggerMeta(input.channelId, trigger.id) : void 0;
-	let chatScope;
-	let chatId;
-	if (messaging) {
-		chatScope = meta?.scope;
-		chatId = meta?.chatId;
-		if ((!chatScope || !chatId) && threadId) {
-			const thread = await db.thread.findById(threadId);
-			if (thread) {
-				const extracted = extractScopeAndId(input.channelId, thread.refId);
-				chatScope ??= extracted.scope;
-				chatId ??= extracted.chatId;
+	},
+	async stream(input) {
+		const cursor = await courier.state(input.channel, input.scope, `cursor:${input.name}`) ?? input.initial;
+		const startedAt = now();
+		const value = await input.read(cursor);
+		if (value.notModified) return;
+		const revisions = [];
+		let firstError;
+		for (const row of value.rows) {
+			input.signal?.throwIfAborted();
+			try {
+				await input.accept(row);
+			} catch (error) {
+				if (input.signal?.aborted) throw error;
+				firstError ??= error;
+			}
+			revisions.push(digest(row));
+		}
+		if (firstError) throw firstError;
+		const signature = digest(revisions.sort());
+		const next = {
+			...input.advance(cursor, value.rows, startedAt),
+			signature,
+			through: startedAt
+		};
+		if (value.etag !== void 0) next.etag = value.etag;
+		await courier.record(input.channel, input.scope, `cursor:${input.name}`, next);
+	},
+	/**
+	* 触发邮件的收件人：有票跟着就投给票所在项目；没有票时按话题分诊结论投给主编排或项目。
+	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
+	*/
+	route(thread, ticket) {
+		if (ticket) {
+			const owner = ticket.mainAgentId ?? thread.mainAgentId;
+			return {
+				...ticketTarget(ticket),
+				...owner ? { mainAgentId: owner } : {}
+			};
+		}
+		const claimed = thread.triage === "claimed" ? thread.projectId : null;
+		return {
+			key: claimed ?? orchestratorDeliveryKey,
+			type: claimed ? "manager" : "orchestrator",
+			...thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {},
+			projectId: thread.projectId,
+			ticketId: null
+		};
+	},
+	/**
+	* 一条触发在订阅里该投给谁。
+	*
+	* 人叫停的票保留订阅，但那条线已经停了：既不投递，也不借订阅把票拉回来。
+	* 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
+	* 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
+	*
+	* 一条话题可以先后跟过多张票。活票照旧跟进；已结束票保留订阅，
+	* 人在话题上的新消息会恢复它。只有一张结束票时直接恢复；多张结束票需要
+	* 正文票号或引用消息明确指出一张且不牵涉已取消票，否则交主编排分诊，
+	* 不默认忽略也不乱拉起。
+	*/
+	recipients(input) {
+		const plan = planSubscriptionRecipients({
+			tickets: input.tickets,
+			human: input.human,
+			fresh: input.fresh,
+			body: input.body,
+			pointedTicketIds: input.pointedTicketIds
+		});
+		const revive = plan.revive.map((ticket) => ({
+			ticket,
+			target: courier.route(input.thread, ticket)
+		}));
+		const follow = plan.follow.map((ticket) => ({
+			ticket,
+			target: courier.route(input.thread, ticket)
+		}));
+		const ignored = input.thread.triage === "ignored" && !input.mentioned;
+		const fallback = input.fresh && input.human && !ignored ? {
+			key: orchestratorDeliveryKey,
+			type: "orchestrator",
+			...input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {},
+			projectId: input.thread.projectId,
+			ticketId: null
+		} : null;
+		if (input.tickets.some((ticket) => ticket.status !== "cancelled") && !plan.triage) return {
+			revive,
+			follow,
+			fallback: null
+		};
+		return {
+			revive,
+			follow,
+			fallback
+		};
+	},
+	async ingest(port, thread, row, kind, baseline, sourceKind) {
+		const bots = await port.bots();
+		const actorName = port.actor(row);
+		const human = port.human(row, bots);
+		const body = port.body(row);
+		const mentioned = port.mentioned(body, bots);
+		const mentionedOthers = port.mentionedOthers(body, bots);
+		const at = port.at(row, kind);
+		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
+		const previous = await db.trigger.findById(id);
+		const fresh = !previous || previous.mentioned === 0 && mentioned;
+		const outcome = await evaluateTrigger(await db.trigger.ingest({
+			id,
+			channelId: port.channel,
+			threadId: thread.id,
+			kind,
+			actorName,
+			human: Number(human),
+			mentioned: Number(mentioned),
+			text: body,
+			url: port.url(row, sourceKind, thread),
+			at,
+			ref: port.ref(row)
+		}), {
+			thread,
+			human,
+			mentioned,
+			mentionedOthers,
+			text: body,
+			historical: port.createdAt(row) < baseline,
+			fresh,
+			reopen: false,
+			onSubscribedTicket: port.onSubscribedTicket
+		});
+		if (outcome.status === "rejected" && mentioned && outcome.reason === admissionReason("not_administrator")) console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
+	},
+	async reevaluate(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) throw new Error("trigger_not_found");
+		if (!trigger.human) throw new Error("trigger_not_reevaluatable");
+		if (await processing.isPaused()) throw new Error("processing_paused");
+		if ((await db.inbox.listByTriggerIds([trigger.id])).some((row) => row.kind === "trigger" && row.status === "pending" && row.releasedAt === null && !row.id.endsWith(":inbox:main:reassess"))) return {
+			triggerId: trigger.id,
+			queued: false,
+			already: true,
+			outcome: "already"
+		};
+		await db.inbox.cancelReassessment(trigger.id, now());
+		await db.triggerRoute.reset(trigger.id);
+		const outcome = await evaluateTrigger(trigger, {
+			human: Boolean(trigger.human),
+			mentioned: Boolean(trigger.mentioned),
+			mentionedOthers: false,
+			text: trigger.text,
+			historical: false,
+			fresh: true,
+			reopen: true
+		});
+		return {
+			triggerId: trigger.id,
+			queued: outcome.status === "delivered",
+			already: false,
+			outcome: outcome.status === "delivered" ? "queued" : outcome.status,
+			...outcome.reason ? { reason: outcome.reason } : {},
+			...outcome.created ? { deliveries: outcome.created } : {}
+		};
+	},
+	async resumeDeferred() {
+		if (await processing.isPaused()) return 0;
+		let resumed = 0;
+		for (const triggerId of await db.triggerDisposition.listDeferred()) {
+			if (await processing.isPaused()) break;
+			const trigger = await db.trigger.findById(triggerId);
+			if (!trigger) continue;
+			try {
+				if ((await evaluateTrigger(trigger, {
+					human: Boolean(trigger.human),
+					mentioned: Boolean(trigger.mentioned),
+					mentionedOthers: false,
+					text: trigger.text,
+					historical: false,
+					fresh: true,
+					reopen: true
+				})).status !== "deferred") resumed++;
+			} catch (error) {
+				console.warn(`[supermesh:evaluation:resume] ${triggerId} -> ${error instanceof Error ? error.message : String(error)}`);
 			}
 		}
-	}
-	let actorName = input.actorName ?? trigger?.actorName ?? null;
-	let actorId = input.actorId;
-	if (actorId === void 0) actorId = messaging ? meta?.senderId ?? trigger?.actorName ?? null : trigger?.actorName ?? null;
-	actorName = actorName?.trim() || null;
-	actorId = actorId?.trim().toLowerCase() || null;
-	const scope = {
-		projectId: input.projectId,
-		threadIds: [...new Set(input.threadIds)].sort(),
-		...chatScope ? { chatScope } : {},
-		...chatId ? { chatId } : {}
-	};
-	return {
-		channelId: input.channelId,
-		triggerId: trigger?.id ?? input.triggerId ?? null,
-		threadId,
-		actorName,
-		actorId,
-		basis: input.basis,
-		scope: JSON.stringify(scope),
-		policyDigest: await policyDigest(input.channelId, scope)
-	};
-}
-async function resolvedScope(grant) {
-	const fallback = await scopeFor(grant.ticketId, grant.channelId, grant.threadId);
-	const parsed = parseAuthorizationScope(grant.scope) ?? fallback;
-	if (!isMessagingChannelId(grant.channelId) || parsed.chatScope && parsed.chatId) return parsed;
-	const threadId = grant.threadId ?? parsed.threadIds[0];
-	const thread = threadId ? await db.thread.findById(threadId) : void 0;
-	if (!thread) return parsed;
-	const extracted = extractScopeAndId(grant.channelId, thread.refId);
-	return {
-		projectId: parsed.projectId,
-		threadIds: parsed.threadIds,
-		chatScope: parsed.chatScope ?? extracted.scope,
-		chatId: parsed.chatId ?? extracted.chatId
-	};
-}
-async function nextAt(ticketId) {
-	const latest = await db.ticketAuthorization.latest(ticketId);
-	return new Date(Math.max(Date.now(), latest ? Date.parse(latest.createdAt) + 1 : 0)).toISOString();
-}
-async function appendGrant(ticketId, prepared) {
-	return db.ticketAuthorization.append({
-		id: randomUUID(),
-		ticketId,
-		...prepared,
-		createdAt: await nextAt(ticketId),
-		recheckedAt: null,
-		recheckResult: null,
-		recheckReason: null,
-		revokedAt: null
-	});
-}
-async function evaluateChatAdmin(channelId, actorId, scope) {
-	const config = await loadChatConfig(channelId);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
-	if (isChatChannelId(channelId) && isPrivateChatChannel(channelId)) return null;
-	const sender = actorId ?? "";
-	if (!sender) return "actor_mismatch";
-	const administrators = await chatAdminsFor(channelId, sender);
-	const decision = isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId) : checkUserAccess(config, sender, administrators, channelId);
-	if (decision.denied) return "permission_denied";
-	if (!decision.isAdmin) return "administrator_removed";
-	return null;
-}
-async function evaluateChatInferred(channelId, grant, scope) {
-	const config = await loadChatConfig(channelId);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
-	if (!isChatChannelId(channelId) || !isPrivateChatChannel(channelId)) {
-		const sender = grant.actorId ?? "";
-		if (!sender) return "actor_mismatch";
-		const administrators = await chatAdminsFor(channelId, sender);
-		const access = isBotChannelId(channelId) ? bot.evaluateAccess(config, {
-			channelId,
-			userId: sender,
-			scope: scope.chatScope ?? "group",
-			chatId: scope.chatId,
-			administrators
-		}) : evaluateChatAccess(config, {
-			channelId,
-			userId: sender,
-			scope: scope.chatScope ?? "group",
-			chatId: scope.chatId,
-			administrators
-		});
-		if (!access.allowed) {
-			const group = scope.chatId ? resolveGroupPolicy(config, scope.chatId) : config;
-			if ((scope.chatScope ?? "group") === "group" && !group.publicGroupChatEnabled && !access.denied) return "group_disabled";
-			return "permission_denied";
+		return resumed;
+	},
+	async answers(port, thread, row, environment, sourceKind) {
+		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
+		const replies = repositoryReplies(row.body, environment.login);
+		if (!replies.length || !await port.admin(row)) return;
+		if ((await db.trigger.findById(`${thread.id}:${sourceKind}:${identity(row.id)}`))?.text === row.body) return;
+		const at = timestamp(row.created_at ?? row.submitted_at);
+		const scope = await port.scope(thread);
+		const pending = [];
+		for (const ask of await db.inbox.listPendingAsk()) {
+			if (ask.createdAt > at || ask.threadId && ask.threadId !== thread.id) continue;
+			const trigger = ask.triggerId && await db.trigger.findById(ask.triggerId);
+			if (!trigger || trigger.threadId !== thread.id) continue;
+			if ((await courier.state(port.channel, scope, `comment:${ask.id}`))?.providerId !== environment.providerId) continue;
+			if (ask.ticketId) {
+				const ticket = await db.ticket.findById(ask.ticketId);
+				if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
+			}
+			pending.push(ask);
 		}
-	}
-	return (scope.chatScope === "direct" ? "auto_create" : await effectiveTicketPolicy(channelId, grant.threadId ?? scope.chatId ?? "")) === "auto_create" ? null : "inference_disabled";
-}
-async function evaluateGrant(grant, ticket, scope) {
-	if (grant.basis === "manual" || grant.basis === "self") return { allowed: true };
-	const channelId = grant.channelId;
-	if (grant.basis === "approval") {
-		const actorId = grant.actorId ?? (grant.actorName === "web" ? "web" : null);
-		if (!actorId || actorId === "web" || actorId === "owner") return { allowed: true };
-		if (isMessagingChannelId(channelId)) {
-			const denied = await evaluateChatAdmin(channelId, actorId, scope);
-			return denied ? {
-				allowed: false,
-				reason: denied
-			} : { allowed: true };
-		}
-		return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : {
-			allowed: false,
-			reason: "administrator_removed"
+		for (const [id, answer] of repositoryAnswers(replies, pending)) await db.inbox.answerByUser(id, answer, now());
+	},
+	async publish(port, inboxId, signal) {
+		if (await processing.isPaused()) return {
+			ok: false,
+			reason: "processing_paused"
 		};
-	}
-	if (grant.basis === "inferred") {
-		if (isMessagingChannelId(channelId)) {
-			const denied = await evaluateChatInferred(channelId, grant, scope);
-			return denied ? {
-				allowed: false,
-				reason: denied
-			} : { allowed: true };
-		}
-		return (await setting.load()).inferred === "auto" ? { allowed: true } : {
-			allowed: false,
-			reason: "inference_disabled"
-		};
-	}
-	const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
-	if (!trigger) return {
-		allowed: false,
-		reason: "trigger_missing"
-	};
-	if (!trigger.human) return {
-		allowed: false,
-		reason: "actor_mismatch"
-	};
-	if (grant.basis === "subscribed_follow" && !(await db.ticketThread.listByTicket(ticket.id)).some((link) => link.threadId === trigger.threadId)) return {
-		allowed: false,
-		reason: "source_unlinked"
-	};
-	if (isMessagingChannelId(channelId)) {
-		let sender = grant.actorId;
-		if (sender) {
-			const meta = await triggerMeta(channelId, trigger.id);
-			if (meta?.senderId && meta.senderId.toLowerCase() !== sender.toLowerCase()) return {
-				allowed: false,
-				reason: "actor_mismatch"
+		const destination = async (row) => {
+			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
+			const trigger = await db.trigger.findById(row.triggerId);
+			const thread = trigger && await db.thread.findById(trigger.threadId);
+			if (!trigger || !thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
+			const target = await port.parse(thread.url);
+			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
+			const project = await projectFor(port, thread, target, ticket?.projectId);
+			if (row.ticketId) {
+				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
+				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
+				if (ticket.paused) throw new ChannelError("human_paused");
+				if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id)) throw new ChannelError("unsubscribed_thread");
+			}
+			return {
+				thread,
+				target,
+				project,
+				trigger
 			};
-		} else sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName?.toLowerCase() ?? null;
-		const denied = await evaluateChatAdmin(channelId, sender, scope);
-		return denied ? {
-			allowed: false,
-			reason: denied
-		} : { allowed: true };
-	}
-	const identity = grant.actorId ?? grant.actorName;
-	if (!identity) return {
-		allowed: false,
-		reason: "actor_mismatch"
-	};
-	return await administrator.isAdministrator(channelId, identity) ? { allowed: true } : {
-		allowed: false,
-		reason: "administrator_removed"
-	};
-}
-async function appendRecheck(grant, verdict, digest) {
-	const at = await nextAt(grant.ticketId);
-	return db.ticketAuthorization.append({
-		id: randomUUID(),
-		ticketId: grant.ticketId,
-		channelId: grant.channelId,
-		triggerId: grant.triggerId,
-		threadId: grant.threadId,
-		actorName: grant.actorName,
-		actorId: grant.actorId,
-		basis: grant.basis,
-		scope: grant.scope,
-		policyDigest: digest,
-		createdAt: at,
-		recheckedAt: at,
-		recheckResult: verdict.allowed ? "allowed" : "denied",
-		recheckReason: verdict.allowed ? null : verdict.reason,
-		revokedAt: verdict.allowed ? null : at
-	});
-}
-async function synthesizeLegacyGrant(ticket) {
-	const links = await db.ticketThread.listByTicket(ticket.id);
-	const threadIds = links.map((link) => link.threadId);
-	const thread = links.length ? await db.thread.findById(links[0].threadId) : void 0;
-	const trigger = thread ? await db.trigger.findLatestByThread(thread.id) : void 0;
-	if (!trigger) return appendGrant(ticket.id, await prepareGrant({
-		channelId: ticket.channelId,
-		basis: "manual",
-		projectId: ticket.projectId,
-		threadIds,
-		threadId: links[0]?.threadId ?? null,
-		triggerId: null,
-		actorName: null,
-		actorId: null
-	}));
-	const prepared = await prepareGrant({
-		channelId: trigger.channelId,
-		basis: "inferred",
-		projectId: ticket.projectId,
-		threadIds: threadIds.length ? threadIds : [trigger.threadId],
-		triggerId: trigger.id,
-		threadId: trigger.threadId,
-		actorName: trigger.actorName
-	});
-	const scope = parseAuthorizationScope(prepared.scope);
-	const bots = await db.channelAccount.findByChannel(trigger.channelId);
-	const actor = (trigger.actorName ?? "").toLowerCase();
-	const self = actor !== "" && bots.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
-	const followers = await db.ticketThread.listFollowers(trigger.threadId);
-	const subscribed = trigger.ref !== "passive_batch" && followers.some((row) => !CLOSED_STATUS.includes(row.status));
-	let basis = "inferred";
-	if (self) basis = "self";
-	else if (await actorIsAdmin(trigger, scope)) basis = trigger.mentioned ? "admin_mention" : subscribed ? "subscribed_follow" : "inferred";
-	return appendGrant(ticket.id, {
-		...prepared,
-		basis
-	});
-}
-const authorization = defineService({
-	prepareGrant,
-	async recheck(ticketId, options = {}) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket) throw new Error("工单不存在");
-		let grant = await db.ticketAuthorization.latestGrant(ticketId);
-		if (!grant) grant = await synthesizeLegacyGrant(ticket);
-		const scope = await resolvedScope(grant);
-		const digest = await policyDigest(grant.channelId, scope);
-		const latest = await db.ticketAuthorization.latest(ticketId);
-		if (options.dedupe && latest && latest.id !== grant.id && latest.recheckResult && latest.createdAt >= grant.createdAt && latest.policyDigest === digest) return {
-			allowed: latest.recheckResult === "allowed",
-			reason: latest.recheckResult === "denied" ? latest.recheckReason : null,
-			ticketId,
-			grant,
-			recheck: latest,
-			recorded: false
 		};
-		const verdict = await evaluateGrant(grant, ticket, scope);
-		const recheck = await appendRecheck(grant, verdict, digest);
-		return {
-			allowed: verdict.allowed,
-			reason: verdict.allowed ? null : verdict.reason,
-			ticketId,
-			grant,
-			recheck,
-			recorded: true
-		};
-	},
-	async confirm(ticketId, actorName = "owner") {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket) throw new Error("工单不存在");
-		if (CLOSED_STATUS.includes(ticket.status)) throw new Error("工单已结束");
-		const links = await db.ticketThread.listByTicket(ticketId);
-		const grant = await appendGrant(ticketId, await prepareGrant({
-			channelId: ticket.channelId,
-			basis: "manual",
-			projectId: ticket.projectId,
-			threadIds: links.map((link) => link.threadId),
-			threadId: links[0]?.threadId ?? null,
-			triggerId: null,
-			actorName,
-			actorId: "owner"
-		}));
-		const scope = await resolvedScope(grant);
-		return {
-			grant,
-			recheck: await appendRecheck(grant, { allowed: true }, await policyDigest(grant.channelId, scope))
-		};
-	},
-	async list(ticketId) {
-		return db.ticketAuthorization.listByTicket(ticketId);
-	},
-	async notifyDenied(ticketId, decision) {
-		if (decision.allowed) return;
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || CLOSED_STATUS.includes(ticket.status)) return;
-		await db.inbox.enqueue({
-			id: `supermesh:authorization-denied:${decision.recheck.id}`,
-			type: "manager",
-			projectId: ticket.projectId,
-			origin: "system",
-			kind: "notice",
-			ticketId: ticket.id,
-			title: "授权复核未通过",
-			message: authorizationDenialMessage(ticket.id, decision.reason)
-		}).catch(() => void 0);
-	}
-});
-// src/service/chat-environment.ts
-const CHAT_ORDER = [
-	"ds-bot",
-	"qq",
-	"feishu",
-	"wechat"
-];
-const sessionStates = /* @__PURE__ */ new Map();
-const workerContexts = /* @__PURE__ */ new Map();
-let fullEnvironment;
-let fullSignature = "";
-let revision = 0;
-let refreshing;
-function groupKey(channelId, chatId) {
-	return `${channelId}:${chatId}`;
-}
-function targetHandle(channelId, type, id) {
-	return `tgt_${type}_${createHash("sha256").update(`${channelId}:${type}:${id}`).digest("hex").slice(0, 12)}`;
-}
-function makeTarget(channelId, type, id, name, unavailable = false) {
-	return {
-		target: targetHandle(channelId, type, id),
-		channelId,
-		targetType: type,
-		targetId: id,
-		name,
-		...unavailable ? { unavailable: true } : {}
-	};
-}
-function identityKey(identity) {
-	return [
-		identity.role,
-		identity.mainAgentId ?? "",
-		identity.projectId ?? "",
-		identity.ticketId ?? ""
-	].join(":");
-}
-async function readChatConfig(id) {
-	if (isBotChannelId(id)) return bot.loadConfig(id).catch(() => sanitizeDsBotConfig(normalizeChatConfig(null)));
-	return chat.loadConfig(id).catch(() => normalizeChatConfig(null));
-}
-function isGeneratedGroupTitle(channelId, value) {
-	if (!value) return false;
-	const trimmed = value.trim();
-	const label = formatChannelName(channelId);
-	return !trimmed || trimmed === label || new RegExp(`^(?:${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})群聊(?:[：:]|$)`).test(trimmed);
-}
-function groupName(value, channelId) {
-	if (!value) return;
-	const clean = sanitizeChatTitle(value);
-	if (!clean || isGeneratedGroupTitle(channelId, clean)) return;
-	return clean;
-}
-function botLabel(bot) {
-	const tags = [
-		bot.main ? "main" : void 0,
-		bot.self ? "self" : void 0,
-		bot.role && bot.role !== "main" ? bot.role : void 0
-	].filter((tag) => Boolean(tag));
-	return `${bot.name}${tags.length ? ` (${tags.join(", ")})` : ""}`;
-}
-function describeBot(bot) {
-	return `${botLabel(bot)} target: ${bot.target}`;
-}
-async function buildFullEnvironment() {
-	const [rows, projects, mesh] = await Promise.all([
-		db.channel.listAll(),
-		db.project.listEnabled(),
-		bot.meshBot()
-	]);
-	const repositories = await db.repository.listByProjectIds(projects.map((project) => project.id));
-	const channelIds = [.../* @__PURE__ */ new Set([
-		...CHAT_ORDER,
-		...listBotChannelIds(),
-		...listChatChannelIds()
-	])];
-	const channels = [];
-	const threadsByChannel = /* @__PURE__ */ new Map();
-	const configs = /* @__PURE__ */ new Map();
-	await Promise.all(channelIds.map(async (id) => {
-		const [threads, config] = await Promise.all([db.thread.listByChannel(id), readChatConfig(id)]);
-		threadsByChannel.set(id, threads);
-		configs.set(id, config);
-	}));
-	for (const id of channelIds) {
-		const row = rows.find((item) => item.id === id);
-		const config = configs.get(id);
-		const threads = threadsByChannel.get(id) ?? [];
-		const isBot = isBotChannelId(id);
-		const privateOnly = isChatChannelId(id) && chat.isPrivateChannel(id);
-		const enabled = Boolean(row?.enabled) && (!isBot || mesh.configured);
-		const channel = {
-			id,
-			name: row?.name ?? formatChannelName(id),
-			enabled,
-			privateOnly
-		};
-		if (isBot) {
-			if (!enabled) channel.dsBot = {
-				self: null,
-				admin: null,
-				bots: /* @__PURE__ */ new Map(),
-				groups: /* @__PURE__ */ new Map()
+		const deliver = async () => {
+			let row = await db.inbox.findById(inboxId);
+			if (!row) return {
+				ok: false,
+				reason: "unknown_delivery"
 			};
-			else {
-				const botId = mesh.appId || (!mesh.configured ? bot.listBots()[0]?.botId : void 0);
-				const directory = botId ? bot.readDirectory(botId) : void 0;
-				if (!directory) channel.dsBot = {
-					self: null,
-					admin: null,
-					bots: null,
-					groups: null,
-					unavailable: true
-				};
-				else {
-					const bots = /* @__PURE__ */ new Map();
-					for (const entry of directory.bots) bots.set(entry.id, {
-						...makeTarget(id, "bot", entry.id, entry.name),
-						targetType: "bot",
-						id: entry.id,
-						name: entry.name,
-						...entry.role ? { role: entry.role } : {},
-						self: entry.self,
-						main: entry.main,
-						memberGroupKeys: /* @__PURE__ */ new Set()
-					});
-					const groups = /* @__PURE__ */ new Map();
-					for (const group of directory.groups) {
-						const key = groupKey(id, group.chatId);
-						const target = makeTarget(id, "group", group.chatId, group.name);
-						const members = group.members.map((member) => ({
-							id: member.id,
-							name: member.name,
-							...member.role ? { role: member.role } : {},
-							self: member.self,
-							admin: member.admin
-						}));
-						for (const member of members) bots.get(member.id)?.memberGroupKeys.add(key);
-						groups.set(key, {
-							...target,
-							targetType: "group",
-							chatId: group.chatId,
-							roomId: group.roomId,
-							...group.adminId !== void 0 ? { adminId: group.adminId } : {},
-							...group.adminName !== void 0 ? { adminName: group.adminName } : {},
-							members,
-							rosterComplete: group.rosterComplete,
-							key,
-							projectIds: /* @__PURE__ */ new Set(),
-							threadIds: /* @__PURE__ */ new Set(),
-							directories: group.directories
-						});
-					}
-					channel.dsBot = {
-						self: directory.self.name,
-						admin: directory.adminName ?? null,
-						bots,
-						groups
+			if (row.status === "done") return { ok: true };
+			if (row.status === "cancelled") return {
+				ok: false,
+				reason: "delivery_superseded"
+			};
+			let posting = false;
+			try {
+				const { thread, target, project } = await destination(row);
+				const environment = await port.probe(project.id, signal);
+				const scope = port.scope(target);
+				const legacyMarker = `<!-- supermesh:${row.id} -->`;
+				let marker = row.kind === "ask" ? `<!-- supermesh:${digest(row.id)} -->` : legacyMarker;
+				const receipt = await courier.state(port.channel, scope, `comment:${row.id}`);
+				if (receipt) {
+					if (receipt.providerId !== environment.providerId || receipt.marker !== marker && receipt.marker !== legacyMarker) throw new ChannelError("managed_comment_mismatch");
+					await db.inbox.resetDelivery(row.id, now());
+					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
+					return {
+						ok: true,
+						remoteId: receipt.remoteId
 					};
 				}
-			}
-		} else {
-			const groups = /* @__PURE__ */ new Map();
-			if (!privateOnly) {
-				const names = /* @__PURE__ */ new Map();
-				const defaults = /* @__PURE__ */ new Map();
-				for (const group of config.groups) {
-					const chatId = group.chatId.trim();
-					if (!chatId) continue;
-					names.set(chatId, groupName(group.name, id));
-					if (group.defaultProjectId) defaults.set(chatId, group.defaultProjectId);
+				if (row.nextRetryAt && row.nextRetryAt > now()) return {
+					ok: false,
+					reason: "retry_pending"
+				};
+				for (const previous of await db.inbox.listOutgoing()) {
+					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
+					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(port.channel, scope, `comment:${previous.id}`)) {
+						await courier.blocked(row, "earlier_delivery_pending");
+						return {
+							ok: false,
+							reason: "earlier_delivery_pending"
+						};
+					}
 				}
-				for (const meta of await listChatRoomMetas(id)) {
-					if (meta.scope !== "group") continue;
-					const clean = groupName(meta.title, id);
-					if (clean && !names.get(meta.chatId)) names.set(meta.chatId, clean);
-					else if (!names.has(meta.chatId)) names.set(meta.chatId, void 0);
-				}
-				for (const thread of threads) {
-					if (thread.kind !== "chat") continue;
-					const { scope, chatId } = extractChatScopeAndId(id, thread.refId);
-					if (scope !== "group") continue;
-					const clean = groupName(thread.title, id);
-					if (clean && !names.get(chatId)) names.set(chatId, clean);
-					else if (!names.has(chatId)) names.set(chatId, void 0);
-				}
-				for (const [chatId, name] of names) {
-					const key = groupKey(id, chatId);
-					const unavailable = !name;
-					groups.set(key, {
-						...makeTarget(id, "group", chatId, name ?? "unavailable", unavailable),
-						targetType: "group",
-						chatId,
-						name: name ?? "unavailable",
-						...unavailable ? { unavailable: true } : {},
-						key,
-						projectIds: /* @__PURE__ */ new Set(),
-						threadIds: /* @__PURE__ */ new Set(),
-						directories: [],
-						...defaults.has(chatId) ? { defaultProjectId: defaults.get(chatId) } : {},
-						members: null
+				const existing = (await port.comments(target, signal)).filter((comment) => port.authorId(comment) === environment.providerId && (port.body(comment).includes(marker) || port.body(comment).includes(legacyMarker)));
+				if (existing.length > 1) throw new ChannelError("ambiguous_delivery");
+				let remote = existing[0];
+				if (remote && port.body(remote).includes(legacyMarker)) marker = legacyMarker;
+				if (!remote) {
+					if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
+						await db.inbox.markStalled(row.id, "transport_unknown");
+						return {
+							ok: false,
+							reason: "transport_unknown"
+						};
+					}
+					const current = await db.inbox.findById(row.id);
+					if (!current || current.status !== "pending" || current.type !== row.type || current.kind !== row.kind) return {
+						ok: false,
+						reason: "delivery_superseded"
+					};
+					const { trigger } = await destination(current);
+					await db.inbox.markSending(row.id);
+					posting = true;
+					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
+					if (row.replyPurpose === "result" && row.ticketId) {
+						const ticketId = row.ticketId;
+						const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "");
+						if (publicOrigin) {
+							const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`;
+							const extraLines = [];
+							if (!body.includes(resultLink)) extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`);
+							const imageLinks = (await db.ticketMedia.listByTicket(ticketId).catch(() => [])).filter((item) => item.kind === "image").slice(0, 4).map((item) => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`);
+							if (imageLinks.length) extraLines.push(...imageLinks);
+							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
+						}
+					}
+					remote = await port.post(target, `${body}\n\n${marker}`, signal, {
+						triggerId: trigger.id,
+						triggerUrl: trigger.url
 					});
 				}
-			}
-			channel.groups = groups;
-		}
-		channels.push(channel);
-	}
-	const allChatThreads = channels.flatMap((channel) => (threadsByChannel.get(channel.id) ?? []).filter((thread) => thread.kind === "chat"));
-	const linksByThread = /* @__PURE__ */ new Map();
-	await Promise.all(allChatThreads.map(async (thread) => {
-		linksByThread.set(thread.id, await db.ticketThread.listByThread(thread.id));
-	}));
-	const ticketIds = [...new Set([...linksByThread.values()].flat().map((link) => link.ticketId))];
-	const ticketRows = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
-	const ticketProject = /* @__PURE__ */ new Map();
-	for (const ticket of ticketRows) if (ticket) ticketProject.set(ticket.id, ticket.projectId);
-	for (const channel of channels) {
-		const groups = channel.dsBot?.groups ?? channel.groups;
-		if (!groups) continue;
-		const config = configs.get(channel.id);
-		for (const group of groups.values()) {
-			if (group.defaultProjectId) group.projectIds.add(group.defaultProjectId);
-			if (isBotChannelId(channel.id) && group.directories.length) {
-				for (const repo of repositories) if (repo.enabled && isAbsolute(repo.directory) && group.directories.some((dir) => isAbsolute(dir) && relative(dir, repo.directory) === "")) group.projectIds.add(repo.projectId);
-			}
-			for (const thread of allChatThreads) {
-				if (thread.channelId !== channel.id) continue;
-				const { scope, chatId } = isBotChannelId(channel.id) ? extractBotScopeAndId(channel.id, thread.refId) : extractChatScopeAndId(channel.id, thread.refId);
-				if (scope !== "group" || chatId !== group.chatId) continue;
-				group.threadIds.add(thread.id);
-				if (thread.projectId) group.projectIds.add(thread.projectId);
-				for (const link of linksByThread.get(thread.id) ?? []) {
-					const projectId = ticketProject.get(link.ticketId);
-					if (projectId) group.projectIds.add(projectId);
-				}
-			}
-			const override = config.groups.find((item) => item.chatId === group.chatId);
-			if (override?.defaultProjectId) group.projectIds.add(override.defaultProjectId);
-		}
-	}
-	return { channels };
-}
-function fullSignatureOf(environment) {
-	return JSON.stringify(environment.channels.map((channel) => ({
-		id: channel.id,
-		name: channel.name,
-		enabled: channel.enabled,
-		privateOnly: channel.privateOnly,
-		dsBot: channel.dsBot && {
-			self: channel.dsBot.self,
-			admin: channel.dsBot.admin,
-			unavailable: channel.dsBot.unavailable ?? false,
-			bots: channel.dsBot.bots && [...channel.dsBot.bots.values()].map((bot) => [
-				bot.id,
-				bot.name,
-				bot.role ?? "",
-				bot.self,
-				bot.main,
-				bot.target
-			]),
-			groups: channel.dsBot.groups && [...channel.dsBot.groups.values()].map((group) => [
-				group.key,
-				group.name,
-				group.target,
-				group.unavailable ?? false,
-				group.adminId ?? "",
-				group.adminName ?? "",
-				group.rosterComplete ?? true,
-				(group.members ?? []).map((member) => [
-					member.id,
-					member.name,
-					member.role ?? "",
-					member.self,
-					member.admin
-				]),
-				[...group.projectIds].sort(),
-				[...group.threadIds].sort(),
-				group.defaultProjectId ?? ""
-			])
-		},
-		groups: channel.groups && [...channel.groups.values()].map((group) => [
-			group.key,
-			group.name,
-			group.target,
-			group.unavailable ?? false,
-			[...group.projectIds].sort(),
-			[...group.threadIds].sort(),
-			group.defaultProjectId ?? ""
-		])
-	})));
-}
-async function refreshFull() {
-	if (refreshing) return refreshing;
-	refreshing = (async () => {
-		const next = await buildFullEnvironment();
-		const signature = fullSignatureOf(next);
-		if (!fullEnvironment) {
-			fullEnvironment = next;
-			fullSignature = signature;
-			revision = Math.max(revision, 1);
-		} else if (signature !== fullSignature) {
-			fullEnvironment = next;
-			fullSignature = signature;
-			revision++;
-		}
-		return fullEnvironment;
-	})().finally(() => {
-		refreshing = void 0;
-	});
-	return refreshing;
-}
-function bumpRevision() {
-	revision++;
-	return revision;
-}
-async function visibilityScope(identity) {
-	if (identity.role === "orchestrator" || identity.role === "reception") return {};
-	if (identity.role === "manager") return identity.projectId ? { projects: /* @__PURE__ */ new Set([identity.projectId]) } : { projects: /* @__PURE__ */ new Set() };
-	if (identity.role === "worker") return identity.ticketId ? { threads: new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map((link) => link.threadId)) } : { threads: /* @__PURE__ */ new Set() };
-	return {
-		projects: /* @__PURE__ */ new Set(),
-		threads: /* @__PURE__ */ new Set()
-	};
-}
-function visibleGroup(group, identity, scope) {
-	if (identity.role === "orchestrator" || identity.role === "reception") return true;
-	if (scope.threads) return [...group.threadIds].some((threadId) => scope.threads.has(threadId));
-	if (scope.projects) return [...group.projectIds].some((projectId) => scope.projects.has(projectId));
-	return false;
-}
-async function visibleEnvironment(full, identity, currentRevision) {
-	const scope = await visibilityScope(identity);
-	const channels = [];
-	const targets = [];
-	for (const channel of full.channels) {
-		if (!channel.enabled) {
-			channels.push({
-				id: channel.id,
-				name: channel.name,
-				enabled: false,
-				...channel.privateOnly ? { privateOnly: true } : {}
-			});
-			continue;
-		}
-		if (channel.dsBot) {
-			if (!channel.dsBot.bots || !channel.dsBot.groups) {
-				channels.push({
-					id: channel.id,
-					name: channel.name,
-					enabled: true,
-					dsBot: {
-						self: channel.dsBot.self,
-						admin: channel.dsBot.admin,
-						bots: null,
-						groups: null,
-						unavailable: true
+				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
+				const result = {
+					remoteId: identity(remote.id),
+					providerId: environment.providerId,
+					marker,
+					url: port.commentUrl(remote, target)
+				};
+				await courier.record(port.channel, scope, `comment:${row.id}`, result);
+				await db.inbox.resetDelivery(row.id, now());
+				if (row.kind === "notice") await db.inbox.markDone(row.id, now());
+				return {
+					ok: true,
+					remoteId: result.remoteId
+				};
+			} catch (error) {
+				const code = courier.failureCode(error);
+				const reason = courier.failure(error, port.detail);
+				if (posting && ![
+					"rate_limited",
+					"forbidden",
+					"not_found",
+					"not_logged_in",
+					"remote_rejected"
+				].includes(code)) await courier.stall(row, reason);
+				else if (![
+					"human_paused",
+					"project_disabled",
+					"channel_disabled",
+					"retry_pending",
+					...port.skipReasons
+				].includes(code)) {
+					row = await db.inbox.findById(row.id);
+					const settings = await setting.load();
+					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
+					if (attempts >= settings.deliveryMaxAttempts) await courier.stall(row, reason);
+					else {
+						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
+						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
+						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
+						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
 					}
-				});
-				continue;
-			}
-			const groups = [];
-			const visibleKeys = /* @__PURE__ */ new Set();
-			for (const group of channel.dsBot.groups.values()) {
-				if (!visibleGroup(group, identity, scope)) continue;
-				visibleKeys.add(group.key);
-				const { members } = group;
-				const visibleMembers = members?.map((member) => ({
-					id: member.id,
-					name: member.name,
-					...member.role ? { role: member.role } : {},
-					self: member.self,
-					admin: member.admin
-				})) ?? null;
-				const visible = {
-					target: group.target,
-					channelId: group.channelId,
-					targetType: "group",
-					targetId: group.targetId,
-					name: group.name,
-					...group.unavailable ? { unavailable: true } : {},
-					chatId: group.chatId,
-					...group.roomId ? { roomId: group.roomId } : {},
-					...group.adminId !== void 0 ? { adminId: group.adminId } : {},
-					...group.adminName !== void 0 ? { adminName: group.adminName } : {},
-					members: visibleMembers,
-					...group.rosterComplete !== void 0 ? { rosterComplete: group.rosterComplete } : {}
-				};
-				groups.push(visible);
-				targets.push(visible);
-			}
-			const bots = [];
-			for (const bot of channel.dsBot.bots.values()) {
-				if (!(identity.role === "orchestrator" || identity.role === "reception" || bot.self || [...bot.memberGroupKeys].some((key) => visibleKeys.has(key)))) continue;
-				const copy = {
-					target: bot.target,
-					channelId: bot.channelId,
-					targetType: "bot",
-					targetId: bot.targetId,
-					name: bot.name,
-					...bot.unavailable ? { unavailable: true } : {},
-					id: bot.id,
-					...bot.role ? { role: bot.role } : {},
-					self: bot.self,
-					main: bot.main
-				};
-				bots.push(copy);
-				targets.push(copy);
-			}
-			const adminNames = [...new Set(groups.flatMap((group) => group.adminName ? [group.adminName] : []))];
-			const admin = identity.role === "orchestrator" || identity.role === "reception" ? channel.dsBot.admin : adminNames.length ? adminNames.join("、") : null;
-			channels.push({
-				id: channel.id,
-				name: channel.name,
-				enabled: true,
-				dsBot: {
-					self: channel.dsBot.self,
-					admin,
-					bots,
-					groups
 				}
-			});
-			continue;
-		}
-		if (channel.privateOnly) {
-			channels.push({
-				id: channel.id,
-				name: channel.name,
-				enabled: true,
-				privateOnly: true
-			});
-			continue;
-		}
-		const groups = channel.groups ? [...channel.groups.values()].filter((group) => visibleGroup(group, identity, scope)).map((group) => ({
-			target: group.target,
-			channelId: group.channelId,
-			targetType: "group",
-			targetId: group.targetId,
-			name: group.name,
-			...group.unavailable ? { unavailable: true } : {},
-			chatId: group.chatId
-		})) : [];
-		channels.push({
-			id: channel.id,
-			name: channel.name,
-			enabled: true,
-			groups
+				if (signal?.aborted) throw error;
+				return {
+					ok: false,
+					reason: posting && code === "interrupted" ? "transport_unknown" : reason
+				};
+			}
+		};
+		return singlet.immediate(`${port.channel}:exclusive:publish:${inboxId}`, async () => {
+			const row = await db.inbox.findById(inboxId);
+			const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
+			const key = `${port.channel}:${trigger ? trigger.threadId : inboxId}`;
+			const task = (publishing.get(key) ?? Promise.resolve()).then(deliver);
+			const barrier = task.then(() => void 0, () => void 0);
+			publishing.set(key, barrier);
+			try {
+				return await task;
+			} finally {
+				if (publishing.get(key) === barrier) publishing.delete(key);
+			}
 		});
-		targets.push(...groups);
-	}
-	return {
-		revision: currentRevision,
-		channels,
-		targets
-	};
-}
-function groupLine(group) {
-	return `- ${group.name} target: ${group.target}`;
-}
-function snapshotBody(catalog) {
-	const enabled = catalog.channels.filter((channel) => channel.enabled).map((channel) => channel.name);
-	const disabled = catalog.channels.filter((channel) => !channel.enabled).map((channel) => channel.name);
-	const lines = [`Enabled channels: ${enabled.join(", ") || "(none)"}`, `Disabled channels: ${disabled.join(", ") || "(none)"}`];
-	for (const channel of catalog.channels) {
-		lines.push("", channel.name);
-		if (!channel.enabled) {
-			lines.push("  Status: disabled");
-			continue;
-		}
-		if (channel.privateOnly) {
-			lines.push("  Status: enabled");
-			continue;
-		}
-		if (channel.dsBot) {
-			const ds = channel.dsBot;
-			lines.push(`  self: ${ds.self ?? "unavailable"}`);
-			lines.push(`  Admin: ${ds.admin ?? "unavailable"}`);
-			if (!ds.bots) lines.push("  Bots: unavailable");
-			else if (!ds.bots.length) lines.push("  Bots: (none)");
-			else {
-				lines.push("  Bots:");
-				for (const bot of ds.bots) lines.push(`    - ${botLabel(bot)} target: ${bot.target}`);
-			}
-			if (!ds.groups) lines.push("  Groups: unavailable");
-			else if (!ds.groups.length) lines.push("  Groups: (none)");
-			else {
-				lines.push("  Groups:");
-				for (const group of ds.groups) {
-					lines.push(`    ${groupLine(group)}`);
-					if (group.members) {
-						const members = group.members.map((member) => `${member.name}${member.admin ? " (admin)" : ""}`).join(", ");
-						lines.push(`      Members: ${members || "unavailable"}${group.rosterComplete === false ? " (partial)" : ""}`);
-					} else lines.push("      Members: unavailable");
-				}
-			}
-			continue;
-		}
-		if (!channel.groups) lines.push("  Groups: unavailable");
-		else if (!channel.groups.length) lines.push("  Groups: (none)");
-		else {
-			lines.push("  Groups:");
-			for (const group of channel.groups) lines.push(`    ${groupLine(group)}`);
-		}
-	}
-	return lines.join("\n");
-}
-function scalarDiff(lines, label, before, after) {
-	if (before === after) return;
-	if (before === null) lines.push(`+ ${label}: ${after}`);
-	else if (after === null) lines.push(`- ${label}: ${before}`);
-	else lines.push(`~ ${label}: ${before} → ${after}`);
-}
-function diffDsBot(lines, before, after) {
-	if (!after) return;
-	const old = before ?? {
-		self: null,
-		admin: null,
-		bots: [],
-		groups: []
-	};
-	scalarDiff(lines, "DS Bot / self", old.self, after.self);
-	scalarDiff(lines, "DS Bot / Admin", old.admin, after.admin);
-	const oldBots = new Map((old.bots ?? []).map((bot) => [bot.id, bot]));
-	const newBots = new Map((after.bots ?? []).map((bot) => [bot.id, bot]));
-	for (const bot of oldBots.values()) if (!newBots.has(bot.id)) lines.push(`- DS Bot / Bots: ${bot.name}（已不存在，target ${bot.target} 失效）`);
-	for (const bot of newBots.values()) {
-		const prior = oldBots.get(bot.id);
-		if (!prior) lines.push(`+ DS Bot / Bots: ${describeBot(bot)}`);
-		else if (botLabel(prior) !== botLabel(bot) || prior.target !== bot.target) lines.push(`~ DS Bot / Bots: ${describeBot(prior)} → ${describeBot(bot)}`);
-	}
-	const oldGroups = new Map((old.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
-	const newGroups = new Map((after.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
-	for (const group of oldGroups.values()) if (!newGroups.has(`${group.channelId}:${group.chatId}`)) {
-		lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
-		for (const member of group.members ?? []) lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（群已删除）`);
-	}
-	for (const group of newGroups.values()) {
-		const key = `${group.channelId}:${group.chatId}`;
-		const prior = oldGroups.get(key);
-		if (!prior) {
-			lines.push(`+ DS Bot / Group "${group.name}" target: ${group.target}`);
-			for (const member of group.members ?? []) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
-			continue;
-		}
-		if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ DS Bot / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
-		if ((prior.adminName ?? null) !== (group.adminName ?? null)) lines.push(`~ DS Bot / Group "${group.name}" / Admin: ${prior.adminName ?? "unavailable"} → ${group.adminName ?? "unavailable"}`);
-		const oldMembers = new Map((prior.members ?? []).map((member) => [member.id, member]));
-		const newMembers = new Map((group.members ?? []).map((member) => [member.id, member]));
-		for (const member of oldMembers.values()) if (!newMembers.has(member.id)) {
-			const botDeleted = !oldBots.has(member.id) || !newBots.has(member.id);
-			lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（${botDeleted ? "Bot 已删除" : "已离开群"}）`);
-		}
-		for (const member of newMembers.values()) {
-			const priorMember = oldMembers.get(member.id);
-			if (!priorMember) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
-			else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin) lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? " (admin)" : ""} → ${member.name}${member.admin ? " (admin)" : ""}`);
-		}
-	}
-}
-function diffGroups(lines, channelName, before, after) {
-	const oldGroups = new Map((before ?? []).map((group) => [group.chatId, group]));
-	const newGroups = new Map((after ?? []).map((group) => [group.chatId, group]));
-	for (const group of oldGroups.values()) if (!newGroups.has(group.chatId)) lines.push(`- ${channelName} / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
-	for (const group of newGroups.values()) {
-		const prior = oldGroups.get(group.chatId);
-		if (!prior) lines.push(`+ ${channelName} / Group "${group.name}" target: ${group.target}`);
-		else if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ ${channelName} / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
-	}
-}
-function diffBody(before, after) {
-	const lines = [];
-	const oldChannels = new Map(before.channels.map((channel) => [channel.id, channel]));
-	for (const channel of after.channels) {
-		const prior = oldChannels.get(channel.id);
-		if (!prior) {
-			lines.push(`+ ${channel.name}`);
-			continue;
-		}
-		if (prior.enabled !== channel.enabled) lines.push(`~ ${channel.name} / Status: ${prior.enabled ? "enabled" : "disabled"} → ${channel.enabled ? "enabled" : "disabled"}`);
-		if (!channel.enabled) continue;
-		if (channel.dsBot) diffDsBot(lines, prior.dsBot, channel.dsBot);
-		else if (!channel.privateOnly && !channel.dsBot) diffGroups(lines, channel.name, prior.groups ?? void 0, channel.groups ?? void 0);
-	}
-	return lines;
-}
-function injectContext(agent, identity, revisionValue, mode, text) {
-	if (identity.role === "worker") {
-		const binding = workerContexts.get(agent.session.id);
-		if (binding) {
-			binding.text = text;
+	},
+	/**
+	* 被同话题更早的在途回复挡住：记一次失败，到上限就 stall 并通知编排。
+	*
+	* 排队保护自己不能静默：排在前面那条一旦永远送不出去，后面的回复必须让编排知道没到，
+	* 否则工具早就回过 queued，人却一直等一条永远不来的消息。
+	*/
+	async blocked(row, reason) {
+		if (row.status !== "pending") return;
+		const settings = await setting.load();
+		const attempts = row.deliveryAttempts + 1;
+		if (attempts >= settings.deliveryMaxAttempts) {
+			await courier.stall(row, reason);
 			return;
 		}
-	}
-	agent.inject(createUserMessage({
-		content: [{
-			type: "text",
-			text
-		}],
-		source: {
-			kind: "supermesh-chat-environment",
-			mode,
-			revision: revisionValue
+		const seconds = Math.min(2 ** attempts, settings.deliveryRetryCeilingSeconds);
+		await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1e3).toISOString());
+	},
+	/**
+	* reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
+	*/
+	async stall(row, reason) {
+		await db.inbox.markStalled(row.id, reason);
+		if (row.type !== "user") return;
+		const target = await deliveryTargetSuffix(row);
+		const stallTarget = row.origin === "reception" && !row.projectId ? "reception" : row.projectId ? "manager" : "orchestrator";
+		await db.inbox.enqueue({
+			id: `supermesh:reply-failed:${row.id}`,
+			type: stallTarget,
+			mainAgentId: row.mainAgentId,
+			projectId: row.projectId,
+			origin: "system",
+			kind: "notice",
+			ticketId: row.ticketId,
+			threadId: row.threadId,
+			triggerId: row.triggerId,
+			title: "回复没有送达",
+			message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`
+		}).catch(() => void 0);
+	},
+	async flush(port, signal) {
+		signal?.throwIfAborted();
+		if (await processing.isPaused()) return [];
+		if (!(await db.channel.findById(port.channel))?.enabled) return [];
+		const results = [];
+		for (const row of await db.inbox.listOutgoing()) {
+			signal?.throwIfAborted();
+			if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
+			const trigger = row.triggerId && await db.trigger.findById(row.triggerId);
+			if (trigger && trigger.channelId === port.channel) results.push({
+				id: row.id,
+				...await courier.publish(port, row.id, signal)
+			});
 		}
-	}));
-}
-async function syncLoaded(agent, identity, full, currentRevision, forceFull = false) {
-	const key = identityKey(identity);
-	const next = await visibleEnvironment(full, identity, currentRevision);
-	const signature = JSON.stringify({
-		channels: next.channels,
-		targets: next.targets
-	});
-	const id = agent.session.id;
-	const state = sessionStates.get(id);
-	if (forceFull || !state || state.identityKey !== key || currentRevision < state.revision) {
-		injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
-		sessionStates.set(id, {
-			identityKey: key,
-			revision: currentRevision,
-			signature,
-			catalog: next
-		});
-		return;
-	}
-	if (state.signature === signature) {
-		state.revision = currentRevision;
-		state.catalog = next;
-		return;
-	}
-	if (state.revision === currentRevision) {
-		bumpRevision();
-		currentRevision = revision;
-		return syncLoaded(agent, identity, full, currentRevision, false);
-	}
-	if (state.revision === currentRevision - 1) {
-		const lines = diffBody(state.catalog, next);
-		if (lines.length) injectContext(agent, identity, currentRevision, "diff", `[上下文变更 rev=${currentRevision}]\n${lines.join("\n")}`);
-		sessionStates.set(id, {
-			identityKey: key,
-			revision: currentRevision,
-			signature,
-			catalog: next
-		});
-		return;
-	}
-	injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
-	sessionStates.set(id, {
-		identityKey: key,
-		revision: currentRevision,
-		signature,
-		catalog: next
-	});
-}
-function allFullTargets(full) {
-	const handles = [];
-	for (const channel of full.channels) {
-		if (channel.dsBot?.bots) handles.push(...[...channel.dsBot.bots.values()].map((bot) => bot.target));
-		const groups = channel.dsBot?.groups ?? channel.groups;
-		if (groups) handles.push(...[...groups.values()].map((group) => group.target));
-	}
-	return handles;
-}
-async function resolveTarget(identity, handle) {
-	const full = await refreshFull();
-	const target = (await visibleEnvironment(full, identity, revision)).targets.find((item) => item.target === handle);
-	if (target) return {
-		status: "ok",
-		target
-	};
-	return { status: allFullTargets(full).includes(handle) ? "denied" : "gone" };
-}
-const chatEnvironment = defineService({
-	async snapshot(identity) {
-		return visibleEnvironment(await refreshFull(), identity, revision);
+		return results;
 	},
-	async syncAgent(agent, identity, options = {}) {
-		await syncLoaded(agent, identity, await refreshFull(), revision, options.forceFull);
-	},
-	async attach(agent, identity) {
-		if (identity.role === "worker" && agent.ctx) {
-			const binding = { text: "" };
-			workerContexts.set(agent.session.id, binding);
-			agent.ctx.effect(() => {
-				const dispose = agent.ctx.systemPrompt.context({
-					name: "supermesh:chat-environment",
-					order: 9e3,
-					required: true,
-					interpolate: false,
-					text: () => binding.text
-				});
-				return () => {
-					dispose();
-					if (workerContexts.get(agent.session.id) === binding) workerContexts.delete(agent.session.id);
-				};
-			}, "supermesh:chat-environment");
+	async harvest(port, signal) {
+		signal?.throwIfAborted();
+		if (!(await db.channel.findById(port.channel))?.enabled) return [];
+		const results = [];
+		for (const project of await db.project.listAll()) {
+			signal?.throwIfAborted();
+			if (!project.enabled || !(await port.scopes(project)).length) continue;
+			const outcome = await courier.collect(port, project.id, void 0, signal);
+			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
+			results.push(outcome);
 		}
-		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+		return results;
 	},
-	async reconcile(agents) {
-		const full = await refreshFull();
-		for (const { agent, identity } of agents) await syncLoaded(agent, identity, full, revision);
-	},
-	async targetGone(agent, identity) {
-		await syncLoaded(agent, identity, await refreshFull(), revision, true);
-	},
-	resolveTarget,
-	async visibleTargets(identity) {
-		return (await visibleEnvironment(await refreshFull(), identity, revision)).targets;
-	},
-	async readTarget(identity, handle) {
-		const resolved = await resolveTarget(identity, handle);
-		return resolved.status === "ok" ? {
-			...resolved,
-			currentRevision: revision
-		} : resolved;
-	}
-});
-// src/service/references.ts
-const history = new ShortIds();
-const sources = {
-	tr: /* @__PURE__ */ new Map(),
-	m: /* @__PURE__ */ new Map()
-};
-let triggerCursor = 0;
-let mailCursor = 0;
-function matchesMainAgentScope(rowMainAgentId, scopeMainAgentId) {
-	return (rowMainAgentId?.trim() || "default") === (scopeMainAgentId?.trim() || "default");
-}
-const references = defineService({
-	scope(identity) {
-		if (identity.role === "reception") return {
-			type: "reception",
-			mainAgentId: identity.mainAgentId ?? "default"
-		};
-		if (identity.role === "orchestrator") return {
-			type: "orchestrator",
-			mainAgentId: identity.mainAgentId ?? "default"
-		};
-		if (identity.role === "manager" && identity.projectId) return {
-			type: "manager",
-			projectId: identity.projectId
-		};
-		return null;
-	},
-	async load(identity) {
-		const { threads, triggers, projects, workers, mail, pending, recentMail } = await db.reference.listCandidates(triggerCursor, mailCursor);
-		const linked = identity?.role === "worker" && identity.ticketId ? new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map((link) => link.threadId)) : /* @__PURE__ */ new Set();
-		const hidden = /* @__PURE__ */ new Set();
-		const chats = /* @__PURE__ */ new Set();
-		const scope = identity && references.scope(identity);
-		const accessible = /* @__PURE__ */ new Set();
-		for (const row of [...pending, ...recentMail]) {
-			const normalized = {
-				...row,
-				type: roles$2[row.type],
-				origin: roles$2[row.origin]
+	async collect(port, projectId, branch, signal) {
+		if (branch) {
+			await port.collectBranch(projectId, branch, signal);
+			return {
+				projectId,
+				ok: true
 			};
-			if (!identity) {
-				accessible.add(row.id);
-				continue;
-			}
-			if (identity.role === "worker") {
-				if (normalized.origin === "worker" && row.workerId === identity.workerId) accessible.add(row.id);
-				continue;
-			}
-			if (!scope) continue;
-			if (db.inbox.owns(normalized, scope)) {
-				accessible.add(row.id);
-				continue;
-			}
-			const sameScope = scope.type === "manager" ? row.projectId === scope.projectId : matchesMainAgentScope(row.mainAgentId, scope.mainAgentId);
-			if (normalized.origin === scope.type && sameScope) {
-				accessible.add(row.id);
-				continue;
-			}
-			if ((scope.type === "reception" || scope.type === "orchestrator") && normalized.type === "user" && row.kind === "ask" && sameScope) accessible.add(row.id);
 		}
-		const refs = new ShortIds(history, (kind, id) => {
-			if (kind === "i") return !identity || accessible.has(id);
-			if (kind === "tr" || kind === "m") return !hidden.has(sources[kind].get(id) ?? "");
-			return true;
+		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
+			const errors = [];
+			let project;
+			const fail = (error, step) => {
+				if (signal?.aborted) throw error;
+				errors.push(courier.reason(error, port.detail, step));
+			};
+			const attempt = async (step, operation) => {
+				signal?.throwIfAborted();
+				try {
+					await operation();
+				} catch (error) {
+					fail(error, step);
+				}
+			};
+			await attempt("probe", async () => {
+				project = await port.project(projectId);
+				const scopes = await port.scopes(project);
+				if (!scopes.length) throw new ChannelError("unknown_repository");
+				for (const requested of scopes) await attempt("probe", async () => {
+					const { scope, environment } = await port.probe(projectId, requested, signal);
+					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
+					await courier.record(port.channel, scope, "baseline", baseline);
+					await attempt("collect", () => port.collect({
+						channel: port.channel,
+						projectId,
+						scope,
+						baseline,
+						environment,
+						attempt,
+						fail
+					}, signal));
+				});
+			});
+			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
+				ok: !errors.length,
+				reasons: [...new Set(errors)],
+				collectedAt: now()
+			});
+			return errors.length ? {
+				projectId,
+				ok: false,
+				reason: [...new Set(errors)].join(",")
+			} : {
+				projectId,
+				ok: true
+			};
 		});
-		for (const thread of threads) {
-			if (thread.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
-				chats.add(thread.id);
-				const { scope, chatId } = isBotChannelId(thread.channelId) ? extractBotScopeAndId(thread.channelId, thread.refId) : extractChatScopeAndId(thread.channelId, thread.refId);
-				if (identity?.role === "worker" && scope === "direct" && !linked.has(thread.id)) hidden.add(thread.id);
-				refs.add("r", chatId, !hidden.has(thread.id));
-			}
-			refs.add("th", thread.id, !hidden.has(thread.id));
+	},
+	async polled(ticketIds, updatedAt, at = Date.now()) {
+		if (!ticketIds.length) return true;
+		const tickets = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
+		if (tickets.some((ticket) => !!ticket && !["done", "cancelled"].includes(ticket.status))) return true;
+		const times = [updatedAt ?? "", ...tickets.map((ticket) => ticket?.endedAt ?? "")].map((value) => Date.parse(value)).filter(Number.isFinite);
+		return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS;
+	},
+	/** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
+	failureCode(error) {
+		if (error instanceof ChannelError) return error.code;
+		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : "transport_unknown";
+		return "transport_unknown";
+	},
+	failure(error, detail) {
+		if (error instanceof ChannelError) return formatChannelFailure(error);
+		if (error instanceof Error) {
+			if (error.name === "AbortError") return "interrupted";
+			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
+			return message ? `transport_unknown(${message})` : "transport_unknown";
 		}
-		for (const trigger of triggers) {
-			history.add("tr", trigger.id);
-			sources.tr.set(trigger.id, trigger.threadId);
-			if (trigger.ref && trigger.ref !== "passive_batch" && chats.has(trigger.threadId)) {
-				history.add("m", trigger.ref);
-				sources.m.set(trigger.ref, trigger.threadId);
-			}
-			triggerCursor = Math.max(triggerCursor, trigger.cursor);
-		}
-		const global = !identity || identity.role === "orchestrator" || identity.role === "reception";
-		for (const project of projects) {
-			const own = global || project.id === identity?.projectId;
-			refs.add("p", project.id, own);
-			if (project.orchestratorSessionId) refs.add("s", project.orchestratorSessionId, own);
-		}
-		for (const worker of workers) refs.add("s", worker.id, !identity || worker.id === identity.workerId || identity.role === "manager" && worker.projectId === identity.projectId);
-		for (const row of mail) {
-			history.add("i", row.id);
-			mailCursor = Math.max(mailCursor, row.cursor);
-		}
-		return refs;
+		return "transport_unknown";
+	},
+	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
+	reason(error, detail, step) {
+		const code = courier.failure(error, detail);
+		const located = (error instanceof ChannelError ? error.location : void 0) ?? step;
+		return located ? `${code}:${located}` : code;
+	},
+	retryDelay(error, attempts, ceiling) {
+		return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)));
 	}
 });
+/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
+function formatChannelFailure(error) {
+	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
+	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
+	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
+}
+/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
+async function deliveryTargetSuffix(row) {
+	const thread = row.threadId ? await db.thread.findById(row.threadId) : row.triggerId ? await db.trigger.findById(row.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
+	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
+}
+/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
+async function projectFor(port, thread, target, ticketProjectId) {
+	let project;
+	try {
+		project = await port.projectFor(target, ticketProjectId);
+	} catch (error) {
+		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
+	}
+	if (project) return project;
+	const remoteList = (thread.projectId ? await db.repository.listByProject(thread.projectId) : []).map((repo) => repo.remoteUrl).filter(Boolean).join(", ");
+	const scope = port.scope(target);
+	throw new ChannelError("unknown_repository", void 0, void 0, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`);
+}
+async function evaluateTrigger(trigger, input) {
+	if (await processing.isPaused()) {
+		await triggerRouting.recordDeferred(trigger.id);
+		return {
+			status: "deferred",
+			created: 0
+		};
+	}
+	const thread = input.thread ?? await db.thread.findById(trigger.threadId);
+	if (!thread) return {
+		status: "skipped",
+		reason: "话题不存在",
+		created: 0
+	};
+	if (trigger.kind === "ci") return evaluateCiTrigger(trigger, thread, input);
+	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) return evaluateChatTrigger(trigger, thread, input);
+	return evaluateGitTrigger(trigger, thread, input);
+}
+async function evaluateCiTrigger(trigger, thread, input) {
+	await triggerRouting.recordAdmitted(trigger.id, "检查结果变化，进入关联工单评估", now());
+	const deliveries = [];
+	for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || !triggerRouting.isLiveTicket(ticket)) continue;
+		deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${trigger.id}:ticket:${ticketId}`,
+			origin: "system",
+			kind: "notice",
+			title: trigger.text,
+			message: trigger.text,
+			threadId: thread.id,
+			reason: `发给工单 ${ticketId} 的项目编排`
+		});
+	}
+	if (!deliveries.length) {
+		await triggerRouting.recordEvaluationSkipped(trigger.id, "没有可接收该变化的工单", now());
+		return {
+			status: "skipped",
+			reason: "没有可接收该变化的工单",
+			created: 0
+		};
+	}
+	return {
+		status: "delivered",
+		created: (await triggerRouting.deliver(trigger.id, deliveries, void 0, now(), { reopen: input.reopen })).created
+	};
+}
+async function evaluateChatTrigger(trigger, thread, input) {
+	if (trigger.ref !== "passive_batch" && thread.triage === "ignored" && !trigger.mentioned) {
+		await triggerRouting.recordRejected(trigger.id, "ignored_thread", now());
+		return {
+			status: "rejected",
+			reason: admissionReason("ignored_thread"),
+			created: 0
+		};
+	}
+	const passedReason = trigger.ref === "passive_batch" ? "群聊旁听聚合，进入评估" : trigger.mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入";
+	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
+	if (trigger.ref !== "passive_batch" && await triggerRouting.dispatchToSubscribedTickets(trigger.id, thread, thread.title, input.text)) return {
+		status: "delivered",
+		created: 1
+	};
+	const mainAgentId = thread.mainAgentId ?? void 0;
+	let projectId = thread.projectId;
+	if (isBotChannelId(trigger.channelId)) {
+		if ((await courier.state(trigger.channelId, "trigger_meta", trigger.id))?.chatId?.startsWith("room:")) projectId = null;
+	}
+	const inboxId = `${trigger.id}:inbox:reception`;
+	const delivered = await triggerRouting.deliver(trigger.id, [{
+		target: {
+			key: "reception",
+			type: "reception",
+			...mainAgentId ? { mainAgentId } : {},
+			projectId,
+			ticketId: null
+		},
+		inboxId,
+		origin: "channel",
+		kind: "trigger",
+		message: input.text,
+		title: thread.title,
+		threadId: thread.id,
+		reason: trigger.ref === "passive_batch" ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
+	}], "进入评估：主编排", now(), { reopen: input.reopen });
+	return delivered.created ? {
+		status: "delivered",
+		created: delivered.created
+	} : {
+		status: "skipped",
+		reason: "没有可投递的目标，未进入评估",
+		created: 0
+	};
+}
+async function evaluateGitTrigger(trigger, initialThread, input) {
+	let thread = initialThread;
+	const links = await db.ticketThread.listByThread(thread.id);
+	const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
+	const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
+	const { inferred } = await setting.load();
+	const accounts = await db.channelAccount.findByChannel(trigger.channelId);
+	const actor = (trigger.actorName ?? "").toLowerCase();
+	const self = actor !== "" && accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
+	const admin = await isChannelAdministrator(trigger.channelId, trigger.actorName);
+	const admission = {
+		self,
+		human: input.human,
+		historical: input.historical,
+		subscribed: subscriptions.length > 0,
+		admin,
+		mentioned: input.mentioned,
+		mentionedOthers: input.mentionedOthers,
+		kind: trigger.kind,
+		issue: thread.kind === "issue",
+		ignored: thread.triage === "ignored",
+		inferred
+	};
+	const strength = channelTriggerStrength(admission);
+	if (!strength) {
+		const rejection = channelTriggerRejection(admission) ?? "rejected";
+		await triggerRouting.recordRejected(trigger.id, rejection, now());
+		return {
+			status: "rejected",
+			reason: admissionReason(rejection),
+			created: 0
+		};
+	}
+	const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : admission.mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
+	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
+	let resolvedMainAgentId = thread.mainAgentId ?? null;
+	if (!resolvedMainAgentId && isGitChannelId(trigger.channelId)) {
+		const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
+		const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
+		resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
+			projectId: thread.projectId,
+			projectName: boundProject?.name ?? null,
+			repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
+			threadTitle: thread.title,
+			body: input.text
+		})).mainAgentId;
+		await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
+		thread = {
+			...thread,
+			mainAgentId: resolvedMainAgentId
+		};
+	}
+	const deliveries = /* @__PURE__ */ new Map();
+	const offer = (target, reason, extra) => {
+		if (!deliveries.has(target.key)) deliveries.set(target.key, {
+			target: {
+				...target,
+				...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
+			},
+			origin: "channel",
+			kind: extra?.kind ?? "trigger",
+			message: input.text,
+			title: extra?.title ?? thread.title,
+			threadId: thread.id,
+			reason
+		});
+	};
+	const pendingClaims = [];
+	const contextTickets = [];
+	for (const link of links) {
+		if (link.relation !== "context") continue;
+		const ticket = await db.ticket.findById(link.ticketId);
+		if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
+	}
+	const offerContext = () => {
+		for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
+			kind: "notice",
+			title: `仅上下文 · ${thread.title}`
+		});
+	};
+	const state = (await triggerRouting.state(trigger.id))?.state;
+	const requeued = Boolean(state?.requeued);
+	if (subscriptions.length) {
+		const tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
+		const plan = courier.recipients({
+			thread,
+			tickets,
+			human: input.human,
+			mentioned: input.mentioned,
+			fresh: input.fresh,
+			body: input.text
+		});
+		if (!state) {
+			const fanout = [
+				...plan.revive.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "revive",
+					relation: relationByTicket.get(item.ticket.id) ?? "followed"
+				})),
+				...plan.follow.map((item) => ({
+					ticketId: item.ticket.id,
+					role: "follow",
+					relation: relationByTicket.get(item.ticket.id) ?? "followed"
+				})),
+				...contextTickets.map((ticket) => ({
+					ticketId: ticket.id,
+					role: "follow",
+					relation: "context"
+				}))
+			];
+			if (fanout.length) await triggerRouting.recordFanout(trigger.id, fanout);
+		}
+		const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
+		const allowed = (ticketId) => {
+			if (state?.requeued) return false;
+			return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
+		};
+		for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
+			if (!await reviveTicketFromFollowup({
+				ticket,
+				triggerId: trigger.id,
+				body: input.text,
+				at: trigger.at,
+				human: input.human
+			})) continue;
+			offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
+			pendingClaims.push(ticket.id);
+		}
+		for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
+			if (input.human) await ticketMedia.ingestFromText(ticket.id, input.text, {
+				sourceTriggerId: trigger.id,
+				createdAt: trigger.at
+			}).catch(() => void 0);
+			if (input.fresh && input.human && trigger.kind === "comment") {
+				if (input.onSubscribedTicket) await input.onSubscribedTicket(ticket);
+				else if (trigger.channelId === "github" && ticket.status === "ready" && !ticket.paused) {
+					const decision = await authorization.recheck(ticket.id);
+					if (!decision.allowed) await authorization.notifyDenied(ticket.id, decision);
+					else await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
+				}
+				if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
+			}
+			offer(target, `发给工单 ${ticket.id} 的项目编排`);
+		}
+		if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
+		if (!state) offerContext();
+	} else {
+		if (!state && contextTickets.length) {
+			await triggerRouting.recordFanout(trigger.id, contextTickets.map((ticket) => ({
+				ticketId: ticket.id,
+				role: "follow",
+				relation: "context"
+			})));
+			offerContext();
+		}
+		const target = strength === "self" ? {
+			key: orchestratorDeliveryKey,
+			type: "orchestrator",
+			mainAgentId: resolvedMainAgentId,
+			projectId: thread.projectId,
+			ticketId: null
+		} : courier.route(thread, null);
+		offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
+	}
+	if (deliveries.size) {
+		const delivered = await triggerRouting.deliver(trigger.id, [...deliveries.values()], void 0, now(), { reopen: input.reopen });
+		for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, trigger.id);
+		return {
+			status: "delivered",
+			created: delivered.created
+		};
+	}
+	if (input.fresh) await triggerRouting.recordEvaluationSkipped(trigger.id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
+	return {
+		status: "skipped",
+		reason: requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估",
+		created: 0
+	};
+}
 // src/utils/branch.ts
 /**
 * 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
@@ -22461,1434 +21068,10 @@ const repository = defineService({
 		throw new Error("invalid_repository_source_kind");
 	}
 });
-// src/service/inbox.ts
-const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
-const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
-const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
-const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
-let stopped$3 = false;
-function isBotThreadId(threadId) {
-	if (!threadId) return false;
-	const sep = threadId.indexOf(":");
-	return sep > 0 && isBotChannelId(threadId.slice(0, sep));
-}
-function chatNotices(items, refs, seen) {
-	const lines = [];
-	for (const [threadId, group] of Map.groupBy(items, (item) => item.threadId)) {
-		const botThread = isBotThreadId(threadId);
-		const title = sanitizeChatTitle(group[0].thread?.title ?? "", botThread ? "DS Bot" : "");
-		const ids = new Set(group.map((item) => refs.short("tr", item.triggerId)));
-		const first = threadId && !seen.has(threadId);
-		if (first) {
-			seen.add(threadId);
-			if (!botThread) ids.add(refs.short("th", threadId));
-		}
-		const label = first && title && !isOpaqueIdentifier(title) ? `[${refs.text(title)}] ` : "";
-		lines.push(`- ${label}${[...ids].join(" ")}`);
-	}
-	return lines;
-}
-function rememberBounded(set, id) {
-	if (!id || set.has(id)) return;
-	while (set.size >= MAX_TRACKED_EXPLICIT_TRIGGERS) {
-		const oldest = set.values().next().value;
-		if (oldest === void 0) break;
-		set.delete(oldest);
-	}
-	set.add(id);
-}
-const inbox = defineService({
-	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
-		if (await processing.isPaused()) return;
-		if (agent.status !== "idle") return;
-		const identity = await session.resolve(agent.session.id);
-		if (identity) await chatEnvironment.syncAgent(agent, identity);
-		if (!(await setting.load()).inboxPush) return;
-		const mailbox = await inbox.peek(agent.session.id);
-		if (!mailbox) return;
-		const revision = mailbox.messages.map((message) => [message.id, message.escalations]).sort().map((parts) => parts.join(":")).join("|");
-		if (!revision) return;
-		const { events } = await session.history(agent.session.id);
-		const queuedMessages = [...agent.inbox.nextTurn, ...agent.inbox.nextStep];
-		const pendingChat = mailbox.role === "orchestrator" ? mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && msg.triggerId) : [];
-		const hasNoticeRevision = (targetRevision) => {
-			if (queuedMessages.some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision)) return true;
-			return events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision));
-		};
-		if (hasNoticeRevision(revision)) {
-			if (mailbox.role !== "orchestrator" && mailbox.role !== "reception" || queuedMessages.some((message) => message.source.kind === "supermesh-mailbox")) return;
-			const candidates = pendingChat.filter((msg) => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId));
-			if (candidates.length === 0) return;
-			const recentRows = await db.inbox.listRecent(200);
-			const unanswered = candidates.filter((msg) => {
-				const answered = recentRows.some((row) => row.type === "user" && (row.kind === "notice" || row.kind === "ask") && (row.triggerId === msg.triggerId || msg.threadId !== null && row.threadId === msg.threadId && row.createdAt >= msg.createdAt));
-				if (answered) rememberBounded(remindedExplicitChatTriggers, msg.triggerId);
-				return !answered;
-			});
-			if (unanswered.length === 0) return;
-			const reminderRevision = `unanswered:${unanswered.map((item) => item.triggerId).sort().join("|")}`;
-			const refs = await references.load();
-			for (const item of unanswered) rememberBounded(remindedExplicitChatTriggers, item.triggerId);
-			if (hasNoticeRevision(reminderRevision)) return;
-			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
-			const lines = [
-				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：",
-				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
-				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
-			];
-			const reminderMessage = createUserMessage({
-				content: [{
-					type: "text",
-					text: lines.join("\n")
-				}],
-				source: {
-					kind: "supermesh-mailbox",
-					form: "notice",
-					summary,
-					revision: reminderRevision
-				}
-			});
-			if (stopped$3 || !await session.resolve(agent.session.id)) return;
-			agent.followup(reminderMessage);
-			return;
-		}
-		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`;
-		const textParts = [headline];
-		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
-			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
-			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
-			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`];
-			for (const item of mailbox.messages) {
-				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
-				const meta = [
-					`inboxId=${item.id}`,
-					`kind=${item.kind}`,
-					`origin=${item.origin}`
-				];
-				if (item.triggerId) meta.push(`triggerId=${item.triggerId}`);
-				if (item.threadId) meta.push(`threadId=${item.threadId}`);
-				if (item.trigger?.senderRole) meta.push(`senderRole=${item.trigger.senderRole}`);
-				if (item.trigger?.permission) meta.push(`permission=${item.trigger.permission}`);
-				if (item.trigger?.canReadRepo !== void 0) meta.push(`canReadRepo=${item.trigger.canReadRepo}`);
-				if (item.trigger?.canPropose !== void 0) meta.push(`canPropose=${item.trigger.canPropose}`);
-				if (item.trigger?.canDispatch !== void 0) meta.push(`canDispatch=${item.trigger.canDispatch}`);
-				if (item.trigger?.actorName) meta.push(`actor=${item.trigger.actorName}`);
-				if (item.thread?.title) meta.push(`title=${item.thread.title}`);
-				inlineParts.push("", `--- [${meta.join(" | ")}] ---`);
-				if (item.trigger?.senderRole === "admin" || item.trigger?.canDispatch === true) {
-					if (item.trigger?.mentioned || item.trigger?.scope === "direct") inlineParts.push("[实时权限校验] 发送者当前为管理员（canDispatch=true，显式点名/私聊），具备查询、建单、派活与审批权限；请严格以本条实时校验为准，勿沿用历史对话中该成员曾为普通成员的旧记录。");
-					else inlineParts.push("[实时权限校验] 发送者当前为管理员，但本条来自群聊旁听（未 @ 机器人）；只读查询可直接响应，如需建单、改代码或执行写操作，请先发审批确认卡片由管理员确认后再开工。");
-				} else if (item.trigger?.senderRole === "member" || item.trigger?.canDispatch === false) {
-					if (item.trigger?.canPropose) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读+提议待批，canReadRepo=true, canPropose=true, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单、建 issue 或执行写操作，请先向发起人问清关键细节，再发审批确认卡片（ask_user approval）请管理员批复后执行，严禁跳过审批直接建单或派工。");
-					else if (item.trigger?.canReadRepo) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读查询，canReadRepo=true, canPropose=false, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单或执行写操作，请自然婉拒并请管理员亲自 @ 发起，不得发审批卡片。");
-					else inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：仅聊天，canReadRepo=false, canPropose=false, canDispatch=false）。仅可闲聊、普通问答与查工单摘要；不得查仓库/查代码、不得委派后台、不得建单或发审批卡片。");
-				}
-				if (item.chatContext?.persona) inlineParts.push(`[生效人设] ${item.chatContext.persona}`);
-				if (item.chatContext?.replyBudgetHint) inlineParts.push(`[渠道约束] ${item.chatContext.replyBudgetHint}`);
-				if (item.chatContext?.recentMessages.length) inlineParts.push("[近期聊天上下文]", ...item.chatContext.recentMessages.slice(-6).map((m) => `${m.isBot ? "[bot] " : ""}${m.senderName}: ${m.text}`));
-				inlineParts.push("[当前消息]", item.message);
-			}
-			const inlineText = inlineParts.join("\n");
-			const inlineMsg = createUserMessage({
-				content: [{
-					type: "text",
-					text: inlineText
-				}],
-				source: {
-					kind: "supermesh-mailbox",
-					form: "notice",
-					summary: boundContextSummary(`已内联 ${mailbox.pendingCount} 条待处理聊天消息`),
-					revision
-				}
-			});
-			if (stopped$3 || !await session.resolve(agent.session.id)) return;
-			agent.followup(inlineMsg);
-			return;
-		}
-		if (pendingChat.length) {
-			const refs = await references.load();
-			const seen = /* @__PURE__ */ new Set();
-			const explicitChat = pendingChat.filter((msg) => msg.trigger?.mentioned);
-			const passiveChat = pendingChat.filter((msg) => !msg.trigger?.mentioned);
-			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...chatNotices(explicitChat, refs, seen));
-			if (passiveChat.length > 0) {
-				const highlighted = passiveChat.slice(0, MAX_HIGHLIGHTED_PASSIVE_PROPOSALS);
-				const overflowHint = passiveChat.length > highlighted.length ? `，仅列出前 ${highlighted.length} 条` : "";
-				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...chatNotices(highlighted, refs, seen));
-			}
-		}
-		const text = textParts.join("\n");
-		const message = createUserMessage({
-			content: [{
-				type: "text",
-				text
-			}],
-			source: {
-				kind: "supermesh-mailbox",
-				form: "notice",
-				summary: boundContextSummary(headline),
-				revision
-			}
-		});
-		if (stopped$3 || !await session.resolve(agent.session.id)) return;
-		agent.followup(message);
-	}),
-	async peek(id, ids) {
-		const identity = await session.resolve(id);
-		if (!identity) return null;
-		const scope = references.scope(identity);
-		if (!scope) return null;
-		const pending = await db.inbox.listScoped(scope);
-		const rows = ids?.length ? pending.filter((row) => ids.includes(row.id)) : pending;
-		const triggers = /* @__PURE__ */ new Map();
-		const chatContexts = /* @__PURE__ */ new Map();
-		const chatConfigCache = /* @__PURE__ */ new Map();
-		const chatArchiveCache = /* @__PURE__ */ new Map();
-		const passiveTriggerIds = /* @__PURE__ */ new Set();
-		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
-			const trigger = await db.trigger.findById(triggerId);
-			if (trigger) {
-				const isChat = isChatChannelId(trigger.channelId);
-				const isBot = !isChat && isBotChannelId(trigger.channelId);
-				const authority = isChat || isBot ? await resolveChatTriggerAuthority(trigger) : null;
-				const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
-				let round;
-				if (meta) try {
-					const parsed = JSON.parse(meta.value);
-					if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) round = parsed.round;
-				} catch {}
-				const [strength, dispositions, route] = await Promise.all([
-					triggerStrength(trigger),
-					db.triggerDisposition.listByTrigger(trigger.id),
-					db.triggerRoute.find(trigger.id)
-				]);
-				triggers.set(triggerId, {
-					kind: trigger.kind,
-					actorName: trigger.actorName,
-					human: Boolean(trigger.human),
-					mentioned: Boolean(trigger.mentioned),
-					strength,
-					...round ? { round } : {},
-					...authority ? {
-						senderRole: authority.role,
-						permission: authority.permission,
-						canReadRepo: authority.canReadRepo,
-						canPropose: authority.canPropose,
-						canDispatch: authority.canDispatch,
-						scope: authority.scope
-					} : {},
-					...dispositions.length ? { dispositions } : {},
-					...route ? { route: {
-						requeued: route.requeued,
-						requeuedAt: route.requeuedAt,
-						fanout: route.fanouts,
-						handbacks: route.handbacks
-					} } : {}
-				});
-				if (scope.type === "reception" && authority && (isChat || isBot)) {
-					const messagingChannelId = trigger.channelId;
-					let channelConfig = chatConfigCache.get(messagingChannelId);
-					if (!channelConfig) {
-						channelConfig = isBot ? await bot.loadConfig(messagingChannelId).catch(() => normalizeChatConfig(null)) : await chat.loadConfig(messagingChannelId).catch(() => normalizeChatConfig(null));
-						chatConfigCache.set(messagingChannelId, channelConfig);
-					}
-					const archiveKey = `${messagingChannelId}:${authority.chatId}`;
-					let archive = chatArchiveCache.get(archiveKey);
-					if (!archive) {
-						archive = await readChatArchive(messagingChannelId, authority.chatId).catch(() => []);
-						chatArchiveCache.set(archiveKey, archive);
-					}
-					const recentMessages = archive.filter((item) => item.triggerId !== trigger.id && item.messageId !== trigger.ref && item.text.trim().length > 0).slice(-8).map((item) => ({
-						senderName: item.senderName || item.senderId || (item.isBot ? "bot" : "user"),
-						isBot: Boolean(item.isBot),
-						text: item.text.replace(/\s+/g, " ").trim().slice(0, MAX_CHAT_CONTEXT_TEXT_LENGTH),
-						createdAt: item.createdAt
-					}));
-					const groupOverride = authority.scope === "group" ? channelConfig.groups.find((g) => g.chatId === authority.chatId) : void 0;
-					const effectivePersona = resolveEffectivePersona({
-						mainAgentPersona: (identity.mainAgentId ? await db.mainAgent.findById(identity.mainAgentId) : void 0)?.persona,
-						channelPersona: channelConfig.chatPersona,
-						channelPersonaMode: channelConfig.chatPersonaMode,
-						groupPersona: groupOverride?.chatPersona,
-						groupPersonaMode: groupOverride?.chatPersonaMode
-					});
-					const replyBudgetHint = isChat ? getChatDriver(messagingChannelId)?.facets.quote?.replyBudgetHint : void 0;
-					chatContexts.set(triggerId, {
-						channel: messagingChannelId,
-						scope: authority.scope,
-						chatId: authority.chatId,
-						recentMessages,
-						...effectivePersona ? { persona: effectivePersona } : {},
-						...replyBudgetHint ? { replyBudgetHint } : {}
-					});
-				}
-				if (trigger.ref === "passive_batch") passiveTriggerIds.add(triggerId);
-			}
-		}
-		const threads = /* @__PURE__ */ new Map();
-		const threadInfo = async (thread) => {
-			const projectId = isMeshGroup(thread.id) ? null : thread.projectId;
-			const owner = projectId ? await db.project.findById(projectId) : void 0;
-			return {
-				id: thread.id,
-				channelId: thread.channelId,
-				kind: thread.kind,
-				refId: thread.refId,
-				title: thread.title,
-				url: thread.url,
-				triage: thread.triage,
-				projectId,
-				repository: isGitChannelId(thread.channelId) ? repositoryOf(thread.url) : null,
-				project: owner ? {
-					id: owner.id,
-					name: owner.name,
-					enabled: Boolean(owner.enabled)
-				} : null
-			};
-		};
-		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
-			const thread = await db.thread.findById(threadId);
-			if (!thread) continue;
-			threads.set(thread.id, await threadInfo(thread));
-		}
-		const triggerContexts = /* @__PURE__ */ new Map();
-		for (const link of await db.triggerThread.listContextThreadsFor([...new Set(rows.map((message) => message.triggerId).filter(Boolean))])) {
-			const list = triggerContexts.get(link.triggerId) ?? [];
-			list.push({
-				relation: link.relation,
-				via: "trigger",
-				thread: await threadInfo(link.thread)
-			});
-			triggerContexts.set(link.triggerId, list);
-		}
-		const ticketContexts = /* @__PURE__ */ new Map();
-		for (const ticketId of new Set(rows.map((message) => message.ticketId).filter((id) => Boolean(id)))) {
-			const links = await db.ticketThread.listContextByTicket(ticketId);
-			if (!links.length) continue;
-			const list = [];
-			for (const link of links) {
-				const thread = await db.thread.findById(link.threadId);
-				if (thread) list.push({
-					relation: "context",
-					via: "ticket",
-					thread: await threadInfo(thread)
-				});
-			}
-			if (list.length) ticketContexts.set(ticketId, list);
-		}
-		const authorizationByTicket = /* @__PURE__ */ new Map();
-		for (const ticketId of new Set(rows.map((message) => message.ticketId).filter((id) => Boolean(id)))) {
-			const summary = summarizeAuthorization(await db.ticketAuthorization.listByTicket(ticketId));
-			if (!summary.current) continue;
-			authorizationByTicket.set(ticketId, {
-				state: summary.state,
-				basis: summary.current.basis,
-				reason: summary.reason,
-				...summary.latestRecheck?.recheckedAt ? { recheckedAt: summary.latestRecheck.recheckedAt } : {},
-				policyDigest: summary.latestRecheck?.policyDigest ?? summary.current.policyDigest
-			});
-		}
-		const enriched = await Promise.all(rows.map(async (message) => {
-			const followup = message.triggerId && scope.type !== "reception" ? await triggerRouting.followup(message, scope.type) : void 0;
-			const seen = /* @__PURE__ */ new Set();
-			const contexts = [];
-			for (const item of [...message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : [], ...message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : []]) {
-				if (seen.has(item.thread.id)) continue;
-				seen.add(item.thread.id);
-				contexts.push(item);
-			}
-			return {
-				...message,
-				...message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId) } : {},
-				...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
-				...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {},
-				...message.triggerId && chatContexts.has(message.triggerId) ? { chatContext: chatContexts.get(message.triggerId) } : {},
-				...contexts.length ? { contexts } : {},
-				...(scope.type === "orchestrator" || scope.type === "reception") && message.kind === "trigger" && isMeshGroup(message.threadId) ? { projectId: null } : {},
-				...followup ? { followup } : {}
-			};
-		}));
-		const messages = scope.type === "orchestrator" || scope.type === "reception" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
-		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listVisible(true)).filter((project) => identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId);
-		const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map((p) => p.id)) : [];
-		const reposByProject = /* @__PURE__ */ new Map();
-		for (const repo of allRepos) {
-			if (!repo.enabled) continue;
-			const list = reposByProject.get(repo.projectId);
-			if (list) list.push(repo);
-			else reposByProject.set(repo.projectId, [repo]);
-		}
-		const projects = enabledProjects.map(({ id, name }) => {
-			const repos = (reposByProject.get(id) ?? []).map((repo) => ({
-				id: repo.id,
-				name: repo.name,
-				slug: repo.slug,
-				directory: repo.directory,
-				remoteUrl: repo.remoteUrl,
-				defaultBranch: repo.defaultBranch,
-				sourceKind: repo.sourceKind,
-				repository: repositoryOf(repo.remoteUrl)
-			}));
-			const primary = repos[0];
-			return {
-				id,
-				name,
-				directory: primary?.directory ?? null,
-				remoteUrl: primary?.remoteUrl ?? null,
-				repository: primary?.repository ?? null,
-				repositories: repos
-			};
-		});
-		return {
-			sessionId: id,
-			role: scope.type,
-			projects,
-			pendingCount: pending.length,
-			messages
-		};
-	},
-	async read(id, ids) {
-		const mailbox = await inbox.peek(id, ids);
-		if (!mailbox) throw new Error("unknown_session");
-		const now = (/* @__PURE__ */ new Date()).toISOString();
-		await db.inbox.markRead(mailbox.messages.filter((message) => !message.readAt).map((message) => message.id), now);
-		if (!ids?.length) return mailbox;
-		const missing = ids.filter((id) => !mailbox.messages.some((message) => message.id === id));
-		return {
-			...mailbox,
-			missing
-		};
-	},
-	async complete(id, ids) {
-		const identity = await session.resolve(id);
-		if (!identity) throw new Error("unknown_session");
-		const scope = references.scope(identity);
-		if (!scope) throw new Error("unknown_session");
-		if (identity.role === "manager" && identity.projectId) for (const messageId of new Set(ids)) {
-			const row = await db.inbox.findById(messageId);
-			if (row?.triggerId && row.ticketId && row.kind === "trigger" && row.type === "manager") await triggerRouting.claim(row.ticketId, row.triggerId);
-		}
-		return db.inbox.completeScoped(ids, scope, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	start() {
-		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
-		stopped$3 = false;
-		return async () => {
-			stopped$3 = true;
-			await Promise.allSettled([singlet.drain()]);
-		};
-	},
-	deliver: singlet("inbox:delivery", async () => {
-		if (await processing.isPaused()) return;
-		const settings = await setting.load();
-		const notified = /* @__PURE__ */ new Set();
-		const woken = /* @__PURE__ */ new Set();
-		for (const message of await db.inbox.listDelivery()) {
-			if (stopped$3) break;
-			const key = [
-				message.type,
-				message.mainAgentId ?? "default",
-				message.projectId,
-				message.ticketId
-			].join(":");
-			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
-			if (message.type === "manager" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
-			if (message.kind === "notice" && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId)) continue;
-			if (notified.has(key)) continue;
-			if (message.deliveryState === "failed" && message.nextRetryAt === null || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
-			try {
-				const id = await recipient(message);
-				if (!id) throw new Error("recipient_session_unavailable");
-				if (askWait.isSessionWaiting(id)) {
-					const detail = message.title || message.message.slice(0, 80);
-					const scopeKey = message.type === "manager" ? askScopeKeyOf({
-						role: "manager",
-						projectId: message.projectId
-					}) : message.type === "reception" ? askScopeKeyOf({
-						role: "reception",
-						mainAgentId: message.mainAgentId
-					}) : askScopeKeyOf({
-						role: "orchestrator",
-						mainAgentId: message.mainAgentId
-					});
-					if (askWait.interruptScope(scopeKey, detail) === 0) askWait.interruptSession(id, detail);
-				}
-				const agent = await session.activate(id);
-				if (stopped$3) break;
-				if (agent.status === "idle" && !woken.has(id)) {
-					woken.add(id);
-					await inbox.notify(agent);
-				}
-				notified.add(key);
-				if (message.deliveryState !== "sent" || !message.deliveredAt) await db.inbox.resetDelivery(message.id);
-			} catch (error) {
-				if (stopped$3) break;
-				const reason = error instanceof Error ? error.message : String(error);
-				const attempts = message.deliveryAttempts + 1;
-				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
-				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(message.id, reason);
-			}
-		}
-	}),
-	async answerAskByUser(id, answer, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const row = await db.inbox.answerByUser(id, answer, at);
-		if (!row) return void 0;
-		const repoAction = await maybeExecuteRepoAddAction(row);
-		const resolvedAnswer = repoAction ? formatRepoActionAnswer(answer, repoAction) : answer;
-		if (askWait.resolveAnswered(id, resolvedAnswer)) {
-			if (row.origin === "worker") await db.inbox.finishAnswer(id, at);
-			else await db.inbox.settleAnswer(id, at);
-		}
-		return {
-			inbox: row,
-			...repoAction ? { repoAction } : {}
-		};
-	},
-	async dismissAskByScope(id, scope, reason = "已撤回该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const row = await db.inbox.dismissScoped(id, scope, reason, at);
-		if (!row) return void 0;
-		askWait.resolveDismissed(id, reason);
-		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
-		const allowedTargets = row.type === "user" ? /* @__PURE__ */ new Set([
-			"reception",
-			"orchestrator",
-			"manager",
-			"user"
-		]) : row.type === "reception" ? /* @__PURE__ */ new Set([
-			"user",
-			"reception",
-			"orchestrator",
-			"manager"
-		]) : /* @__PURE__ */ new Set([
-			"user",
-			"reception",
-			"orchestrator",
-			"manager"
-		]);
-		const cascaded = [];
-		for (const related of relatedOpen) {
-			if (!allowedTargets.has(related.type)) continue;
-			const cancelled = await db.inbox.dismissScoped(related.id, {
-				type: related.type === "user" ? scope.type === "manager" ? "orchestrator" : scope.type : related.type,
-				mainAgentId: related.mainAgentId,
-				projectId: related.projectId ?? void 0
-			}, "parent_ask_dismissed", at).catch(() => void 0);
-			if (cancelled) {
-				askWait.resolveDismissed(related.id, reason);
-				cascaded.push(cancelled);
-			}
-		}
-		return {
-			inbox: row,
-			related: cascaded
-		};
-	},
-	async dismissAskByUser(id, reason = "用户已关闭该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const row = await db.inbox.dismissByUser(id, reason, at);
-		if (!row) return void 0;
-		const dismissedDirect = askWait.resolveDismissed(id, reason);
-		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
-		await db.inbox.closeRelatedPendingAsks(row, at, "parent_ask_dismissed").catch(() => void 0);
-		for (const related of relatedOpen) askWait.resolveDismissed(related.id, reason);
-		if (!dismissedDirect && (row.origin === "reception" || row.origin === "orchestrator" || row.origin === "manager")) await db.inbox.enqueue({
-			id: `supermesh:dismiss:${row.id}`,
-			type: row.origin,
-			origin: "channel",
-			kind: "notice",
-			title: row.title,
-			message: `用户已关闭/忽略提问「${row.title || row.message.slice(0, 60)}」：${reason}`,
-			mainAgentId: row.mainAgentId,
-			projectId: row.projectId,
-			ticketId: row.ticketId,
-			workerId: row.workerId,
-			threadId: row.threadId,
-			triggerId: row.triggerId
-		}).catch(() => void 0);
-		return row;
-	},
-	deliverAnswers: singlet("inbox:answers", async () => {
-		if (await processing.isPaused()) return;
-		for (const message of await db.inbox.listAnswered()) {
-			if (stopped$3) break;
-			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
-			try {
-				if (message.origin !== "worker") {
-					const outcome = await maybeExecuteRepoAddAction(message);
-					const resolvedAnswer = outcome ? formatRepoActionAnswer(message.answer, outcome) : message.answer;
-					if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, resolvedAnswer)) {
-						await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-						continue;
-					}
-					const relayed = outcome ? {
-						...message,
-						answer: resolvedAnswer
-					} : message;
-					await db.inbox.enqueueAnswer(relayed);
-					await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
-				const worker = message.workerId ? await db.worker.findById(message.workerId) : void 0;
-				if (!worker) {
-					await db.inbox.relayAnswer(message.id, "提问的 Worker 记录已不存在，答案没能送到它手里", (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				if (worker.status === "queued") continue;
-				const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : void 0;
-				if (ticket && !["done", "cancelled"].includes(ticket.status)) {
-					const decision = await authorization.recheck(ticket.id, { dedupe: true });
-					if (!decision.allowed) {
-						await authorization.notifyDenied(ticket.id, decision);
-						await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, (/* @__PURE__ */ new Date()).toISOString());
-						continue;
-					}
-				}
-				if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, message.answer)) {
-					await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				if (!await session.resolve(worker.id)) {
-					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
-					continue;
-				}
-				const refs = await references.load();
-				if (!await resumeWorker(worker, message.answeredBy === "user")) continue;
-				await session.activate(worker.id);
-				await session.send(worker.id, `[Answer ${refs.short("i", message.id)}] ${refs.text(message.answer)}`, "reply", `supermesh:answer:${message.id}`);
-				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
-			} catch (error) {
-				if (stopped$3) break;
-				const reason = error instanceof Error ? error.message : String(error);
-				const settings = await setting.load();
-				const attempts = message.deliveryAttempts + 1;
-				const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
-				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
-			}
-		}
-	})
-});
-/**
-* 把已经结束、但会话还在的 Worker 重新拉起来。
-*
-* 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
-* 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
-*/
-async function resumeWorker(worker$2, human) {
-	if (worker$2.status !== "ended") return true;
-	return worker.resume(worker$2.id, (/* @__PURE__ */ new Date()).toISOString(), human ? { priority: "human" } : {});
-}
-function isMeshGroup(threadId) {
-	if (!threadId) return false;
-	const sep = threadId.indexOf(":");
-	return sep > 0 && isBotChannelId(threadId.slice(0, sep)) && threadId.slice(sep + 1).startsWith("group:");
-}
-async function recipient(message) {
-	if (message.type === "reception") return session.create("reception", { mainAgentId: message.mainAgentId ?? "default" });
-	if (message.type === "orchestrator") return session.create("orchestrator", { mainAgentId: message.mainAgentId ?? "default" });
-	if (message.type === "manager" && message.projectId) return session.create("manager", { projectId: message.projectId });
-	throw new Error("invalid_inbox_recipient");
-}
-const APPROVED_RE = /^(?:批准|同意|允许|确认|通过|好的|可以|行|是|approve|approved|allow|yes|ok|confirm)(?:[\s。.!！,，:：-]|$)/i;
-const REJECTED_RE = /^(?:拒绝|不同意|取消|忽略|否|reject|rejected|deny|denied|cancel|no)(?:[\s。.!！,，:：-]|$)/i;
-function isApprovedAnswer(answer) {
-	const cleaned = (answer ?? "").trim();
-	if (!cleaned || REJECTED_RE.test(cleaned)) return false;
-	return APPROVED_RE.test(cleaned);
-}
-async function maybeExecuteRepoAddAction(row) {
-	if (row.actionKind !== "repo_add" || !row.actionPayload) return void 0;
-	let parsed;
-	try {
-		parsed = JSON.parse(row.actionPayload);
-	} catch {
-		return;
-	}
-	if (!parsed || typeof parsed !== "object") return void 0;
-	if (parsed._executed) return parsed._executed;
-	if (!isApprovedAnswer(row.answer)) return void 0;
-	let outcome;
-	try {
-		const result = await repository.executeRepoAction(parsed);
-		outcome = {
-			ok: true,
-			projectId: result.project.id,
-			projectName: result.project.name,
-			repositoryId: result.repository.id,
-			repositoryName: result.repository.name,
-			directory: result.repository.directory
-		};
-	} catch (error) {
-		outcome = {
-			ok: false,
-			error: error instanceof Error ? error.message : String(error)
-		};
-	}
-	await db.inbox.setActionPayload(row.id, JSON.stringify({
-		...parsed,
-		_executed: outcome
-	})).catch(() => void 0);
-	return outcome;
-}
-function formatRepoActionAnswer(answer, outcome) {
-	if (outcome.ok) return `${answer}\n[仓库已自动落地] projectId=${outcome.projectId} (${outcome.projectName}), repositoryId=${outcome.repositoryId} (${outcome.repositoryName}), directory=${outcome.directory}`;
-	return `${answer}\n[仓库落地失败] ${outcome.error ?? "unknown_error"}`;
-}
-function orchestratorMessagePriority(message, passiveTriggerIds) {
-	if (!Boolean(message.triggerId && passiveTriggerIds.has(message.triggerId))) {
-		if (message.id.startsWith("supermesh:answer:") || message.kind === "ask" || message.kind === "trigger" && (message.trigger?.strength === "explicit" || message.trigger?.mentioned === true)) return 0;
-		return 1;
-	}
-	return message.message.includes("· 紧急 ·") ? 2 : 3;
-}
-// src/service/bot.ts
-const instances = /* @__PURE__ */ new Map();
-const configLocks = /* @__PURE__ */ new Map();
-const accountLocks = /* @__PURE__ */ new Map();
-let roleWriteLock = Promise.resolve();
-let booted$1 = false;
-function ensureBooted$1() {
-	if (booted$1) return;
-	registerBotDriver(dsBotDriver);
-	for (const driver of listBotDrivers()) if (!instances.has(driver.id)) instances.set(driver.id, buildBotInstance(driver));
-	booted$1 = true;
-}
-function ensureInstance(id) {
-	ensureBooted$1();
-	const existing = instances.get(id);
-	if (existing) return existing;
-	const driver = getBotDriver(id);
-	if (!driver) return void 0;
-	const instance = buildBotInstance(id === driver.id ? driver : {
-		...driver,
-		id
-	});
-	instances.set(id, instance);
-	return instance;
-}
-function serializeRoleWrite(action) {
-	const next = roleWriteLock.then(action);
-	roleWriteLock = next.then(() => void 0, () => void 0);
-	return next;
-}
-function serializeConfigWrite(id, fn) {
-	const task = (configLocks.get(id) ?? Promise.resolve()).then(fn);
-	const barrier = task.then(() => void 0, () => void 0);
-	configLocks.set(id, barrier);
-	return task.finally(() => {
-		if (configLocks.get(id) === barrier) configLocks.delete(id);
-	});
-}
-function serializeAccountSync(id, fn) {
-	const task = (accountLocks.get(id) ?? Promise.resolve()).then(fn, fn);
-	const barrier = task.then(() => void 0, () => void 0);
-	accountLocks.set(id, barrier);
-	return task.finally(() => {
-		if (accountLocks.get(id) === barrier) accountLocks.delete(id);
-	});
-}
-function readConfigurationMetadata(raw) {
-	if (!raw) return {
-		commitName: "",
-		commitEmail: "",
-		providerId: "",
-		meshBot: false
-	};
-	const value = JSON.parse(raw);
-	if (!value || typeof value !== "object" || !("commitName" in value) || !("commitEmail" in value) || typeof value.commitName !== "string" || typeof value.commitEmail !== "string" || "providerId" in value && value.providerId !== void 0 && typeof value.providerId !== "string") throw new Error("invalid_channel_metadata");
-	return {
-		commitName: value.commitName,
-		commitEmail: value.commitEmail,
-		providerId: "providerId" in value && typeof value.providerId === "string" ? value.providerId : "",
-		meshBot: "meshBot" in value && value.meshBot === true
-	};
-}
-async function resolveMeshBot() {
-	const metadata = readConfigurationMetadata((await db.sourceState.find("ds-bot", "configuration"))?.value);
-	const providerId = metadata.meshBot ? metadata.providerId : "";
-	const dsBotAvailable = isDsBotAvailable();
-	const current = providerId && dsBotAvailable ? listDsBots().find((item) => item.botId === providerId) : void 0;
-	const appId = dsBotAvailable ? current?.botId ?? "" : providerId;
-	return {
-		configured: Boolean(providerId),
-		dsBotAvailable,
-		appId,
-		hasCredential: Boolean(appId),
-		botName: current?.botName
-	};
-}
-async function configStorageKey(id) {
-	const { appId } = await resolveMeshBot();
-	return `chat-config:${id}:${encodeURIComponent(appId)}.json`;
-}
-async function loadStoredConfig(id, key) {
-	return sanitizeDsBotConfig(normalizeChatConfig(await storage.getItem(key ?? await configStorageKey(id))));
-}
-function mergeConfigPatch(currentConfig, chatPatch) {
-	return normalizeChatConfig({
-		...currentConfig,
-		...chatPatch,
-		access: chatPatch.access ? {
-			...currentConfig.access,
-			...chatPatch.access
-		} : currentConfig.access,
-		observer: chatPatch.observer ? {
-			...currentConfig.observer,
-			...chatPatch.observer,
-			criteria: chatPatch.observer.criteria ? {
-				...currentConfig.observer.criteria,
-				...chatPatch.observer.criteria
-			} : currentConfig.observer.criteria
-		} : currentConfig.observer,
-		updatedAt: now()
-	});
-}
-async function resolveStoredCredentials() {
-	const { appId } = await resolveMeshBot();
-	return appId ? {
-		appId,
-		appSecret: ""
-	} : null;
-}
-async function isChannelEnabled(id) {
-	const [row, mesh] = await Promise.all([db.channel.findById(id), resolveMeshBot()]);
-	return Boolean(row?.enabled) && mesh.hasCredential;
-}
-async function syncBotAccountStatus(id, status) {
-	await serializeAccountSync(id, async () => {
-		const existing = await db.channelAccount.findById(`${id}:bot`);
-		if (!existing) return;
-		const nextStatus = status.status === "connected" ? "online" : "offline";
-		if (status.botName && (existing.name !== status.botName || status.botAvatar !== void 0 && existing.avatar !== status.botAvatar)) await db.channelAccount.update(existing.id, {
-			name: status.botName,
-			...status.botAvatar !== void 0 ? { avatar: status.botAvatar } : {},
-			status: nextStatus
-		});
-		else if (existing.status !== nextStatus) await db.channelAccount.setStatus(existing.id, nextStatus);
-	});
-}
-function buildBotInstance(driver) {
-	return createDsBotChannel(driver, {
-		loadCredentials: () => resolveStoredCredentials(),
-		loadConfig: () => loadStoredConfig(driver.id),
-		isEnabled: () => isChannelEnabled(driver.id),
-		resolveMainAgentId: () => mainAgent.resolveChannelOwner(driver.id),
-		onStatusChange: (status) => {
-			syncBotAccountStatus(driver.id, status);
-		},
-		wakeInbox: async () => {
-			await inbox.deliverAnswers().catch(() => void 0);
-			await inbox.deliver().catch(() => void 0);
-		}
-	});
-}
-function validateMeshBotName(raw) {
-	const meshBotName = raw === void 0 ? "Mesh" : typeof raw === "string" ? raw.trim() : "";
-	if (!meshBotName || meshBotName.length > 40 || /[@`\r\n]/.test(meshBotName) || [
-		"all",
-		"everyone",
-		"所有人",
-		"全体",
-		"user",
-		"you"
-	].includes(meshBotName.toLowerCase())) throw new TypeError("invalid_mesh_bot_name");
-	return meshBotName;
-}
-function listWorkspaceDirectories() {
-	try {
-		return getServerContext(server).workspaceRegistry.list().map((item) => item.path);
-	} catch {
-		return [];
-	}
-}
-async function latestDropOf(id) {
-	const rejected = await db.triggerDisposition.latestRejected(id);
-	if (!rejected) return null;
-	let senderId;
-	const meta = await db.sourceState.find(id, `trigger_meta:${rejected.triggerId}`);
-	if (meta) try {
-		const parsed = JSON.parse(meta.value);
-		if (parsed && typeof parsed === "object" && "senderId" in parsed && typeof parsed.senderId === "string" && parsed.senderId.trim()) senderId = parsed.senderId.trim();
-	} catch {}
-	return {
-		reason: rejected.outcome,
-		actor: rejected.actorName?.trim() || "unknown",
-		...senderId ? { senderId } : {},
-		at: rejected.at
-	};
-}
-function pickBestRoomTitle(candidates) {
-	const values = [
-		candidates.overrideName,
-		candidates.platformName,
-		candidates.metaTitle,
-		candidates.threadTitle
-	];
-	for (const value of values) {
-		const clean = value ? sanitizeChatTitle(value) : "";
-		if (clean && !isOpaqueIdentifier(clean) && !isSyntheticChatTitle(clean)) return clean;
-	}
-	for (const value of values) {
-		const clean = value ? sanitizeChatTitle(value) : "";
-		if (clean) return clean;
-	}
-	return "";
-}
-async function buildChannelViewInternal(id, row, members) {
-	ensureBooted$1();
-	const resolvedRow = row ?? await db.channel.findById(id);
-	const resolvedMembers = members ?? (await db.channelAccount.findByChannel(id)).map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({
-		id: accountId,
-		channelId,
-		role,
-		name,
-		avatar,
-		status,
-		createdAt
-	}));
-	const platform = botPlatformOf(id) ?? "ds-bot";
-	const [mesh, chatConfig, lastDrop] = await Promise.all([
-		resolveMeshBot(),
-		loadStoredConfig(id).catch(() => sanitizeDsBotConfig(normalizeChatConfig(null))),
-		latestDropOf(id)
-	]);
-	const driverStatus = instances.get(id)?.connectionStatus() ?? { status: "disconnected" };
-	const driver = getBotDriver(id);
-	const enabled = Boolean(resolvedRow?.enabled) && mesh.hasCredential;
-	const configured = mesh.configured;
-	const isOnline = driverStatus.status === "connected";
-	const accounts = resolvedMembers.filter((member) => mesh.hasCredential && member.role === "bot").map((member) => ({
-		...member,
-		name: mesh.botName ?? member.name
-	}));
-	const meshRoomList = mesh.dsBotAvailable && mesh.appId ? listMeshRooms(mesh.appId) : void 0;
-	const workspaceDirectories = meshRoomList?.length ? listWorkspaceDirectories() : [];
-	const meshRooms = meshRoomList ? (await Promise.all(meshRoomList.map(async (room) => meshRoomProject(room.chatId, resolveGroupPolicy(chatConfig, room.chatId).defaultProjectId, workspaceDirectories)))).flatMap((room) => room ? [room] : []) : void 0;
-	return {
-		id,
-		kind: platform,
-		category: "bot",
-		mainAgentId: resolvedRow?.mainAgentId ?? "default",
-		name: resolvedRow?.name ?? driver?.name ?? "DS Bot",
-		host: resolvedRow?.host ?? null,
-		enabled,
-		createdAt: resolvedRow?.createdAt ?? "",
-		accounts,
-		configured,
-		supported: true,
-		hasCredential: mesh.hasCredential,
-		status: !configured || !mesh.hasCredential ? "unconfigured" : !enabled ? "disabled" : isOnline ? "online" : "offline",
-		commitName: "",
-		commitEmail: "",
-		commitEmailSuggestion: "",
-		providerId: mesh.appId,
-		lastDrop: lastDrop && lastDrop.senderId !== `ds-bot:${mesh.appId}:user` && !lastDrop.senderId?.startsWith(`ds-bot:${mesh.appId}:bot:`) ? null : lastDrop,
-		capabilities: driver ? listBotCapabilities(driver) : [],
-		authMethods: ["native"],
-		supportsMultiInstance: false,
-		appId: mesh.appId,
-		dsBotAvailable: mesh.dsBotAvailable,
-		...meshRooms ? { meshRooms } : {},
-		chatConfig,
-		connectionStatus: !enabled ? "disconnected" : driverStatus.status,
-		connectionError: !enabled ? null : driverStatus.lastError ?? null
-	};
-}
-async function buildRoomsOverviewInternal(id) {
-	ensureBooted$1();
-	const driver = instances.get(id)?.driver ?? getBotDriver(id);
-	const [row, config, metas, archivedIds, threads, mesh] = await Promise.all([
-		db.channel.findById(id),
-		loadStoredConfig(id),
-		listChatRoomMetas(id),
-		listArchivedChatIds(id),
-		db.thread.listByChannel(id),
-		resolveMeshBot()
-	]);
-	const channelEnabled = Boolean(row?.enabled) && mesh.hasCredential;
-	const connectionStatus = instances.get(id)?.connectionStatus().status ?? "disconnected";
-	const overview = {
-		channelId: id,
-		name: row?.name ?? driver?.name ?? formatChannelName(id),
-		enabled: channelEnabled,
-		connectionStatus,
-		observerEnabled: false,
-		budget: {
-			used: 0,
-			limit: 0,
-			remaining: null,
-			windowResetAt: null
-		},
-		criteria: {
-			instructions: "",
-			focusTopics: [],
-			ignoreTopics: []
-		}
-	};
-	const groupMap = /* @__PURE__ */ new Map();
-	for (const group of config.groups) groupMap.set(group.chatId, group);
-	const metaMap = /* @__PURE__ */ new Map();
-	for (const meta of metas) metaMap.set(meta.chatId, meta);
-	const liveRoomNames = /* @__PURE__ */ new Map();
-	if (mesh.dsBotAvailable && mesh.appId) for (const room of listMeshRooms(mesh.appId)) liveRoomNames.set(room.chatId, room.name);
-	const threadMetaByChat = /* @__PURE__ */ new Map();
-	for (const thread of threads) {
-		if (thread.kind !== "chat") continue;
-		const { scope, chatId } = extractBotScopeAndId(id, thread.refId);
-		if (!chatId) continue;
-		const prev = threadMetaByChat.get(chatId);
-		if (!prev || thread.updatedAt > (prev.updatedAt ?? "")) threadMetaByChat.set(chatId, {
-			scope,
-			...thread.title ? { title: thread.title } : {},
-			updatedAt: thread.updatedAt
-		});
-	}
-	const allChatIds = /* @__PURE__ */ new Set([
-		...groupMap.keys(),
-		...metaMap.keys(),
-		...archivedIds,
-		...threadMetaByChat.keys(),
-		...liveRoomNames.keys()
-	]);
-	const rooms = await Promise.all([...allChatIds].map(async (chatId) => {
-		const override = groupMap.get(chatId);
-		const meta = metaMap.get(chatId);
-		const threadInfo = threadMetaByChat.get(chatId);
-		const archived = await readChatArchive(id, chatId);
-		const lastArchived = archived.at(-1);
-		const parsed = parseDsBotChatId(chatId);
-		const scope = override ? "group" : parsed?.scope ?? meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? "group";
-		const policy = resolveGroupPolicy(config, chatId);
-		const listened = scope === "group" ? isGroupListened(config, chatId) : true;
-		const title = pickBestRoomTitle({
-			overrideName: override?.name,
-			platformName: scope === "group" ? liveRoomNames.get(chatId) : void 0,
-			metaTitle: meta?.title,
-			threadTitle: threadInfo?.title
-		}) || chatId;
-		const lastMessageAt = meta?.lastMessageAt || lastArchived?.createdAt || threadInfo?.updatedAt;
-		const lastMessagePreview = sanitizeChatText(meta?.lastMessagePreview || lastArchived?.text || "").replace(/\s+/g, " ").trim().slice(0, 140) || void 0;
-		const lastSenderName = meta?.lastSenderName || lastArchived?.senderName;
-		return {
-			channelId: id,
-			chatId,
-			scope,
-			title,
-			configured: Boolean(override),
-			listened,
-			passiveGroupEnabled: false,
-			passiveTicketPolicy: policy.passiveTicketPolicy,
-			...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
-			archivedCount: archived.length,
-			...lastMessageAt ? { lastMessageAt } : {},
-			...lastMessagePreview ? { lastMessagePreview } : {},
-			...lastSenderName ? { lastSenderName } : {},
-			live: {
-				phase: !channelEnabled || !listened ? "disabled" : "idle",
-				bufferedCount: 0,
-				readinessReason: "empty",
-				nextEvaluateAt: null,
-				cooldownUntil: null
-			}
-		};
-	}));
-	rooms.sort((a, b) => {
-		const aTime = a.lastMessageAt ?? "";
-		const bTime = b.lastMessageAt ?? "";
-		if (aTime !== bTime) return bTime.localeCompare(aTime);
-		return a.chatId.localeCompare(b.chatId);
-	});
-	return {
-		overview,
-		config,
-		rooms,
-		liveRoomNames
-	};
-}
-const bot = defineService({
-	async start(signal) {
-		ensureBooted$1();
-		for (const instance of instances.values()) await instance.start(signal).catch(() => void 0);
-	},
-	async stop() {
-		for (const instance of instances.values()) await instance.stop().catch(() => void 0);
-	},
-	async reconcile(id = "ds-bot", signal) {
-		ensureBooted$1();
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		await ensureInstance(id)?.reconcile(signal);
-	},
-	async flushAll(signal) {
-		ensureBooted$1();
-		const results = [];
-		for (const instance of instances.values()) {
-			signal?.throwIfAborted();
-			const flushed = await instance.flush(signal);
-			for (const item of flushed) results.push({
-				channelId: instance.id,
-				...item
-			});
-		}
-		return results;
-	},
-	getChannel(id = "ds-bot") {
-		return isBotChannelId(id) ? ensureInstance(id) : void 0;
-	},
-	statusOf(id = "ds-bot") {
-		ensureBooted$1();
-		return instances.get(id)?.connectionStatus() ?? { status: "disconnected" };
-	},
-	meshBot() {
-		return resolveMeshBot();
-	},
-	isAvailable() {
-		return isDsBotAvailable();
-	},
-	listBots() {
-		return listDsBots();
-	},
-	listRooms(botId) {
-		return listMeshRooms(botId);
-	},
-	readDirectory(botId) {
-		return readDsBotDirectory(botId);
-	},
-	workspaceDirectories() {
-		return meshWorkspaceDirectories();
-	},
-	async createRole(name = "Mesh") {
-		return createMeshBot(validateMeshBotName(name));
-	},
-	deleteRole(botId) {
-		return serializeRoleWrite(async () => {
-			ensureBooted$1();
-			const mesh = await resolveMeshBot();
-			if (!mesh.dsBotAvailable) throw new ChannelError("mesh_bot_unavailable");
-			if (!mesh.hasCredential || mesh.appId !== botId) throw new ChannelError("mesh_bot_changed");
-			await deleteMeshBot(botId);
-			await instances.get("ds-bot")?.stop();
-			await accountLocks.get("ds-bot");
-			await db.channel.removeMeshBinding();
-			return buildChannelViewInternal("ds-bot");
-		});
-	},
-	isMeshBotSender(channelId, userId) {
-		return isMeshBotSender(channelId, userId);
-	},
-	async administratorsFor(channelId, senderId) {
-		const identities = await administrator.identities(channelId);
-		if (senderId) {
-			if (isMeshBotSender(channelId, senderId)) return [];
-			const { appId } = await resolveMeshBot();
-			if (appId && senderId === `ds-bot:${appId}:user`) return [...identities, senderId];
-		}
-		return identities;
-	},
-	checkAccess(config, userId, administrators = [], channelId = "ds-bot") {
-		return checkBotUserAccess(config, userId, administrators, channelId);
-	},
-	evaluateAccess(config, input) {
-		return evaluateBotAccess(config, input);
-	},
-	async getCredentialsSummary() {
-		const { appId, hasCredential } = await resolveMeshBot();
-		return {
-			hasCredential,
-			appId
-		};
-	},
-	loadConfig(id = "ds-bot") {
-		return loadStoredConfig(id);
-	},
-	async saveConfig(id, patch) {
-		ensureBooted$1();
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("invalid_channel_config");
-		const allowedKeys = /* @__PURE__ */ new Set([
-			"enabled",
-			"createMeshBot",
-			"meshBotName",
-			"chatConfig"
-		]);
-		if (Object.keys(patch).some((key) => !allowedKeys.has(key))) throw new TypeError("invalid_channel_config");
-		if (patch.enabled !== void 0 && typeof patch.enabled !== "boolean") throw new TypeError("invalid_channel_config");
-		if (patch.createMeshBot !== void 0 && (patch.createMeshBot !== true || patch.enabled !== true || patch.chatConfig !== void 0)) throw new TypeError("invalid_channel_config");
-		if (patch.meshBotName !== void 0 && !patch.createMeshBot) throw new TypeError("invalid_channel_config");
-		const meshBotName = validateMeshBotName(patch.meshBotName);
-		if (patch.enabled === false && patch.chatConfig === void 0) return bot.removeCredentials(id);
-		const instance = ensureInstance(id);
-		const existingRow = await db.channel.findById(id);
-		const platformKind = botPlatformOf(id) ?? id;
-		const ownerMainAgentId = existingRow?.mainAgentId ?? "default";
-		const storedCreds = await resolveStoredCredentials();
-		let probed;
-		if (!storedCreds) {
-			if (!patch.createMeshBot) throw new TypeError("channel_account_required");
-			try {
-				probed = await createMeshBot(meshBotName);
-			} catch (error) {
-				if (error instanceof ChannelError && error.code === "bot_name_taken") throw new TypeError("bot_name_taken");
-				if (error instanceof ChannelError && (error.code === "not_logged_in" || error.code === "not_found")) throw new TypeError("channel_account_required");
-				throw new Error("channel_save_failed");
-			}
-		}
-		const nextAppId = probed?.botId ?? storedCreds?.appId ?? "";
-		const hasEffectiveCreds = Boolean(nextAppId);
-		const enabled = patch.enabled ?? (Boolean(probed) || Boolean(existingRow?.enabled));
-		if (enabled && !hasEffectiveCreds) throw new TypeError("channel_account_required");
-		const chatConfigPatch = patch.chatConfig;
-		if (chatConfigPatch !== void 0) {
-			if (!chatConfigPatch || typeof chatConfigPatch !== "object" || Array.isArray(chatConfigPatch)) throw new TypeError("invalid_chat_config");
-			mergeConfigPatch(await loadStoredConfig(id), chatConfigPatch);
-		}
-		try {
-			const existingAccount = await db.channelAccount.findById(`${id}:bot`);
-			const providerId = probed?.botId ?? nextAppId;
-			const botAccount = probed ? {
-				name: probed.botName,
-				avatar: null,
-				providerId: probed.botId
-			} : !existingAccount && hasEffectiveCreds ? {
-				name: instance.driver.name,
-				avatar: null,
-				providerId: nextAppId
-			} : void 0;
-			await db.channel.saveConfiguration(id, existingRow?.name ?? instance.driver.name, null, enabled, {
-				commitName: "",
-				commitEmail: "",
-				providerId,
-				meshBot: true
-			}, botAccount, false, {
-				kind: platformKind,
-				mainAgentId: ownerMainAgentId
-			});
-			if (!enabled) await instance.stop();
-			if (chatConfigPatch !== void 0) await serializeConfigWrite(id, async () => {
-				const key = await configStorageKey(id);
-				const mergedConfig = sanitizeDsBotConfig(mergeConfigPatch(await loadStoredConfig(id, key), chatConfigPatch));
-				await storage.setItem(key, mergedConfig);
-			});
-		} catch (error) {
-			if (error instanceof TypeError) throw error;
-			throw new Error("channel_save_failed");
-		}
-		if (enabled) await instance.reconcile().catch(() => void 0);
-		await accountLocks.get(id);
-		return buildChannelViewInternal(id);
-	},
-	async removeCredentials(id = "ds-bot") {
-		ensureBooted$1();
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		const instance = ensureInstance(id);
-		await db.channel.removeCredentials(id);
-		await instance.stop();
-		await accountLocks.get(id);
-		return buildChannelViewInternal(id);
-	},
-	buildChannelView(id, row, members) {
-		return buildChannelViewInternal(id, row, members);
-	},
-	async listMembers(id = "ds-bot") {
-		ensureBooted$1();
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		const [config, rawMembers, metas, mesh] = await Promise.all([
-			loadStoredConfig(id),
-			readChatKnownMembers(id),
-			listChatRoomMetas(id),
-			resolveMeshBot()
-		]);
-		const groupNames = /* @__PURE__ */ new Map();
-		for (const group of config.groups) if (group.name?.trim()) groupNames.set(group.chatId, group.name.trim());
-		const liveRoomNames = /* @__PURE__ */ new Map();
-		if (mesh.dsBotAvailable && mesh.appId) for (const room of listMeshRooms(mesh.appId)) liveRoomNames.set(room.chatId, room.name);
-		const metaTitles = /* @__PURE__ */ new Map();
-		for (const meta of metas) if (meta.title?.trim()) metaTitles.set(meta.chatId, meta.title.trim());
-		return {
-			channelId: id,
-			members: rawMembers.filter((item) => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)).map((item) => {
-				const chatTitle = pickBestRoomTitle({
-					overrideName: groupNames.get(item.chatId),
-					platformName: item.scope === "group" ? liveRoomNames.get(item.chatId) : void 0,
-					metaTitle: metaTitles.get(item.chatId),
-					threadTitle: item.chatTitle
-				}) || void 0;
-				const boundAccount = resolveBoundAccount(config, item.senderId);
-				return {
-					...item,
-					...chatTitle ? { chatTitle } : {},
-					...boundAccount ? { boundAccount } : {}
-				};
-			})
-		};
-	},
-	async listRoomsOverview(id = "ds-bot", query) {
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		const { overview, rooms } = await buildRoomsOverviewInternal(id);
-		const scopeFilter = query?.scope ?? "all";
-		const needle = query?.query?.trim().toLowerCase();
-		const filtered = rooms.filter((room) => {
-			if (scopeFilter !== "all" && room.scope !== scopeFilter) return false;
-			if (needle) {
-				const hitTitle = room.title.toLowerCase().includes(needle);
-				const hitId = room.chatId.toLowerCase().includes(needle);
-				const hitPreview = room.lastMessagePreview?.toLowerCase().includes(needle) ?? false;
-				if (!hitTitle && !hitId && !hitPreview) return false;
-			}
-			return true;
-		});
-		return {
-			channels: [overview],
-			rooms: filtered
-		};
-	},
-	async getRoomDetail(id, chatId, query) {
-		ensureBooted$1();
-		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
-		const targetChatId = chatId.trim();
-		if (!targetChatId) throw new TypeError("invalid_chat_id");
-		const [{ overview, config, rooms, liveRoomNames }, archived, dismissedRanges, roomMeta] = await Promise.all([
-			buildRoomsOverviewInternal(id),
-			readChatArchive(id, targetChatId),
-			readDismissedRanges(id, targetChatId),
-			readChatRoomMeta(id, targetChatId)
-		]);
-		const policy = resolveGroupPolicy(config, targetChatId);
-		const groupOverride = config.groups.find((group) => group.chatId === targetChatId);
-		const existingRoom = rooms.find((item) => item.chatId === targetChatId);
-		const parsed = parseDsBotChatId(targetChatId);
-		const scope = existingRoom?.scope ?? parsed?.scope ?? roomMeta?.scope ?? "group";
-		const listened = scope === "group" ? isGroupListened(config, targetChatId) : true;
-		const room = existingRoom ?? {
-			channelId: id,
-			chatId: targetChatId,
-			scope,
-			title: pickBestRoomTitle({
-				overrideName: groupOverride?.name,
-				platformName: scope === "group" ? liveRoomNames.get(targetChatId) : void 0,
-				metaTitle: roomMeta?.title
-			}) || targetChatId,
-			configured: Boolean(groupOverride),
-			listened,
-			passiveGroupEnabled: false,
-			passiveTicketPolicy: policy.passiveTicketPolicy,
-			...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
-			archivedCount: archived.length,
-			...roomMeta?.lastMessageAt ? { lastMessageAt: roomMeta.lastMessageAt } : {},
-			...roomMeta?.lastMessagePreview ? { lastMessagePreview: sanitizeChatText(roomMeta.lastMessagePreview) } : {},
-			...roomMeta?.lastSenderName ? { lastSenderName: roomMeta.lastSenderName } : {},
-			live: {
-				phase: !overview.enabled || !listened ? "disabled" : "idle",
-				bufferedCount: 0,
-				readinessReason: "empty",
-				nextEvaluateAt: null,
-				cooldownUntil: null
-			}
-		};
-		const dismissedByIndex = mapDismissedIndices(archived, dismissedRanges);
-		let dismissedCount = 0;
-		const allMessages = archived.map((msg, index) => {
-			const dismissed = dismissedByIndex.get(index);
-			const isDirect = Boolean(msg.mentionedBot || msg.scope === "direct" || scope === "direct");
-			let status;
-			if (msg.isBot) status = "bot";
-			else if (isDirect) status = "direct";
-			else if (msg.triggerId) status = "followed";
-			else if (dismissed) status = "dismissed";
-			else status = "archived";
-			if (status === "dismissed") dismissedCount += 1;
-			const resolvedTriggerId = msg.triggerId;
-			const resolvedThreadId = msg.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
-			return {
-				messageId: msg.messageId,
-				senderId: msg.senderId,
-				senderName: msg.senderName || msg.senderId,
-				isBot: Boolean(msg.isBot),
-				text: msg.text,
-				createdAt: msg.createdAt,
-				status,
-				...msg.kind ? { kind: msg.kind } : {},
-				...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
-				...msg.attachments?.length ? { attachments: msg.attachments } : {},
-				...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
-				...msg.rootId ? { rootId: msg.rootId } : {},
-				...dismissed ? { dismissedReason: dismissed.reason } : {},
-				...resolvedTriggerId ? { triggerId: resolvedTriggerId } : {},
-				...resolvedThreadId ? { threadId: resolvedThreadId } : {}
-			};
-		});
-		const includeDismissed = query?.includeDismissed !== false;
-		const statusFilter = query?.status ?? "all";
-		const needle = query?.query?.trim().toLowerCase();
-		const messages = allMessages.filter((msg) => {
-			if (!includeDismissed && msg.status === "dismissed" && statusFilter !== "dismissed") return false;
-			if (statusFilter !== "all" && msg.status !== statusFilter) return false;
-			if (needle) {
-				const hitText = msg.text.toLowerCase().includes(needle);
-				const hitSender = msg.senderName.toLowerCase().includes(needle) || msg.senderId.toLowerCase().includes(needle);
-				const hitReason = msg.dismissedReason?.toLowerCase().includes(needle) ?? false;
-				if (!hitText && !hitSender && !hitReason) return false;
-			}
-			return true;
-		});
-		const emptyCriteria = {
-			instructions: "",
-			focusTopics: [],
-			ignoreTopics: []
-		};
-		return {
-			room,
-			channel: overview,
-			policy: {
-				directEnabled: policy.directEnabled,
-				passiveGroupEnabled: false,
-				passiveIntervalSeconds: 0,
-				passiveMessageCount: 0,
-				passiveTicketPolicy: policy.passiveTicketPolicy,
-				...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
-				observer: {
-					enabled: false,
-					quietSeconds: policy.observer.quietSeconds,
-					forceMessageCount: policy.observer.forceMessageCount,
-					forceWaitSeconds: policy.observer.forceWaitSeconds,
-					cooldownSeconds: policy.observer.cooldownSeconds,
-					hourlyBudget: policy.observer.hourlyBudget
-				}
-			},
-			rules: {
-				channelCriteria: emptyCriteria,
-				groupCriteria: {},
-				effectiveCriteria: emptyCriteria,
-				inheritedFocusTopics: [],
-				ownFocusTopics: [],
-				inheritedIgnoreTopics: [],
-				ownIgnoreTopics: [],
-				changes: []
-			},
-			totalMessages: allMessages.length,
-			dismissedCount,
-			messages,
-			runs: []
-		};
-	},
-	async roomContext(chatId, defaultProjectId) {
-		return meshRoomContext(chatId, defaultProjectId ?? resolveGroupPolicy(await loadStoredConfig("ds-bot"), chatId).defaultProjectId);
-	},
-	readGroupHistory(roomId, botId) {
-		return readDsBotGroupHistory(roomId, botId);
-	},
-	parseChatId(chatId) {
-		return parseDsBotChatId(chatId);
-	},
-	isDirectBotDelegation(thread) {
-		return isDirectBotDelegation(thread);
-	}
-});
 // src/service/project.ts
 let syncing;
 let controller$1 = new AbortController();
-let stopped$2 = false;
+let stopped$3 = false;
 const factsCache = /* @__PURE__ */ new Map();
 const FACTS_TTL_MS = 3e4;
 const COLLECTION_STATE = "collection_status";
@@ -23899,10 +21082,10 @@ const project = defineService({
 	start() {
 		if (syncing) throw new Error("project_busy");
 		controller$1 = new AbortController();
-		stopped$2 = false;
+		stopped$3 = false;
 		factsCache.clear();
 		return async () => {
-			stopped$2 = true;
+			stopped$3 = true;
 			factsCache.clear();
 			controller$1.abort(/* @__PURE__ */ new Error("project_stopped"));
 			await Promise.allSettled(syncing ? [syncing] : []);
@@ -23967,7 +21150,7 @@ const project = defineService({
 		return db.project.remove(id);
 	},
 	async addRepository(remoteUrl, name, signal) {
-		if (stopped$2) throw new Error("project_stopped");
+		if (stopped$3) throw new Error("project_stopped");
 		const combined = signal ? AbortSignal.any([controller$1.signal, signal]) : controller$1.signal;
 		const result = await repository.cloneRemote({
 			url: remoteUrl,
@@ -23979,7 +21162,7 @@ const project = defineService({
 		};
 	},
 	sync() {
-		if (stopped$2) return Promise.reject(/* @__PURE__ */ new Error("project_stopped"));
+		if (stopped$3) return Promise.reject(/* @__PURE__ */ new Error("project_stopped"));
 		return queueSync();
 	}
 });
@@ -24048,7 +21231,7 @@ async function registerMeshWorkspaces(directories, registry, gitlabHost) {
 		if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some((item) => samePath$1(item.path, directory))) continue;
 		try {
 			const facts = await repositoryFacts(directory, gitlabHost);
-			if (facts && !facts.isWorktree && samePath$1(facts.directory, directory) && !stopped$2) await registry.create(facts.directory, basename(facts.directory));
+			if (facts && !facts.isWorktree && samePath$1(facts.directory, directory) && !stopped$3) await registry.create(facts.directory, basename(facts.directory));
 		} catch (error) {
 			console.warn("[supermesh:ds-bot] 群工作区同步失败", error instanceof Error && "code" in error ? error.code : "workspace_unavailable");
 		}
@@ -25856,10 +23039,10 @@ const authentications = /* @__PURE__ */ new Map();
 const activeAuths = /* @__PURE__ */ new Map();
 const AUTH_LIFETIME_MS = 6e5;
 let writing$1 = Promise.resolve();
-let booted = false;
-function ensureBooted() {
-	if (booted) return;
-	booted = true;
+let booted$1 = false;
+function ensureBooted$1() {
+	if (booted$1) return;
+	booted$1 = true;
 	if (!getGitProvider(githubProvider.id)) registerGitProvider(githubProvider);
 	if (!getGitProvider(gitlabProvider.id)) registerGitProvider(gitlabProvider);
 	if (!channels.has("github")) channels.set("github", github);
@@ -25871,13 +23054,13 @@ function serialize(action) {
 	return operation;
 }
 function requireProvider(id) {
-	ensureBooted();
+	ensureBooted$1();
 	const provider = getGitProvider(id);
 	if (!provider) throw new TypeError("channel_unsupported");
 	return provider;
 }
 function getOrCreateChannel(id) {
-	ensureBooted();
+	ensureBooted$1();
 	const existing = channels.get(id);
 	if (existing) return existing;
 	const created = createGitChannel(requireProvider(id));
@@ -25926,14 +23109,14 @@ const git$1 = defineService({
 		return getOrCreateChannel(id);
 	},
 	listChannels() {
-		ensureBooted();
+		ensureBooted$1();
 		return listGitProviders().map((provider) => getOrCreateChannel(provider.id));
 	},
 	isGitChannel(id) {
 		return isGitChannelId(id);
 	},
 	async resolveForRemote(url, host) {
-		ensureBooted();
+		ensureBooted$1();
 		const resolved = await resolveGitProviderForRemote(url, host);
 		if (!resolved) return null;
 		return {
@@ -25942,7 +23125,7 @@ const git$1 = defineService({
 		};
 	},
 	async resolveForResource(value, host) {
-		ensureBooted();
+		ensureBooted$1();
 		const resolved = await resolveGitProviderForResource(value, host);
 		if (!resolved) return null;
 		return {
@@ -27453,888 +24636,3842 @@ registerGitProvider(githubProvider);
 registerGitProvider(gitlabProvider);
 const github = createGitChannel(githubProvider);
 const gitlab = createGitChannel(gitlabProvider);
-// src/service/courier.ts
-/** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
-const POLL_HORIZON_MS = 12096e5;
-const orchestratorDeliveryKey = "main";
-/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS = ["done"];
-/** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
-const publishing = /* @__PURE__ */ new Map();
-const courier = defineService({
-	async state(channel, scope, name) {
-		const row = await db.sourceState.find(channel, `${scope}:${name}`);
-		return row ? JSON.parse(row.value) : void 0;
-	},
-	async record(channel, scope, name, value) {
-		await db.sourceState.set(channel, `${scope}:${name}`, JSON.stringify(value), now());
-	},
-	async pages(fetchPage) {
-		const rows = [];
-		let etag = null;
-		for (let page = 1;; page++) {
-			const value = await fetchPage(page);
-			if (page === 1) {
-				if (value.notModified) return {
-					rows: [],
-					notModified: true,
-					etag: value.etag ?? null
-				};
-				etag = value.etag ?? null;
-			}
-			rows.push(...value.rows);
-			if (value.rows.length < 100) return {
-				rows,
-				notModified: false,
-				etag
-			};
-		}
-	},
-	page(items, offset, limit) {
-		if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ChannelError("invalid_pagination");
-		return {
-			items: items.slice(offset, offset + limit),
-			next_offset: offset + limit < items.length ? offset + limit : null
+// src/service/ask-wait.ts
+const waitersByAskId = /* @__PURE__ */ new Map();
+const waitersByScope = /* @__PURE__ */ new Map();
+const waitersBySession = /* @__PURE__ */ new Map();
+const resolvedInProcess = /* @__PURE__ */ new Set();
+function addToIndex(map, key, waiter) {
+	let set = map.get(key);
+	if (!set) {
+		set = /* @__PURE__ */ new Set();
+		map.set(key, set);
+	}
+	set.add(waiter);
+}
+function removeFromIndex(map, key, waiter) {
+	const set = map.get(key);
+	if (!set) return;
+	set.delete(waiter);
+	if (set.size === 0) map.delete(key);
+}
+function unregister(waiter) {
+	removeFromIndex(waitersByAskId, waiter.askId, waiter);
+	removeFromIndex(waitersByScope, waiter.scopeKey, waiter);
+	removeFromIndex(waitersBySession, waiter.sessionId, waiter);
+}
+function settle(waiter, outcome) {
+	if (waiter.settled) return;
+	waiter.settled = true;
+	unregister(waiter);
+	waiter.resolve(outcome);
+}
+function askScopeKeyOf(input) {
+	if (input.role === "worker") return `worker:${input.workerId ?? input.sessionId ?? ""}`;
+	if (input.role === "manager") return `manager:${input.projectId ?? input.sessionId ?? ""}`;
+	if (input.role === "reception") return `reception:${input.mainAgentId || "default"}`;
+	return `orchestrator:${input.mainAgentId || "default"}`;
+}
+const askWait = defineService({
+	async wait(params) {
+		const existing = await db.inbox.findById(params.askId);
+		if (!existing) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "closed",
+			detail: "ask_not_found"
 		};
-	},
-	async stream(input) {
-		const cursor = await courier.state(input.channel, input.scope, `cursor:${input.name}`) ?? input.initial;
-		const startedAt = now();
-		const value = await input.read(cursor);
-		if (value.notModified) return;
-		const revisions = [];
-		let firstError;
-		for (const row of value.rows) {
-			input.signal?.throwIfAborted();
-			try {
-				await input.accept(row);
-			} catch (error) {
-				if (input.signal?.aborted) throw error;
-				firstError ??= error;
-			}
-			revisions.push(digest(row));
-		}
-		if (firstError) throw firstError;
-		const signature = digest(revisions.sort());
-		const next = {
-			...input.advance(cursor, value.rows, startedAt),
-			signature,
-			through: startedAt
+		if (existing.status === "cancelled") return {
+			status: "dismissed",
+			askId: params.askId,
+			reason: existing.answer?.trim() || "提问已关闭/忽略"
 		};
-		if (value.etag !== void 0) next.etag = value.etag;
-		await courier.record(input.channel, input.scope, `cursor:${input.name}`, next);
-	},
-	/**
-	* 触发邮件的收件人：有票跟着就投给票所在项目；没有票时按话题分诊结论投给主编排或项目。
-	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
-	*/
-	route(thread, ticket) {
-		if (ticket) {
-			const owner = ticket.mainAgentId ?? thread.mainAgentId;
+		if (existing.answer?.trim()) {
+			resolvedInProcess.add(params.askId);
 			return {
-				...ticketTarget(ticket),
-				...owner ? { mainAgentId: owner } : {}
+				status: "answered",
+				askId: params.askId,
+				answer: existing.answer.trim()
 			};
 		}
-		const claimed = thread.triage === "claimed" ? thread.projectId : null;
-		return {
-			key: claimed ?? orchestratorDeliveryKey,
-			type: claimed ? "manager" : "orchestrator",
-			...thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {},
-			projectId: thread.projectId,
-			ticketId: null
+		if (!isOpenAsk(existing)) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "closed",
+			detail: `status=${existing.status}`
 		};
+		if (params.signal?.aborted) return {
+			status: "interrupted",
+			askId: params.askId,
+			reason: "aborted"
+		};
+		return new Promise((resolve) => {
+			const waiter = {
+				askId: params.askId,
+				sessionId: params.sessionId,
+				scopeKey: params.scopeKey,
+				resolve,
+				settled: false
+			};
+			addToIndex(waitersByAskId, waiter.askId, waiter);
+			addToIndex(waitersByScope, waiter.scopeKey, waiter);
+			addToIndex(waitersBySession, waiter.sessionId, waiter);
+			let timer;
+			let keepAlive;
+			const clearTimers = () => {
+				if (timer) {
+					clearTimeout(timer);
+					timer = void 0;
+				}
+				if (keepAlive) {
+					clearInterval(keepAlive);
+					keepAlive = void 0;
+				}
+			};
+			const onAbort = () => {
+				clearTimers();
+				settle(waiter, {
+					status: "interrupted",
+					askId: params.askId,
+					reason: "aborted"
+				});
+			};
+			const cleanup = () => {
+				clearTimers();
+				params.signal?.removeEventListener("abort", onAbort);
+			};
+			const wrappedResolve = waiter.resolve;
+			waiter.resolve = (outcome) => {
+				cleanup();
+				wrappedResolve(outcome);
+			};
+			if (params.signal) params.signal.addEventListener("abort", onAbort, { once: true });
+			if (params.timeoutMs && params.timeoutMs > 0) timer = setTimeout(() => {
+				settle(waiter, {
+					status: "interrupted",
+					askId: params.askId,
+					reason: "aborted",
+					detail: "timeout"
+				});
+			}, params.timeoutMs);
+			else keepAlive = setInterval(() => void 0, 6e4);
+		});
 	},
-	/**
-	* 一条触发在订阅里该投给谁。
-	*
-	* 人叫停的票保留订阅，但那条线已经停了：既不投递，也不借订阅把票拉回来。
-	* 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
-	* 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
-	*
-	* 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
-	* 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
-	*/
-	recipients(input) {
-		const revive = [];
-		const follow = [];
-		const followers = input.tickets.filter((ticket) => ticket.status !== "cancelled");
-		const current = followers.at(-1);
-		const working = followers.some((ticket) => !FINISHED_TICKET_STATUS.includes(ticket.status));
-		for (const ticket of followers) {
-			const target = courier.route(input.thread, ticket);
-			if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-				if (!working && (input.revive ?? input.fresh) && input.mentioned && ticket.id === current?.id) revive.push({
-					ticket,
-					target
+	resolveAnswered(askId, answer) {
+		const set = waitersByAskId.get(askId);
+		if (!set || set.size === 0) return false;
+		resolvedInProcess.add(askId);
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "answered",
+			askId,
+			answer
+		});
+		return true;
+	},
+	markResolvedInProcess(askId) {
+		resolvedInProcess.add(askId);
+	},
+	wasResolvedInProcess(askId) {
+		return resolvedInProcess.has(askId);
+	},
+	resolveDismissed(askId, reason = "提问已关闭/忽略") {
+		const set = waitersByAskId.get(askId);
+		if (!set || set.size === 0) return false;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "dismissed",
+			askId,
+			reason
+		});
+		return true;
+	},
+	interruptScope(scopeKey, detail) {
+		const set = waitersByScope.get(scopeKey);
+		if (!set || set.size === 0) return 0;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "new_incoming_message",
+			detail
+		});
+		return list.length;
+	},
+	interruptSession(sessionId, detail) {
+		const set = waitersBySession.get(sessionId);
+		if (!set || set.size === 0) return 0;
+		const list = [...set];
+		for (const waiter of list) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "new_incoming_message",
+			detail
+		});
+		return list.length;
+	},
+	isSessionWaiting(sessionId) {
+		const set = waitersBySession.get(sessionId);
+		return Boolean(set && set.size > 0);
+	},
+	hasWaiterForAsk(askId) {
+		const set = waitersByAskId.get(askId);
+		return Boolean(set && set.size > 0);
+	},
+	interruptAll(detail = "shutdown") {
+		const all = [...waitersByAskId.values()].flatMap((set) => [...set]);
+		for (const waiter of all) settle(waiter, {
+			status: "interrupted",
+			askId: waiter.askId,
+			reason: "aborted",
+			detail
+		});
+	}
+});
+// src/service/chat-environment.ts
+const CHAT_ORDER = [
+	"ds-bot",
+	"qq",
+	"feishu",
+	"wechat"
+];
+const sessionStates = /* @__PURE__ */ new Map();
+const workerContexts = /* @__PURE__ */ new Map();
+let fullEnvironment;
+let fullSignature = "";
+let revision = 0;
+let refreshing;
+function groupKey(channelId, chatId) {
+	return `${channelId}:${chatId}`;
+}
+function targetHandle(channelId, type, id) {
+	return `tgt_${type}_${createHash("sha256").update(`${channelId}:${type}:${id}`).digest("hex").slice(0, 12)}`;
+}
+function makeTarget(channelId, type, id, name, unavailable = false) {
+	return {
+		target: targetHandle(channelId, type, id),
+		channelId,
+		targetType: type,
+		targetId: id,
+		name,
+		...unavailable ? { unavailable: true } : {}
+	};
+}
+function identityKey(identity) {
+	return [
+		identity.role,
+		identity.mainAgentId ?? "",
+		identity.projectId ?? "",
+		identity.ticketId ?? ""
+	].join(":");
+}
+async function readChatConfig(id) {
+	if (isBotChannelId(id)) return bot.loadConfig(id).catch(() => sanitizeDsBotConfig(normalizeChatConfig(null)));
+	return chat.loadConfig(id).catch(() => normalizeChatConfig(null));
+}
+function isGeneratedGroupTitle(channelId, value) {
+	if (!value) return false;
+	const trimmed = value.trim();
+	const label = formatChannelName(channelId);
+	return !trimmed || trimmed === label || new RegExp(`^(?:${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})群聊(?:[：:]|$)`).test(trimmed);
+}
+function groupName(value, channelId) {
+	if (!value) return;
+	const clean = sanitizeChatTitle(value);
+	if (!clean || isGeneratedGroupTitle(channelId, clean)) return;
+	return clean;
+}
+function botLabel(bot) {
+	const tags = [
+		bot.main ? "main" : void 0,
+		bot.self ? "self" : void 0,
+		bot.role && bot.role !== "main" ? bot.role : void 0
+	].filter((tag) => Boolean(tag));
+	return `${bot.name}${tags.length ? ` (${tags.join(", ")})` : ""}`;
+}
+function describeBot(bot) {
+	return `${botLabel(bot)} target: ${bot.target}`;
+}
+async function buildFullEnvironment() {
+	const [rows, projects, mesh] = await Promise.all([
+		db.channel.listAll(),
+		db.project.listEnabled(),
+		bot.meshBot()
+	]);
+	const repositories = await db.repository.listByProjectIds(projects.map((project) => project.id));
+	const channelIds = [.../* @__PURE__ */ new Set([
+		...CHAT_ORDER,
+		...listBotChannelIds(),
+		...listChatChannelIds()
+	])];
+	const channels = [];
+	const threadsByChannel = /* @__PURE__ */ new Map();
+	const configs = /* @__PURE__ */ new Map();
+	await Promise.all(channelIds.map(async (id) => {
+		const [threads, config] = await Promise.all([db.thread.listByChannel(id), readChatConfig(id)]);
+		threadsByChannel.set(id, threads);
+		configs.set(id, config);
+	}));
+	for (const id of channelIds) {
+		const row = rows.find((item) => item.id === id);
+		const config = configs.get(id);
+		const threads = threadsByChannel.get(id) ?? [];
+		const isBot = isBotChannelId(id);
+		const privateOnly = isChatChannelId(id) && chat.isPrivateChannel(id);
+		const enabled = Boolean(row?.enabled) && (!isBot || mesh.configured);
+		const channel = {
+			id,
+			name: row?.name ?? formatChannelName(id),
+			enabled,
+			privateOnly
+		};
+		if (isBot) {
+			if (!enabled) channel.dsBot = {
+				self: null,
+				admin: null,
+				bots: /* @__PURE__ */ new Map(),
+				groups: /* @__PURE__ */ new Map()
+			};
+			else {
+				const botId = mesh.appId || (!mesh.configured ? bot.listBots()[0]?.botId : void 0);
+				const directory = botId ? bot.readDirectory(botId) : void 0;
+				if (!directory) channel.dsBot = {
+					self: null,
+					admin: null,
+					bots: null,
+					groups: null,
+					unavailable: true
+				};
+				else {
+					const bots = /* @__PURE__ */ new Map();
+					for (const entry of directory.bots) bots.set(entry.id, {
+						...makeTarget(id, "bot", entry.id, entry.name),
+						targetType: "bot",
+						id: entry.id,
+						name: entry.name,
+						...entry.role ? { role: entry.role } : {},
+						self: entry.self,
+						main: entry.main,
+						memberGroupKeys: /* @__PURE__ */ new Set()
+					});
+					const groups = /* @__PURE__ */ new Map();
+					for (const group of directory.groups) {
+						const key = groupKey(id, group.chatId);
+						const target = makeTarget(id, "group", group.chatId, group.name);
+						const members = group.members.map((member) => ({
+							id: member.id,
+							name: member.name,
+							...member.role ? { role: member.role } : {},
+							self: member.self,
+							admin: member.admin
+						}));
+						for (const member of members) bots.get(member.id)?.memberGroupKeys.add(key);
+						groups.set(key, {
+							...target,
+							targetType: "group",
+							chatId: group.chatId,
+							roomId: group.roomId,
+							...group.adminId !== void 0 ? { adminId: group.adminId } : {},
+							...group.adminName !== void 0 ? { adminName: group.adminName } : {},
+							members,
+							rosterComplete: group.rosterComplete,
+							key,
+							projectIds: /* @__PURE__ */ new Set(),
+							threadIds: /* @__PURE__ */ new Set(),
+							directories: group.directories
+						});
+					}
+					channel.dsBot = {
+						self: directory.self.name,
+						admin: directory.adminName ?? null,
+						bots,
+						groups
+					};
+				}
+			}
+		} else {
+			const groups = /* @__PURE__ */ new Map();
+			if (!privateOnly) {
+				const names = /* @__PURE__ */ new Map();
+				const defaults = /* @__PURE__ */ new Map();
+				for (const group of config.groups) {
+					const chatId = group.chatId.trim();
+					if (!chatId) continue;
+					names.set(chatId, groupName(group.name, id));
+					if (group.defaultProjectId) defaults.set(chatId, group.defaultProjectId);
+				}
+				for (const meta of await listChatRoomMetas(id)) {
+					if (meta.scope !== "group") continue;
+					const clean = groupName(meta.title, id);
+					if (clean && !names.get(meta.chatId)) names.set(meta.chatId, clean);
+					else if (!names.has(meta.chatId)) names.set(meta.chatId, void 0);
+				}
+				for (const thread of threads) {
+					if (thread.kind !== "chat") continue;
+					const { scope, chatId } = extractChatScopeAndId(id, thread.refId);
+					if (scope !== "group") continue;
+					const clean = groupName(thread.title, id);
+					if (clean && !names.get(chatId)) names.set(chatId, clean);
+					else if (!names.has(chatId)) names.set(chatId, void 0);
+				}
+				for (const [chatId, name] of names) {
+					const key = groupKey(id, chatId);
+					const unavailable = !name;
+					groups.set(key, {
+						...makeTarget(id, "group", chatId, name ?? "unavailable", unavailable),
+						targetType: "group",
+						chatId,
+						name: name ?? "unavailable",
+						...unavailable ? { unavailable: true } : {},
+						key,
+						projectIds: /* @__PURE__ */ new Set(),
+						threadIds: /* @__PURE__ */ new Set(),
+						directories: [],
+						...defaults.has(chatId) ? { defaultProjectId: defaults.get(chatId) } : {},
+						members: null
+					});
+				}
+			}
+			channel.groups = groups;
+		}
+		channels.push(channel);
+	}
+	const allChatThreads = channels.flatMap((channel) => (threadsByChannel.get(channel.id) ?? []).filter((thread) => thread.kind === "chat"));
+	const linksByThread = /* @__PURE__ */ new Map();
+	await Promise.all(allChatThreads.map(async (thread) => {
+		linksByThread.set(thread.id, await db.ticketThread.listByThread(thread.id));
+	}));
+	const ticketIds = [...new Set([...linksByThread.values()].flat().map((link) => link.ticketId))];
+	const ticketRows = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
+	const ticketProject = /* @__PURE__ */ new Map();
+	for (const ticket of ticketRows) if (ticket) ticketProject.set(ticket.id, ticket.projectId);
+	for (const channel of channels) {
+		const groups = channel.dsBot?.groups ?? channel.groups;
+		if (!groups) continue;
+		const config = configs.get(channel.id);
+		for (const group of groups.values()) {
+			if (group.defaultProjectId) group.projectIds.add(group.defaultProjectId);
+			if (isBotChannelId(channel.id) && group.directories.length) {
+				for (const repo of repositories) if (repo.enabled && isAbsolute(repo.directory) && group.directories.some((dir) => isAbsolute(dir) && relative(dir, repo.directory) === "")) group.projectIds.add(repo.projectId);
+			}
+			for (const thread of allChatThreads) {
+				if (thread.channelId !== channel.id) continue;
+				const { scope, chatId } = isBotChannelId(channel.id) ? extractBotScopeAndId(channel.id, thread.refId) : extractChatScopeAndId(channel.id, thread.refId);
+				if (scope !== "group" || chatId !== group.chatId) continue;
+				group.threadIds.add(thread.id);
+				if (thread.projectId) group.projectIds.add(thread.projectId);
+				for (const link of linksByThread.get(thread.id) ?? []) {
+					const projectId = ticketProject.get(link.ticketId);
+					if (projectId) group.projectIds.add(projectId);
+				}
+			}
+			const override = config.groups.find((item) => item.chatId === group.chatId);
+			if (override?.defaultProjectId) group.projectIds.add(override.defaultProjectId);
+		}
+	}
+	return { channels };
+}
+function fullSignatureOf(environment) {
+	return JSON.stringify(environment.channels.map((channel) => ({
+		id: channel.id,
+		name: channel.name,
+		enabled: channel.enabled,
+		privateOnly: channel.privateOnly,
+		dsBot: channel.dsBot && {
+			self: channel.dsBot.self,
+			admin: channel.dsBot.admin,
+			unavailable: channel.dsBot.unavailable ?? false,
+			bots: channel.dsBot.bots && [...channel.dsBot.bots.values()].map((bot) => [
+				bot.id,
+				bot.name,
+				bot.role ?? "",
+				bot.self,
+				bot.main,
+				bot.target
+			]),
+			groups: channel.dsBot.groups && [...channel.dsBot.groups.values()].map((group) => [
+				group.key,
+				group.name,
+				group.target,
+				group.unavailable ?? false,
+				group.adminId ?? "",
+				group.adminName ?? "",
+				group.rosterComplete ?? true,
+				(group.members ?? []).map((member) => [
+					member.id,
+					member.name,
+					member.role ?? "",
+					member.self,
+					member.admin
+				]),
+				[...group.projectIds].sort(),
+				[...group.threadIds].sort(),
+				group.defaultProjectId ?? ""
+			])
+		},
+		groups: channel.groups && [...channel.groups.values()].map((group) => [
+			group.key,
+			group.name,
+			group.target,
+			group.unavailable ?? false,
+			[...group.projectIds].sort(),
+			[...group.threadIds].sort(),
+			group.defaultProjectId ?? ""
+		])
+	})));
+}
+async function refreshFull() {
+	if (refreshing) return refreshing;
+	refreshing = (async () => {
+		const next = await buildFullEnvironment();
+		const signature = fullSignatureOf(next);
+		if (!fullEnvironment) {
+			fullEnvironment = next;
+			fullSignature = signature;
+			revision = Math.max(revision, 1);
+		} else if (signature !== fullSignature) {
+			fullEnvironment = next;
+			fullSignature = signature;
+			revision++;
+		}
+		return fullEnvironment;
+	})().finally(() => {
+		refreshing = void 0;
+	});
+	return refreshing;
+}
+function bumpRevision() {
+	revision++;
+	return revision;
+}
+async function visibilityScope(identity) {
+	if (identity.role === "orchestrator" || identity.role === "reception") return {};
+	if (identity.role === "manager") return identity.projectId ? { projects: /* @__PURE__ */ new Set([identity.projectId]) } : { projects: /* @__PURE__ */ new Set() };
+	if (identity.role === "worker") return identity.ticketId ? { threads: new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map((link) => link.threadId)) } : { threads: /* @__PURE__ */ new Set() };
+	return {
+		projects: /* @__PURE__ */ new Set(),
+		threads: /* @__PURE__ */ new Set()
+	};
+}
+function visibleGroup(group, identity, scope) {
+	if (identity.role === "orchestrator" || identity.role === "reception") return true;
+	if (scope.threads) return [...group.threadIds].some((threadId) => scope.threads.has(threadId));
+	if (scope.projects) return [...group.projectIds].some((projectId) => scope.projects.has(projectId));
+	return false;
+}
+async function visibleEnvironment(full, identity, currentRevision) {
+	const scope = await visibilityScope(identity);
+	const channels = [];
+	const targets = [];
+	for (const channel of full.channels) {
+		if (!channel.enabled) {
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: false,
+				...channel.privateOnly ? { privateOnly: true } : {}
+			});
+			continue;
+		}
+		if (channel.dsBot) {
+			if (!channel.dsBot.bots || !channel.dsBot.groups) {
+				channels.push({
+					id: channel.id,
+					name: channel.name,
+					enabled: true,
+					dsBot: {
+						self: channel.dsBot.self,
+						admin: channel.dsBot.admin,
+						bots: null,
+						groups: null,
+						unavailable: true
+					}
 				});
 				continue;
 			}
-			follow.push({
-				ticket,
-				target
-			});
-		}
-		if (followers.length) return {
-			revive,
-			follow,
-			fallback: null
-		};
-		const ignored = input.thread.triage === "ignored" && !input.mentioned;
-		return {
-			revive,
-			follow,
-			fallback: input.fresh && input.human && !ignored ? {
-				key: orchestratorDeliveryKey,
-				type: "orchestrator",
-				...input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {},
-				projectId: input.thread.projectId,
-				ticketId: null
-			} : null
-		};
-	},
-	async ingest(port, thread, row, kind, baseline, sourceKind) {
-		const bots = await port.bots();
-		const actorName = port.actor(row);
-		const human = port.human(row, bots);
-		const body = port.body(row);
-		const mentioned = port.mentioned(body, bots);
-		const mentionedOthers = port.mentionedOthers(body, bots);
-		const at = port.at(row, kind);
-		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
-		const previous = await db.trigger.findById(id);
-		const fresh = !previous || previous.mentioned === 0 && mentioned;
-		const outcome = await evaluateTrigger(await db.trigger.ingest({
-			id,
-			channelId: port.channel,
-			threadId: thread.id,
-			kind,
-			actorName,
-			human: Number(human),
-			mentioned: Number(mentioned),
-			text: body,
-			url: port.url(row, sourceKind, thread),
-			at,
-			ref: port.ref(row)
-		}), {
-			thread,
-			human,
-			mentioned,
-			mentionedOthers,
-			text: body,
-			historical: port.createdAt(row) < baseline,
-			fresh,
-			revive: fresh,
-			reopen: false,
-			liveOnly: false
-		});
-		if (outcome.status === "rejected" && mentioned && outcome.reason === admissionReason("not_administrator")) console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
-	},
-	async reevaluate(triggerId) {
-		const trigger = await db.trigger.findById(triggerId);
-		if (!trigger) throw new Error("trigger_not_found");
-		if (!trigger.human) throw new Error("trigger_not_reevaluatable");
-		if (await processing.isPaused()) throw new Error("processing_paused");
-		if ((await db.inbox.listByTriggerIds([trigger.id])).some((row) => row.kind === "trigger" && row.status === "pending" && row.releasedAt === null && !row.id.endsWith(":inbox:main:reassess"))) return {
-			triggerId: trigger.id,
-			queued: false,
-			already: true,
-			outcome: "already"
-		};
-		await db.inbox.cancelReassessment(trigger.id, now());
-		await db.triggerRoute.reset(trigger.id);
-		const outcome = await evaluateTrigger(trigger, {
-			human: Boolean(trigger.human),
-			mentioned: Boolean(trigger.mentioned),
-			mentionedOthers: false,
-			text: trigger.text,
-			historical: false,
-			fresh: true,
-			revive: false,
-			reopen: true,
-			liveOnly: true
-		});
-		return {
-			triggerId: trigger.id,
-			queued: outcome.status === "delivered",
-			already: false,
-			outcome: outcome.status === "delivered" ? "queued" : outcome.status,
-			...outcome.reason ? { reason: outcome.reason } : {},
-			...outcome.created ? { deliveries: outcome.created } : {}
-		};
-	},
-	async resumeDeferred() {
-		if (await processing.isPaused()) return 0;
-		let resumed = 0;
-		for (const triggerId of await db.triggerDisposition.listDeferred()) {
-			if (await processing.isPaused()) break;
-			const trigger = await db.trigger.findById(triggerId);
-			if (!trigger) continue;
-			try {
-				if ((await evaluateTrigger(trigger, {
-					human: Boolean(trigger.human),
-					mentioned: Boolean(trigger.mentioned),
-					mentionedOthers: false,
-					text: trigger.text,
-					historical: false,
-					fresh: true,
-					revive: true,
-					reopen: true,
-					liveOnly: false
-				})).status !== "deferred") resumed++;
-			} catch (error) {
-				console.warn(`[supermesh:evaluation:resume] ${triggerId} -> ${error instanceof Error ? error.message : String(error)}`);
-			}
-		}
-		return resumed;
-	},
-	async answers(port, thread, row, environment, sourceKind) {
-		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
-		const replies = repositoryReplies(row.body, environment.login);
-		if (!replies.length || !await port.admin(row)) return;
-		if ((await db.trigger.findById(`${thread.id}:${sourceKind}:${identity(row.id)}`))?.text === row.body) return;
-		const at = timestamp(row.created_at ?? row.submitted_at);
-		const scope = await port.scope(thread);
-		const pending = [];
-		for (const ask of await db.inbox.listPendingAsk()) {
-			if (ask.createdAt > at || ask.threadId && ask.threadId !== thread.id) continue;
-			const trigger = ask.triggerId && await db.trigger.findById(ask.triggerId);
-			if (!trigger || trigger.threadId !== thread.id) continue;
-			if ((await courier.state(port.channel, scope, `comment:${ask.id}`))?.providerId !== environment.providerId) continue;
-			if (ask.ticketId) {
-				const ticket = await db.ticket.findById(ask.ticketId);
-				if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
-			}
-			pending.push(ask);
-		}
-		for (const [id, answer] of repositoryAnswers(replies, pending)) await db.inbox.answerByUser(id, answer, now());
-	},
-	async publish(port, inboxId, signal) {
-		if (await processing.isPaused()) return {
-			ok: false,
-			reason: "processing_paused"
-		};
-		const destination = async (row) => {
-			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
-			const trigger = await db.trigger.findById(row.triggerId);
-			const thread = trigger && await db.thread.findById(trigger.threadId);
-			if (!trigger || !thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
-			const target = await port.parse(thread.url);
-			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
-			const project = await projectFor(port, thread, target, ticket?.projectId);
-			if (row.ticketId) {
-				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
-				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
-				if (ticket.paused) throw new ChannelError("human_paused");
-				if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id)) throw new ChannelError("unsubscribed_thread");
-			}
-			return {
-				thread,
-				target,
-				project,
-				trigger
-			};
-		};
-		const deliver = async () => {
-			let row = await db.inbox.findById(inboxId);
-			if (!row) return {
-				ok: false,
-				reason: "unknown_delivery"
-			};
-			if (row.status === "done") return { ok: true };
-			if (row.status === "cancelled") return {
-				ok: false,
-				reason: "delivery_superseded"
-			};
-			let posting = false;
-			try {
-				const { thread, target, project } = await destination(row);
-				const environment = await port.probe(project.id, signal);
-				const scope = port.scope(target);
-				const legacyMarker = `<!-- supermesh:${row.id} -->`;
-				let marker = row.kind === "ask" ? `<!-- supermesh:${digest(row.id)} -->` : legacyMarker;
-				const receipt = await courier.state(port.channel, scope, `comment:${row.id}`);
-				if (receipt) {
-					if (receipt.providerId !== environment.providerId || receipt.marker !== marker && receipt.marker !== legacyMarker) throw new ChannelError("managed_comment_mismatch");
-					await db.inbox.resetDelivery(row.id, now());
-					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
-					return {
-						ok: true,
-						remoteId: receipt.remoteId
-					};
-				}
-				if (row.nextRetryAt && row.nextRetryAt > now()) return {
-					ok: false,
-					reason: "retry_pending"
+			const groups = [];
+			const visibleKeys = /* @__PURE__ */ new Set();
+			for (const group of channel.dsBot.groups.values()) {
+				if (!visibleGroup(group, identity, scope)) continue;
+				visibleKeys.add(group.key);
+				const { members } = group;
+				const visibleMembers = members?.map((member) => ({
+					id: member.id,
+					name: member.name,
+					...member.role ? { role: member.role } : {},
+					self: member.self,
+					admin: member.admin
+				})) ?? null;
+				const visible = {
+					target: group.target,
+					channelId: group.channelId,
+					targetType: "group",
+					targetId: group.targetId,
+					name: group.name,
+					...group.unavailable ? { unavailable: true } : {},
+					chatId: group.chatId,
+					...group.roomId ? { roomId: group.roomId } : {},
+					...group.adminId !== void 0 ? { adminId: group.adminId } : {},
+					...group.adminName !== void 0 ? { adminName: group.adminName } : {},
+					members: visibleMembers,
+					...group.rosterComplete !== void 0 ? { rosterComplete: group.rosterComplete } : {}
 				};
-				for (const previous of await db.inbox.listOutgoing()) {
-					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
-					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(port.channel, scope, `comment:${previous.id}`)) {
-						await courier.blocked(row, "earlier_delivery_pending");
-						return {
-							ok: false,
-							reason: "earlier_delivery_pending"
-						};
-					}
-				}
-				const existing = (await port.comments(target, signal)).filter((comment) => port.authorId(comment) === environment.providerId && (port.body(comment).includes(marker) || port.body(comment).includes(legacyMarker)));
-				if (existing.length > 1) throw new ChannelError("ambiguous_delivery");
-				let remote = existing[0];
-				if (remote && port.body(remote).includes(legacyMarker)) marker = legacyMarker;
-				if (!remote) {
-					if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
-						await db.inbox.markStalled(row.id, "transport_unknown");
-						return {
-							ok: false,
-							reason: "transport_unknown"
-						};
-					}
-					const current = await db.inbox.findById(row.id);
-					if (!current || current.status !== "pending" || current.type !== row.type || current.kind !== row.kind) return {
-						ok: false,
-						reason: "delivery_superseded"
-					};
-					const { trigger } = await destination(current);
-					await db.inbox.markSending(row.id);
-					posting = true;
-					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
-					if (row.replyPurpose === "result" && row.ticketId) {
-						const ticketId = row.ticketId;
-						const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "");
-						if (publicOrigin) {
-							const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`;
-							const extraLines = [];
-							if (!body.includes(resultLink)) extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`);
-							const imageLinks = (await db.ticketMedia.listByTicket(ticketId).catch(() => [])).filter((item) => item.kind === "image").slice(0, 4).map((item) => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`);
-							if (imageLinks.length) extraLines.push(...imageLinks);
-							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
-						}
-					}
-					remote = await port.post(target, `${body}\n\n${marker}`, signal, {
-						triggerId: trigger.id,
-						triggerUrl: trigger.url
-					});
-				}
-				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
-				const result = {
-					remoteId: identity(remote.id),
-					providerId: environment.providerId,
-					marker,
-					url: port.commentUrl(remote, target)
-				};
-				await courier.record(port.channel, scope, `comment:${row.id}`, result);
-				await db.inbox.resetDelivery(row.id, now());
-				if (row.kind === "notice") await db.inbox.markDone(row.id, now());
-				return {
-					ok: true,
-					remoteId: result.remoteId
-				};
-			} catch (error) {
-				const code = courier.failureCode(error);
-				const reason = courier.failure(error, port.detail);
-				if (posting && ![
-					"rate_limited",
-					"forbidden",
-					"not_found",
-					"not_logged_in",
-					"remote_rejected"
-				].includes(code)) await courier.stall(row, reason);
-				else if (![
-					"human_paused",
-					"project_disabled",
-					"channel_disabled",
-					"retry_pending",
-					...port.skipReasons
-				].includes(code)) {
-					row = await db.inbox.findById(row.id);
-					const settings = await setting.load();
-					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
-					if (attempts >= settings.deliveryMaxAttempts) await courier.stall(row, reason);
-					else {
-						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
-						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
-						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
-						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
-					}
-				}
-				if (signal?.aborted) throw error;
-				return {
-					ok: false,
-					reason: posting && code === "interrupted" ? "transport_unknown" : reason
-				};
+				groups.push(visible);
+				targets.push(visible);
 			}
-		};
-		return singlet.immediate(`${port.channel}:exclusive:publish:${inboxId}`, async () => {
-			const row = await db.inbox.findById(inboxId);
-			const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
-			const key = `${port.channel}:${trigger ? trigger.threadId : inboxId}`;
-			const task = (publishing.get(key) ?? Promise.resolve()).then(deliver);
-			const barrier = task.then(() => void 0, () => void 0);
-			publishing.set(key, barrier);
-			try {
-				return await task;
-			} finally {
-				if (publishing.get(key) === barrier) publishing.delete(key);
+			const bots = [];
+			for (const bot of channel.dsBot.bots.values()) {
+				if (!(identity.role === "orchestrator" || identity.role === "reception" || bot.self || [...bot.memberGroupKeys].some((key) => visibleKeys.has(key)))) continue;
+				const copy = {
+					target: bot.target,
+					channelId: bot.channelId,
+					targetType: "bot",
+					targetId: bot.targetId,
+					name: bot.name,
+					...bot.unavailable ? { unavailable: true } : {},
+					id: bot.id,
+					...bot.role ? { role: bot.role } : {},
+					self: bot.self,
+					main: bot.main
+				};
+				bots.push(copy);
+				targets.push(copy);
 			}
-		});
-	},
-	/**
-	* 被同话题更早的在途回复挡住：记一次失败，到上限就 stall 并通知编排。
-	*
-	* 排队保护自己不能静默：排在前面那条一旦永远送不出去，后面的回复必须让编排知道没到，
-	* 否则工具早就回过 queued，人却一直等一条永远不来的消息。
-	*/
-	async blocked(row, reason) {
-		if (row.status !== "pending") return;
-		const settings = await setting.load();
-		const attempts = row.deliveryAttempts + 1;
-		if (attempts >= settings.deliveryMaxAttempts) {
-			await courier.stall(row, reason);
-			return;
-		}
-		const seconds = Math.min(2 ** attempts, settings.deliveryRetryCeilingSeconds);
-		await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1e3).toISOString());
-	},
-	/**
-	* reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
-	*/
-	async stall(row, reason) {
-		await db.inbox.markStalled(row.id, reason);
-		if (row.type !== "user") return;
-		const target = await deliveryTargetSuffix(row);
-		const stallTarget = row.origin === "reception" && !row.projectId ? "reception" : row.projectId ? "manager" : "orchestrator";
-		await db.inbox.enqueue({
-			id: `supermesh:reply-failed:${row.id}`,
-			type: stallTarget,
-			mainAgentId: row.mainAgentId,
-			projectId: row.projectId,
-			origin: "system",
-			kind: "notice",
-			ticketId: row.ticketId,
-			threadId: row.threadId,
-			triggerId: row.triggerId,
-			title: "回复没有送达",
-			message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`
-		}).catch(() => void 0);
-	},
-	async flush(port, signal) {
-		signal?.throwIfAborted();
-		if (await processing.isPaused()) return [];
-		if (!(await db.channel.findById(port.channel))?.enabled) return [];
-		const results = [];
-		for (const row of await db.inbox.listOutgoing()) {
-			signal?.throwIfAborted();
-			if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
-			const trigger = row.triggerId && await db.trigger.findById(row.triggerId);
-			if (trigger && trigger.channelId === port.channel) results.push({
-				id: row.id,
-				...await courier.publish(port, row.id, signal)
-			});
-		}
-		return results;
-	},
-	async harvest(port, signal) {
-		signal?.throwIfAborted();
-		if (!(await db.channel.findById(port.channel))?.enabled) return [];
-		const results = [];
-		for (const project of await db.project.listAll()) {
-			signal?.throwIfAborted();
-			if (!project.enabled || !(await port.scopes(project)).length) continue;
-			const outcome = await courier.collect(port, project.id, void 0, signal);
-			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
-			results.push(outcome);
-		}
-		return results;
-	},
-	async collect(port, projectId, branch, signal) {
-		if (branch) {
-			await port.collectBranch(projectId, branch, signal);
-			return {
-				projectId,
-				ok: true
-			};
-		}
-		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
-			const errors = [];
-			let project;
-			const fail = (error, step) => {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, step));
-			};
-			const attempt = async (step, operation) => {
-				signal?.throwIfAborted();
-				try {
-					await operation();
-				} catch (error) {
-					fail(error, step);
+			const adminNames = [...new Set(groups.flatMap((group) => group.adminName ? [group.adminName] : []))];
+			const admin = identity.role === "orchestrator" || identity.role === "reception" ? channel.dsBot.admin : adminNames.length ? adminNames.join("、") : null;
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: true,
+				dsBot: {
+					self: channel.dsBot.self,
+					admin,
+					bots,
+					groups
 				}
-			};
-			await attempt("probe", async () => {
-				project = await port.project(projectId);
-				const scopes = await port.scopes(project);
-				if (!scopes.length) throw new ChannelError("unknown_repository");
-				for (const requested of scopes) await attempt("probe", async () => {
-					const { scope, environment } = await port.probe(projectId, requested, signal);
-					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
-					await courier.record(port.channel, scope, "baseline", baseline);
-					await attempt("collect", () => port.collect({
-						channel: port.channel,
-						projectId,
-						scope,
-						baseline,
-						environment,
-						attempt,
-						fail
-					}, signal));
-				});
 			});
-			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
-				ok: !errors.length,
-				reasons: [...new Set(errors)],
-				collectedAt: now()
-			});
-			return errors.length ? {
-				projectId,
-				ok: false,
-				reason: [...new Set(errors)].join(",")
-			} : {
-				projectId,
-				ok: true
-			};
-		});
-	},
-	async polled(ticketIds, updatedAt, at = Date.now()) {
-		if (!ticketIds.length) return true;
-		const tickets = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
-		if (tickets.some((ticket) => !!ticket && !["done", "cancelled"].includes(ticket.status))) return true;
-		const times = [updatedAt ?? "", ...tickets.map((ticket) => ticket?.endedAt ?? "")].map((value) => Date.parse(value)).filter(Number.isFinite);
-		return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS;
-	},
-	/** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
-	failureCode(error) {
-		if (error instanceof ChannelError) return error.code;
-		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : "transport_unknown";
-		return "transport_unknown";
-	},
-	failure(error, detail) {
-		if (error instanceof ChannelError) return formatChannelFailure(error);
-		if (error instanceof Error) {
-			if (error.name === "AbortError") return "interrupted";
-			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
-			return message ? `transport_unknown(${message})` : "transport_unknown";
+			continue;
 		}
-		return "transport_unknown";
-	},
-	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
-	reason(error, detail, step) {
-		const code = courier.failure(error, detail);
-		const located = (error instanceof ChannelError ? error.location : void 0) ?? step;
-		return located ? `${code}:${located}` : code;
-	},
-	retryDelay(error, attempts, ceiling) {
-		return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)));
-	}
-});
-/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
-function formatChannelFailure(error) {
-	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
-	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
-	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
-}
-async function evaluateTrigger(trigger, input) {
-	if (await processing.isPaused()) {
-		await triggerRouting.recordDeferred(trigger.id);
-		return {
-			status: "deferred",
-			created: 0
-		};
-	}
-	const thread = input.thread ?? await db.thread.findById(trigger.threadId);
-	if (!thread) return {
-		status: "skipped",
-		reason: "话题不存在",
-		created: 0
-	};
-	if (trigger.kind === "ci") return evaluateCiTrigger(trigger, thread, input);
-	if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId)) return evaluateChatTrigger(trigger, thread, input);
-	return evaluateGitTrigger(trigger, thread, input);
-}
-async function evaluateCiTrigger(trigger, thread, input) {
-	await triggerRouting.recordAdmitted(trigger.id, "检查结果变化，进入关联工单评估", now());
-	const deliveries = [];
-	for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || !triggerRouting.isLiveTicket(ticket)) continue;
-		deliveries.push({
-			target: ticketTarget(ticket),
-			inboxId: `${trigger.id}:ticket:${ticketId}`,
-			origin: "system",
-			kind: "notice",
-			title: trigger.text,
-			message: trigger.text,
-			threadId: thread.id,
-			reason: `发给工单 ${ticketId} 的项目编排`
+		if (channel.privateOnly) {
+			channels.push({
+				id: channel.id,
+				name: channel.name,
+				enabled: true,
+				privateOnly: true
+			});
+			continue;
+		}
+		const groups = channel.groups ? [...channel.groups.values()].filter((group) => visibleGroup(group, identity, scope)).map((group) => ({
+			target: group.target,
+			channelId: group.channelId,
+			targetType: "group",
+			targetId: group.targetId,
+			name: group.name,
+			...group.unavailable ? { unavailable: true } : {},
+			chatId: group.chatId
+		})) : [];
+		channels.push({
+			id: channel.id,
+			name: channel.name,
+			enabled: true,
+			groups
 		});
-	}
-	if (!deliveries.length) {
-		await triggerRouting.recordEvaluationSkipped(trigger.id, "没有可接收该变化的工单", now());
-		return {
-			status: "skipped",
-			reason: "没有可接收该变化的工单",
-			created: 0
-		};
+		targets.push(...groups);
 	}
 	return {
-		status: "delivered",
-		created: (await triggerRouting.deliver(trigger.id, deliveries, void 0, now(), { reopen: input.reopen })).created
+		revision: currentRevision,
+		channels,
+		targets
 	};
 }
-async function evaluateChatTrigger(trigger, thread, input) {
-	if (trigger.ref !== "passive_batch" && thread.triage === "ignored" && !trigger.mentioned) {
-		await triggerRouting.recordRejected(trigger.id, "ignored_thread", now());
+function groupLine(group) {
+	return `- ${group.name} target: ${group.target}`;
+}
+function snapshotBody(catalog) {
+	const enabled = catalog.channels.filter((channel) => channel.enabled).map((channel) => channel.name);
+	const disabled = catalog.channels.filter((channel) => !channel.enabled).map((channel) => channel.name);
+	const lines = [`Enabled channels: ${enabled.join(", ") || "(none)"}`, `Disabled channels: ${disabled.join(", ") || "(none)"}`];
+	for (const channel of catalog.channels) {
+		lines.push("", channel.name);
+		if (!channel.enabled) {
+			lines.push("  Status: disabled");
+			continue;
+		}
+		if (channel.privateOnly) {
+			lines.push("  Status: enabled");
+			continue;
+		}
+		if (channel.dsBot) {
+			const ds = channel.dsBot;
+			lines.push(`  self: ${ds.self ?? "unavailable"}`);
+			lines.push(`  Admin: ${ds.admin ?? "unavailable"}`);
+			if (!ds.bots) lines.push("  Bots: unavailable");
+			else if (!ds.bots.length) lines.push("  Bots: (none)");
+			else {
+				lines.push("  Bots:");
+				for (const bot of ds.bots) lines.push(`    - ${botLabel(bot)} target: ${bot.target}`);
+			}
+			if (!ds.groups) lines.push("  Groups: unavailable");
+			else if (!ds.groups.length) lines.push("  Groups: (none)");
+			else {
+				lines.push("  Groups:");
+				for (const group of ds.groups) {
+					lines.push(`    ${groupLine(group)}`);
+					if (group.members) {
+						const members = group.members.map((member) => `${member.name}${member.admin ? " (admin)" : ""}`).join(", ");
+						lines.push(`      Members: ${members || "unavailable"}${group.rosterComplete === false ? " (partial)" : ""}`);
+					} else lines.push("      Members: unavailable");
+				}
+			}
+			continue;
+		}
+		if (!channel.groups) lines.push("  Groups: unavailable");
+		else if (!channel.groups.length) lines.push("  Groups: (none)");
+		else {
+			lines.push("  Groups:");
+			for (const group of channel.groups) lines.push(`    ${groupLine(group)}`);
+		}
+	}
+	return lines.join("\n");
+}
+function scalarDiff(lines, label, before, after) {
+	if (before === after) return;
+	if (before === null) lines.push(`+ ${label}: ${after}`);
+	else if (after === null) lines.push(`- ${label}: ${before}`);
+	else lines.push(`~ ${label}: ${before} → ${after}`);
+}
+function diffDsBot(lines, before, after) {
+	if (!after) return;
+	const old = before ?? {
+		self: null,
+		admin: null,
+		bots: [],
+		groups: []
+	};
+	scalarDiff(lines, "DS Bot / self", old.self, after.self);
+	scalarDiff(lines, "DS Bot / Admin", old.admin, after.admin);
+	const oldBots = new Map((old.bots ?? []).map((bot) => [bot.id, bot]));
+	const newBots = new Map((after.bots ?? []).map((bot) => [bot.id, bot]));
+	for (const bot of oldBots.values()) if (!newBots.has(bot.id)) lines.push(`- DS Bot / Bots: ${bot.name}（已不存在，target ${bot.target} 失效）`);
+	for (const bot of newBots.values()) {
+		const prior = oldBots.get(bot.id);
+		if (!prior) lines.push(`+ DS Bot / Bots: ${describeBot(bot)}`);
+		else if (botLabel(prior) !== botLabel(bot) || prior.target !== bot.target) lines.push(`~ DS Bot / Bots: ${describeBot(prior)} → ${describeBot(bot)}`);
+	}
+	const oldGroups = new Map((old.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
+	const newGroups = new Map((after.groups ?? []).map((group) => [`${group.channelId}:${group.chatId}`, group]));
+	for (const group of oldGroups.values()) if (!newGroups.has(`${group.channelId}:${group.chatId}`)) {
+		lines.push(`- DS Bot / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+		for (const member of group.members ?? []) lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（群已删除）`);
+	}
+	for (const group of newGroups.values()) {
+		const key = `${group.channelId}:${group.chatId}`;
+		const prior = oldGroups.get(key);
+		if (!prior) {
+			lines.push(`+ DS Bot / Group "${group.name}" target: ${group.target}`);
+			for (const member of group.members ?? []) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
+			continue;
+		}
+		if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ DS Bot / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
+		if ((prior.adminName ?? null) !== (group.adminName ?? null)) lines.push(`~ DS Bot / Group "${group.name}" / Admin: ${prior.adminName ?? "unavailable"} → ${group.adminName ?? "unavailable"}`);
+		const oldMembers = new Map((prior.members ?? []).map((member) => [member.id, member]));
+		const newMembers = new Map((group.members ?? []).map((member) => [member.id, member]));
+		for (const member of oldMembers.values()) if (!newMembers.has(member.id)) {
+			const botDeleted = !oldBots.has(member.id) || !newBots.has(member.id);
+			lines.push(`- DS Bot / Group "${group.name}" / Members: -${member.name}（${botDeleted ? "Bot 已删除" : "已离开群"}）`);
+		}
+		for (const member of newMembers.values()) {
+			const priorMember = oldMembers.get(member.id);
+			if (!priorMember) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
+			else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin) lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? " (admin)" : ""} → ${member.name}${member.admin ? " (admin)" : ""}`);
+		}
+	}
+}
+function diffGroups(lines, channelName, before, after) {
+	const oldGroups = new Map((before ?? []).map((group) => [group.chatId, group]));
+	const newGroups = new Map((after ?? []).map((group) => [group.chatId, group]));
+	for (const group of oldGroups.values()) if (!newGroups.has(group.chatId)) lines.push(`- ${channelName} / Group "${group.name}" target: ${group.target}（已删除，target 失效）`);
+	for (const group of newGroups.values()) {
+		const prior = oldGroups.get(group.chatId);
+		if (!prior) lines.push(`+ ${channelName} / Group "${group.name}" target: ${group.target}`);
+		else if (prior.name !== group.name || prior.target !== group.target) lines.push(`~ ${channelName} / Group: "${prior.name}" → "${group.name}" target: ${group.target}`);
+	}
+}
+function diffBody(before, after) {
+	const lines = [];
+	const oldChannels = new Map(before.channels.map((channel) => [channel.id, channel]));
+	for (const channel of after.channels) {
+		const prior = oldChannels.get(channel.id);
+		if (!prior) {
+			lines.push(`+ ${channel.name}`);
+			continue;
+		}
+		if (prior.enabled !== channel.enabled) lines.push(`~ ${channel.name} / Status: ${prior.enabled ? "enabled" : "disabled"} → ${channel.enabled ? "enabled" : "disabled"}`);
+		if (!channel.enabled) continue;
+		if (channel.dsBot) diffDsBot(lines, prior.dsBot, channel.dsBot);
+		else if (!channel.privateOnly && !channel.dsBot) diffGroups(lines, channel.name, prior.groups ?? void 0, channel.groups ?? void 0);
+	}
+	return lines;
+}
+function injectContext(agent, identity, revisionValue, mode, text) {
+	if (identity.role === "worker") {
+		const binding = workerContexts.get(agent.session.id);
+		if (binding) {
+			binding.text = text;
+			return;
+		}
+	}
+	agent.inject(createUserMessage({
+		content: [{
+			type: "text",
+			text
+		}],
+		source: {
+			kind: "supermesh-chat-environment",
+			mode,
+			revision: revisionValue
+		}
+	}));
+}
+async function syncLoaded(agent, identity, full, currentRevision, forceFull = false) {
+	const key = identityKey(identity);
+	const next = await visibleEnvironment(full, identity, currentRevision);
+	const signature = JSON.stringify({
+		channels: next.channels,
+		targets: next.targets
+	});
+	const id = agent.session.id;
+	const state = sessionStates.get(id);
+	if (forceFull || !state || state.identityKey !== key || currentRevision < state.revision) {
+		injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
+		sessionStates.set(id, {
+			identityKey: key,
+			revision: currentRevision,
+			signature,
+			catalog: next
+		});
+		return;
+	}
+	if (state.signature === signature) {
+		state.revision = currentRevision;
+		state.catalog = next;
+		return;
+	}
+	if (state.revision === currentRevision) {
+		bumpRevision();
+		currentRevision = revision;
+		return syncLoaded(agent, identity, full, currentRevision, false);
+	}
+	if (state.revision === currentRevision - 1) {
+		const lines = diffBody(state.catalog, next);
+		if (lines.length) injectContext(agent, identity, currentRevision, "diff", `[上下文变更 rev=${currentRevision}]\n${lines.join("\n")}`);
+		sessionStates.set(id, {
+			identityKey: key,
+			revision: currentRevision,
+			signature,
+			catalog: next
+		});
+		return;
+	}
+	injectContext(agent, identity, currentRevision, "snapshot", `[上下文注入 rev=${currentRevision}]\n${snapshotBody(next)}`);
+	sessionStates.set(id, {
+		identityKey: key,
+		revision: currentRevision,
+		signature,
+		catalog: next
+	});
+}
+function allFullTargets(full) {
+	const handles = [];
+	for (const channel of full.channels) {
+		if (channel.dsBot?.bots) handles.push(...[...channel.dsBot.bots.values()].map((bot) => bot.target));
+		const groups = channel.dsBot?.groups ?? channel.groups;
+		if (groups) handles.push(...[...groups.values()].map((group) => group.target));
+	}
+	return handles;
+}
+async function resolveTarget(identity, handle) {
+	const full = await refreshFull();
+	const target = (await visibleEnvironment(full, identity, revision)).targets.find((item) => item.target === handle);
+	if (target) return {
+		status: "ok",
+		target
+	};
+	return { status: allFullTargets(full).includes(handle) ? "denied" : "gone" };
+}
+const chatEnvironment = defineService({
+	async snapshot(identity) {
+		return visibleEnvironment(await refreshFull(), identity, revision);
+	},
+	async syncAgent(agent, identity, options = {}) {
+		await syncLoaded(agent, identity, await refreshFull(), revision, options.forceFull);
+	},
+	async attach(agent, identity) {
+		if (identity.role === "worker" && agent.ctx) {
+			const binding = { text: "" };
+			workerContexts.set(agent.session.id, binding);
+			agent.ctx.effect(() => {
+				const dispose = agent.ctx.systemPrompt.context({
+					name: "supermesh:chat-environment",
+					order: 9e3,
+					required: true,
+					interpolate: false,
+					text: () => binding.text
+				});
+				return () => {
+					dispose();
+					if (workerContexts.get(agent.session.id) === binding) workerContexts.delete(agent.session.id);
+				};
+			}, "supermesh:chat-environment");
+		}
+		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+	},
+	async reconcile(agents) {
+		const full = await refreshFull();
+		for (const { agent, identity } of agents) await syncLoaded(agent, identity, full, revision);
+	},
+	async targetGone(agent, identity) {
+		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+	},
+	resolveTarget,
+	async visibleTargets(identity) {
+		return (await visibleEnvironment(await refreshFull(), identity, revision)).targets;
+	},
+	async readTarget(identity, handle) {
+		const resolved = await resolveTarget(identity, handle);
+		return resolved.status === "ok" ? {
+			...resolved,
+			currentRevision: revision
+		} : resolved;
+	}
+});
+// src/service/references.ts
+const history = new ShortIds();
+const sources = {
+	tr: /* @__PURE__ */ new Map(),
+	m: /* @__PURE__ */ new Map()
+};
+let triggerCursor = 0;
+let mailCursor = 0;
+function matchesMainAgentScope(rowMainAgentId, scopeMainAgentId) {
+	return (rowMainAgentId?.trim() || "default") === (scopeMainAgentId?.trim() || "default");
+}
+const references = defineService({
+	scope(identity) {
+		if (identity.role === "reception") return {
+			type: "reception",
+			mainAgentId: identity.mainAgentId ?? "default"
+		};
+		if (identity.role === "orchestrator") return {
+			type: "orchestrator",
+			mainAgentId: identity.mainAgentId ?? "default"
+		};
+		if (identity.role === "manager" && identity.projectId) return {
+			type: "manager",
+			projectId: identity.projectId
+		};
+		return null;
+	},
+	async load(identity) {
+		const { threads, triggers, projects, workers, mail, pending, recentMail } = await db.reference.listCandidates(triggerCursor, mailCursor);
+		const linked = identity?.role === "worker" && identity.ticketId ? new Set((await db.ticketThread.listSubscriptionsByTicket(identity.ticketId)).map((link) => link.threadId)) : /* @__PURE__ */ new Set();
+		const hidden = /* @__PURE__ */ new Set();
+		const chats = /* @__PURE__ */ new Set();
+		const scope = identity && references.scope(identity);
+		const accessible = /* @__PURE__ */ new Set();
+		for (const row of [...pending, ...recentMail]) {
+			const normalized = {
+				...row,
+				type: roles$2[row.type],
+				origin: roles$2[row.origin]
+			};
+			if (!identity) {
+				accessible.add(row.id);
+				continue;
+			}
+			if (identity.role === "worker") {
+				if (normalized.origin === "worker" && row.workerId === identity.workerId) accessible.add(row.id);
+				continue;
+			}
+			if (!scope) continue;
+			if (db.inbox.owns(normalized, scope)) {
+				accessible.add(row.id);
+				continue;
+			}
+			const sameScope = scope.type === "manager" ? row.projectId === scope.projectId : matchesMainAgentScope(row.mainAgentId, scope.mainAgentId);
+			if (normalized.origin === scope.type && sameScope) {
+				accessible.add(row.id);
+				continue;
+			}
+			if ((scope.type === "reception" || scope.type === "orchestrator") && normalized.type === "user" && row.kind === "ask" && sameScope) accessible.add(row.id);
+		}
+		const refs = new ShortIds(history, (kind, id) => {
+			if (kind === "i") return !identity || accessible.has(id);
+			if (kind === "tr" || kind === "m") return !hidden.has(sources[kind].get(id) ?? "");
+			return true;
+		});
+		for (const thread of threads) {
+			if (thread.kind === "chat" && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId))) {
+				chats.add(thread.id);
+				const { scope, chatId } = isBotChannelId(thread.channelId) ? extractBotScopeAndId(thread.channelId, thread.refId) : extractChatScopeAndId(thread.channelId, thread.refId);
+				if (identity?.role === "worker" && scope === "direct" && !linked.has(thread.id)) hidden.add(thread.id);
+				refs.add("r", chatId, !hidden.has(thread.id));
+			}
+			refs.add("th", thread.id, !hidden.has(thread.id));
+		}
+		for (const trigger of triggers) {
+			history.add("tr", trigger.id);
+			sources.tr.set(trigger.id, trigger.threadId);
+			if (trigger.ref && trigger.ref !== "passive_batch" && chats.has(trigger.threadId)) {
+				history.add("m", trigger.ref);
+				sources.m.set(trigger.ref, trigger.threadId);
+			}
+			triggerCursor = Math.max(triggerCursor, trigger.cursor);
+		}
+		const global = !identity || identity.role === "orchestrator" || identity.role === "reception";
+		for (const project of projects) {
+			const own = global || project.id === identity?.projectId;
+			refs.add("p", project.id, own);
+			if (project.orchestratorSessionId) refs.add("s", project.orchestratorSessionId, own);
+		}
+		for (const worker of workers) refs.add("s", worker.id, !identity || worker.id === identity.workerId || identity.role === "manager" && worker.projectId === identity.projectId);
+		for (const row of mail) {
+			history.add("i", row.id);
+			mailCursor = Math.max(mailCursor, row.cursor);
+		}
+		return refs;
+	}
+});
+// src/utils/authorization.ts
+function summarizeAuthorization(rows) {
+	const history = [...rows].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+	const current = [...history].reverse().find((row) => row.recheckResult === null) ?? null;
+	const latestRecheck = !current ? null : [...history].reverse().find((row) => row.recheckResult !== null && row.createdAt >= current.createdAt) ?? null;
+	if (!current || !latestRecheck) return {
+		current,
+		latestRecheck: null,
+		state: "pending",
+		reason: null,
+		history
+	};
+	const result = latestRecheck.recheckResult;
+	return {
+		current,
+		latestRecheck,
+		state: result === "allowed" ? "allowed" : "denied",
+		reason: result === "allowed" ? null : latestRecheck.recheckReason,
+		history
+	};
+}
+function parseAuthorizationScope(value) {
+	try {
+		const parsed = JSON.parse(value);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		const src = parsed;
+		if (typeof src.projectId !== "string" || !Array.isArray(src.threadIds) || !src.threadIds.every((id) => typeof id === "string")) return null;
 		return {
-			status: "rejected",
-			reason: admissionReason("ignored_thread"),
-			created: 0
+			projectId: src.projectId,
+			threadIds: src.threadIds,
+			...src.chatScope === "group" || src.chatScope === "direct" ? { chatScope: src.chatScope } : {},
+			...typeof src.chatId === "string" && src.chatId ? { chatId: src.chatId } : {}
+		};
+	} catch {
+		return null;
+	}
+}
+// src/service/inbox.ts
+const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
+const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
+const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
+const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
+let stopped$2 = false;
+function isBotThreadId(threadId) {
+	if (!threadId) return false;
+	const sep = threadId.indexOf(":");
+	return sep > 0 && isBotChannelId(threadId.slice(0, sep));
+}
+function chatNotices(items, refs, seen) {
+	const lines = [];
+	for (const [threadId, group] of Map.groupBy(items, (item) => item.threadId)) {
+		const botThread = isBotThreadId(threadId);
+		const title = sanitizeChatTitle(group[0].thread?.title ?? "", botThread ? "DS Bot" : "");
+		const ids = new Set(group.map((item) => refs.short("tr", item.triggerId)));
+		const first = threadId && !seen.has(threadId);
+		if (first) {
+			seen.add(threadId);
+			if (!botThread) ids.add(refs.short("th", threadId));
+		}
+		const label = first && title && !isOpaqueIdentifier(title) ? `[${refs.text(title)}] ` : "";
+		lines.push(`- ${label}${[...ids].join(" ")}`);
+	}
+	return lines;
+}
+function rememberBounded(set, id) {
+	if (!id || set.has(id)) return;
+	while (set.size >= MAX_TRACKED_EXPLICIT_TRIGGERS) {
+		const oldest = set.values().next().value;
+		if (oldest === void 0) break;
+		set.delete(oldest);
+	}
+	set.add(id);
+}
+const inbox = defineService({
+	notify: singlet((agent) => `inbox:notify:${agent.session.id}`, async (agent) => {
+		if (await processing.isPaused()) return;
+		if (agent.status !== "idle") return;
+		const identity = await session.resolve(agent.session.id);
+		if (identity) await chatEnvironment.syncAgent(agent, identity);
+		if (!(await setting.load()).inboxPush) return;
+		const mailbox = await inbox.peek(agent.session.id);
+		if (!mailbox) return;
+		const revision = mailbox.messages.map((message) => [message.id, message.escalations]).sort().map((parts) => parts.join(":")).join("|");
+		if (!revision) return;
+		const { events } = await session.history(agent.session.id);
+		const queuedMessages = [...agent.inbox.nextTurn, ...agent.inbox.nextStep];
+		const pendingChat = mailbox.role === "orchestrator" ? mailbox.messages.filter((msg) => msg.status === "pending" && msg.kind === "trigger" && msg.thread?.kind === "chat" && msg.triggerId) : [];
+		const hasNoticeRevision = (targetRevision) => {
+			if (queuedMessages.some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision)) return true;
+			return events.some((event) => (event.type === "user/message" ? [event.data] : event.type === "agent/inbox/spliced" ? event.data.inserted : []).some((message) => message.source.kind === "supermesh-mailbox" && message.source.revision === targetRevision));
+		};
+		if (hasNoticeRevision(revision)) {
+			if (mailbox.role !== "orchestrator" && mailbox.role !== "reception" || queuedMessages.some((message) => message.source.kind === "supermesh-mailbox")) return;
+			const candidates = pendingChat.filter((msg) => msg.trigger?.mentioned && !remindedExplicitChatTriggers.has(msg.triggerId));
+			if (candidates.length === 0) return;
+			const recentRows = await db.inbox.listRecent(200);
+			const unanswered = candidates.filter((msg) => {
+				const answered = recentRows.some((row) => row.type === "user" && (row.kind === "notice" || row.kind === "ask") && (row.triggerId === msg.triggerId || msg.threadId !== null && row.threadId === msg.threadId && row.createdAt >= msg.createdAt));
+				if (answered) rememberBounded(remindedExplicitChatTriggers, msg.triggerId);
+				return !answered;
+			});
+			if (unanswered.length === 0) return;
+			const reminderRevision = `unanswered:${unanswered.map((item) => item.triggerId).sort().join("|")}`;
+			const refs = await references.load();
+			for (const item of unanswered) rememberBounded(remindedExplicitChatTriggers, item.triggerId);
+			if (hasNoticeRevision(reminderRevision)) return;
+			const summary = boundContextSummary(`提醒：${unanswered.length} 条点名/私聊消息尚未回复，请优先响应并完成邮件。`);
+			const lines = [
+				"提醒：以下明确点名/私聊消息仍处于待处理状态且尚未回复、回答或提问（send_channel / ask_user）：",
+				...chatNotices(unanswered, refs, /* @__PURE__ */ new Set()),
+				"请优先回复或询问对应会话，处理完成后调用 inbox_kill 收尾。"
+			];
+			const reminderMessage = createUserMessage({
+				content: [{
+					type: "text",
+					text: lines.join("\n")
+				}],
+				source: {
+					kind: "supermesh-mailbox",
+					form: "notice",
+					summary,
+					revision: reminderRevision
+				}
+			});
+			if (stopped$2 || !await session.resolve(agent.session.id)) return;
+			agent.followup(reminderMessage);
+			return;
+		}
+		const headline = `你有${mailbox.pendingCount}个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。`;
+		const textParts = [headline];
+		if (mailbox.role === "reception" && mailbox.messages.length > 0 && mailbox.messages.length <= 3) {
+			const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+			const unreadIds = mailbox.messages.filter((item) => !item.readAt).map((item) => item.id);
+			if (unreadIds.length > 0) await db.inbox.markRead(unreadIds, nowIso).catch(() => void 0);
+			const inlineParts = [`你有 ${mailbox.pendingCount} 条待处理聊天/协作消息（已内联全文与近期上下文，可直接 send_channel / delegate_to_orchestrator / inbox_kill，无需额外调 inbox_read）：`];
+			for (const item of mailbox.messages) {
+				if (item.thread?.kind === "chat" && item.threadId) await markThread({ agent }, item.threadId).catch(() => void 0);
+				const meta = [
+					`inboxId=${item.id}`,
+					`kind=${item.kind}`,
+					`origin=${item.origin}`
+				];
+				if (item.triggerId) meta.push(`triggerId=${item.triggerId}`);
+				if (item.threadId) meta.push(`threadId=${item.threadId}`);
+				if (item.trigger?.senderRole) meta.push(`senderRole=${item.trigger.senderRole}`);
+				if (item.trigger?.permission) meta.push(`permission=${item.trigger.permission}`);
+				if (item.trigger?.canReadRepo !== void 0) meta.push(`canReadRepo=${item.trigger.canReadRepo}`);
+				if (item.trigger?.canPropose !== void 0) meta.push(`canPropose=${item.trigger.canPropose}`);
+				if (item.trigger?.canDispatch !== void 0) meta.push(`canDispatch=${item.trigger.canDispatch}`);
+				if (item.trigger?.actorName) meta.push(`actor=${item.trigger.actorName}`);
+				if (item.thread?.title) meta.push(`title=${item.thread.title}`);
+				inlineParts.push("", `--- [${meta.join(" | ")}] ---`);
+				if (item.trigger?.senderRole === "admin" || item.trigger?.canDispatch === true) {
+					if (item.trigger?.mentioned || item.trigger?.scope === "direct") inlineParts.push("[实时权限校验] 发送者当前为管理员（canDispatch=true，显式点名/私聊），具备查询、建单、派活与审批权限；请严格以本条实时校验为准，勿沿用历史对话中该成员曾为普通成员的旧记录。");
+					else inlineParts.push("[实时权限校验] 发送者当前为管理员，但本条来自群聊旁听（未 @ 机器人）；只读查询可直接响应，如需建单、改代码或执行写操作，请先发审批确认卡片由管理员确认后再开工。");
+				} else if (item.trigger?.senderRole === "member" || item.trigger?.canDispatch === false) {
+					if (item.trigger?.canPropose) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读+提议待批，canReadRepo=true, canPropose=true, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单、建 issue 或执行写操作，请先向发起人问清关键细节，再发审批确认卡片（ask_user approval）请管理员批复后执行，严禁跳过审批直接建单或派工。");
+					else if (item.trigger?.canReadRepo) inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：只读查询，canReadRepo=true, canPropose=false, canDispatch=false）。聊天、工单进度与只读查代码/查 issue 可直接响应或委派后台只读排查；若对方要求改代码、建单或执行写操作，请自然婉拒并请管理员亲自 @ 发起，不得发审批卡片。");
+					else inlineParts.push("[实时权限校验] 发送者当前为普通成员（权限档位：仅聊天，canReadRepo=false, canPropose=false, canDispatch=false）。仅可闲聊、普通问答与查工单摘要；不得查仓库/查代码、不得委派后台、不得建单或发审批卡片。");
+				}
+				if (item.chatContext?.persona) inlineParts.push(`[生效人设] ${item.chatContext.persona}`);
+				if (item.chatContext?.replyBudgetHint) inlineParts.push(`[渠道约束] ${item.chatContext.replyBudgetHint}`);
+				if (item.chatContext?.recentMessages.length) inlineParts.push("[近期聊天上下文]", ...item.chatContext.recentMessages.slice(-6).map((m) => `${m.isBot ? "[bot] " : ""}${m.senderName}: ${m.text}`));
+				inlineParts.push("[当前消息]", item.message);
+			}
+			const inlineText = inlineParts.join("\n");
+			const inlineMsg = createUserMessage({
+				content: [{
+					type: "text",
+					text: inlineText
+				}],
+				source: {
+					kind: "supermesh-mailbox",
+					form: "notice",
+					summary: boundContextSummary(`已内联 ${mailbox.pendingCount} 条待处理聊天消息`),
+					revision
+				}
+			});
+			if (stopped$2 || !await session.resolve(agent.session.id)) return;
+			agent.followup(inlineMsg);
+			return;
+		}
+		if (pendingChat.length) {
+			const refs = await references.load();
+			const seen = /* @__PURE__ */ new Set();
+			const explicitChat = pendingChat.filter((msg) => msg.trigger?.mentioned);
+			const passiveChat = pendingChat.filter((msg) => !msg.trigger?.mentioned);
+			if (explicitChat.length > 0) textParts.push(`优先待回点名/私聊（共 ${explicitChat.length} 条）：`, ...chatNotices(explicitChat, refs, seen));
+			if (passiveChat.length > 0) {
+				const highlighted = passiveChat.slice(0, MAX_HIGHLIGHTED_PASSIVE_PROPOSALS);
+				const overflowHint = passiveChat.length > highlighted.length ? `，仅列出前 ${highlighted.length} 条` : "";
+				textParts.push(`待审群聊旁听提案（共 ${passiveChat.length} 条${overflowHint}）：`, ...chatNotices(highlighted, refs, seen));
+			}
+		}
+		const text = textParts.join("\n");
+		const message = createUserMessage({
+			content: [{
+				type: "text",
+				text
+			}],
+			source: {
+				kind: "supermesh-mailbox",
+				form: "notice",
+				summary: boundContextSummary(headline),
+				revision
+			}
+		});
+		if (stopped$2 || !await session.resolve(agent.session.id)) return;
+		agent.followup(message);
+	}),
+	async peek(id, ids) {
+		const identity = await session.resolve(id);
+		if (!identity) return null;
+		const scope = references.scope(identity);
+		if (!scope) return null;
+		const pending = await db.inbox.listScoped(scope);
+		const rows = ids?.length ? pending.filter((row) => ids.includes(row.id)) : pending;
+		const triggers = /* @__PURE__ */ new Map();
+		const chatContexts = /* @__PURE__ */ new Map();
+		const chatConfigCache = /* @__PURE__ */ new Map();
+		const chatArchiveCache = /* @__PURE__ */ new Map();
+		const passiveTriggerIds = /* @__PURE__ */ new Set();
+		for (const triggerId of new Set(rows.map((message) => message.triggerId).filter(Boolean))) {
+			const trigger = await db.trigger.findById(triggerId);
+			if (trigger) {
+				const isChat = isChatChannelId(trigger.channelId);
+				const isBot = !isChat && isBotChannelId(trigger.channelId);
+				const authority = isChat || isBot ? await resolveChatTriggerAuthority(trigger) : null;
+				const meta = await db.sourceState.find(trigger.channelId, `trigger_meta:${trigger.id}`);
+				let round;
+				if (meta) try {
+					const parsed = JSON.parse(meta.value);
+					if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && "round" in parsed) round = parsed.round;
+				} catch {}
+				const [strength, dispositions, route] = await Promise.all([
+					triggerStrength(trigger),
+					db.triggerDisposition.listByTrigger(trigger.id),
+					db.triggerRoute.find(trigger.id)
+				]);
+				triggers.set(triggerId, {
+					kind: trigger.kind,
+					actorName: trigger.actorName,
+					human: Boolean(trigger.human),
+					mentioned: Boolean(trigger.mentioned),
+					strength,
+					...round ? { round } : {},
+					...authority ? {
+						senderRole: authority.role,
+						permission: authority.permission,
+						canReadRepo: authority.canReadRepo,
+						canPropose: authority.canPropose,
+						canDispatch: authority.canDispatch,
+						scope: authority.scope
+					} : {},
+					...dispositions.length ? { dispositions } : {},
+					...route ? { route: {
+						requeued: route.requeued,
+						requeuedAt: route.requeuedAt,
+						fanout: route.fanouts,
+						handbacks: route.handbacks
+					} } : {}
+				});
+				if (scope.type === "reception" && authority && (isChat || isBot)) {
+					const messagingChannelId = trigger.channelId;
+					let channelConfig = chatConfigCache.get(messagingChannelId);
+					if (!channelConfig) {
+						channelConfig = isBot ? await bot.loadConfig(messagingChannelId).catch(() => normalizeChatConfig(null)) : await chat.loadConfig(messagingChannelId).catch(() => normalizeChatConfig(null));
+						chatConfigCache.set(messagingChannelId, channelConfig);
+					}
+					const archiveKey = `${messagingChannelId}:${authority.chatId}`;
+					let archive = chatArchiveCache.get(archiveKey);
+					if (!archive) {
+						archive = await readChatArchive(messagingChannelId, authority.chatId).catch(() => []);
+						chatArchiveCache.set(archiveKey, archive);
+					}
+					const recentMessages = archive.filter((item) => item.triggerId !== trigger.id && item.messageId !== trigger.ref && item.text.trim().length > 0).slice(-8).map((item) => ({
+						senderName: item.senderName || item.senderId || (item.isBot ? "bot" : "user"),
+						isBot: Boolean(item.isBot),
+						text: item.text.replace(/\s+/g, " ").trim().slice(0, MAX_CHAT_CONTEXT_TEXT_LENGTH),
+						createdAt: item.createdAt
+					}));
+					const groupOverride = authority.scope === "group" ? channelConfig.groups.find((g) => g.chatId === authority.chatId) : void 0;
+					const effectivePersona = resolveEffectivePersona({
+						mainAgentPersona: (identity.mainAgentId ? await db.mainAgent.findById(identity.mainAgentId) : void 0)?.persona,
+						channelPersona: channelConfig.chatPersona,
+						channelPersonaMode: channelConfig.chatPersonaMode,
+						groupPersona: groupOverride?.chatPersona,
+						groupPersonaMode: groupOverride?.chatPersonaMode
+					});
+					const replyBudgetHint = isChat ? getChatDriver(messagingChannelId)?.facets.quote?.replyBudgetHint : void 0;
+					chatContexts.set(triggerId, {
+						channel: messagingChannelId,
+						scope: authority.scope,
+						chatId: authority.chatId,
+						recentMessages,
+						...effectivePersona ? { persona: effectivePersona } : {},
+						...replyBudgetHint ? { replyBudgetHint } : {}
+					});
+				}
+				if (trigger.ref === "passive_batch") passiveTriggerIds.add(triggerId);
+			}
+		}
+		const threads = /* @__PURE__ */ new Map();
+		const threadInfo = async (thread) => {
+			const projectId = isMeshGroup(thread.id) ? null : thread.projectId;
+			const owner = projectId ? await db.project.findById(projectId) : void 0;
+			return {
+				id: thread.id,
+				channelId: thread.channelId,
+				kind: thread.kind,
+				refId: thread.refId,
+				title: thread.title,
+				url: thread.url,
+				triage: thread.triage,
+				projectId,
+				repository: isGitChannelId(thread.channelId) ? repositoryOf(thread.url) : null,
+				project: owner ? {
+					id: owner.id,
+					name: owner.name,
+					enabled: Boolean(owner.enabled)
+				} : null
+			};
+		};
+		for (const threadId of new Set(rows.map((message) => message.threadId).filter(Boolean))) {
+			const thread = await db.thread.findById(threadId);
+			if (!thread) continue;
+			threads.set(thread.id, await threadInfo(thread));
+		}
+		const triggerContexts = /* @__PURE__ */ new Map();
+		for (const link of await db.triggerThread.listContextThreadsFor([...new Set(rows.map((message) => message.triggerId).filter(Boolean))])) {
+			const list = triggerContexts.get(link.triggerId) ?? [];
+			list.push({
+				relation: link.relation,
+				via: "trigger",
+				thread: await threadInfo(link.thread)
+			});
+			triggerContexts.set(link.triggerId, list);
+		}
+		const ticketContexts = /* @__PURE__ */ new Map();
+		for (const ticketId of new Set(rows.map((message) => message.ticketId).filter((id) => Boolean(id)))) {
+			const links = await db.ticketThread.listContextByTicket(ticketId);
+			if (!links.length) continue;
+			const list = [];
+			for (const link of links) {
+				const thread = await db.thread.findById(link.threadId);
+				if (thread) list.push({
+					relation: "context",
+					via: "ticket",
+					thread: await threadInfo(thread)
+				});
+			}
+			if (list.length) ticketContexts.set(ticketId, list);
+		}
+		const authorizationByTicket = /* @__PURE__ */ new Map();
+		for (const ticketId of new Set(rows.map((message) => message.ticketId).filter((id) => Boolean(id)))) {
+			const summary = summarizeAuthorization(await db.ticketAuthorization.listByTicket(ticketId));
+			if (!summary.current) continue;
+			authorizationByTicket.set(ticketId, {
+				state: summary.state,
+				basis: summary.current.basis,
+				reason: summary.reason,
+				...summary.latestRecheck?.recheckedAt ? { recheckedAt: summary.latestRecheck.recheckedAt } : {},
+				policyDigest: summary.latestRecheck?.policyDigest ?? summary.current.policyDigest
+			});
+		}
+		const enriched = await Promise.all(rows.map(async (message) => {
+			const followup = message.triggerId && scope.type !== "reception" ? await triggerRouting.followup(message, scope.type) : void 0;
+			const seen = /* @__PURE__ */ new Set();
+			const contexts = [];
+			for (const item of [...message.triggerId ? triggerContexts.get(message.triggerId) ?? [] : [], ...message.ticketId ? ticketContexts.get(message.ticketId) ?? [] : []]) {
+				if (seen.has(item.thread.id)) continue;
+				seen.add(item.thread.id);
+				contexts.push(item);
+			}
+			return {
+				...message,
+				...message.ticketId && authorizationByTicket.has(message.ticketId) ? { authorization: authorizationByTicket.get(message.ticketId) } : {},
+				...message.triggerId && triggers.has(message.triggerId) ? { trigger: triggers.get(message.triggerId) } : {},
+				...message.threadId && threads.has(message.threadId) ? { thread: threads.get(message.threadId) } : {},
+				...message.triggerId && chatContexts.has(message.triggerId) ? { chatContext: chatContexts.get(message.triggerId) } : {},
+				...contexts.length ? { contexts } : {},
+				...(scope.type === "orchestrator" || scope.type === "reception") && message.kind === "trigger" && isMeshGroup(message.threadId) ? { projectId: null } : {},
+				...followup ? { followup } : {}
+			};
+		}));
+		const messages = scope.type === "orchestrator" || scope.type === "reception" ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq) : enriched;
+		const enabledProjects = (scope.type === "orchestrator" || scope.type === "reception") && rows.some((row) => isMeshGroup(row.threadId)) ? [] : (await db.project.listVisible(true)).filter((project) => identity.role === "orchestrator" || identity.role === "reception" || project.id === identity.projectId);
+		const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map((p) => p.id)) : [];
+		const reposByProject = /* @__PURE__ */ new Map();
+		for (const repo of allRepos) {
+			if (!repo.enabled) continue;
+			const list = reposByProject.get(repo.projectId);
+			if (list) list.push(repo);
+			else reposByProject.set(repo.projectId, [repo]);
+		}
+		const projects = enabledProjects.map(({ id, name }) => {
+			const repos = (reposByProject.get(id) ?? []).map((repo) => ({
+				id: repo.id,
+				name: repo.name,
+				slug: repo.slug,
+				directory: repo.directory,
+				remoteUrl: repo.remoteUrl,
+				defaultBranch: repo.defaultBranch,
+				sourceKind: repo.sourceKind,
+				repository: repositoryOf(repo.remoteUrl)
+			}));
+			const primary = repos[0];
+			return {
+				id,
+				name,
+				directory: primary?.directory ?? null,
+				remoteUrl: primary?.remoteUrl ?? null,
+				repository: primary?.repository ?? null,
+				repositories: repos
+			};
+		});
+		return {
+			sessionId: id,
+			role: scope.type,
+			projects,
+			pendingCount: pending.length,
+			messages
+		};
+	},
+	async read(id, ids) {
+		const mailbox = await inbox.peek(id, ids);
+		if (!mailbox) throw new Error("unknown_session");
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		await db.inbox.markRead(mailbox.messages.filter((message) => !message.readAt).map((message) => message.id), now);
+		if (!ids?.length) return mailbox;
+		const missing = ids.filter((id) => !mailbox.messages.some((message) => message.id === id));
+		return {
+			...mailbox,
+			missing
+		};
+	},
+	async complete(id, ids) {
+		const identity = await session.resolve(id);
+		if (!identity) throw new Error("unknown_session");
+		const scope = references.scope(identity);
+		if (!scope) throw new Error("unknown_session");
+		if (identity.role === "manager" && identity.projectId) for (const messageId of new Set(ids)) {
+			const row = await db.inbox.findById(messageId);
+			if (row?.triggerId && row.ticketId && row.kind === "trigger" && row.type === "manager") await triggerRouting.claim(row.ticketId, row.triggerId);
+		}
+		return db.inbox.completeScoped(ids, scope, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	start() {
+		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
+		stopped$2 = false;
+		return async () => {
+			stopped$2 = true;
+			await Promise.allSettled([singlet.drain()]);
+		};
+	},
+	deliver: singlet("inbox:delivery", async () => {
+		if (await processing.isPaused()) return;
+		const settings = await setting.load();
+		const notified = /* @__PURE__ */ new Set();
+		const woken = /* @__PURE__ */ new Set();
+		for (const message of await db.inbox.listDelivery()) {
+			if (stopped$2) break;
+			const key = [
+				message.type,
+				message.mainAgentId ?? "default",
+				message.projectId,
+				message.ticketId
+			].join(":");
+			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
+			if (message.type === "manager" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
+			if (message.kind === "notice" && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId)) continue;
+			if (notified.has(key)) continue;
+			if (message.deliveryState === "failed" && message.nextRetryAt === null || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			try {
+				const id = await recipient(message);
+				if (!id) throw new Error("recipient_session_unavailable");
+				if (askWait.isSessionWaiting(id)) {
+					const detail = message.title || message.message.slice(0, 80);
+					const scopeKey = message.type === "manager" ? askScopeKeyOf({
+						role: "manager",
+						projectId: message.projectId
+					}) : message.type === "reception" ? askScopeKeyOf({
+						role: "reception",
+						mainAgentId: message.mainAgentId
+					}) : askScopeKeyOf({
+						role: "orchestrator",
+						mainAgentId: message.mainAgentId
+					});
+					if (askWait.interruptScope(scopeKey, detail) === 0) askWait.interruptSession(id, detail);
+				}
+				const agent = await session.activate(id);
+				if (stopped$2) break;
+				if (agent.status === "idle" && !woken.has(id)) {
+					woken.add(id);
+					await inbox.notify(agent);
+				}
+				notified.add(key);
+				if (message.deliveryState !== "sent" || !message.deliveredAt) await db.inbox.resetDelivery(message.id);
+			} catch (error) {
+				if (stopped$2) break;
+				const reason = error instanceof Error ? error.message : String(error);
+				const attempts = message.deliveryAttempts + 1;
+				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
+				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString());
+				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(message.id, reason);
+			}
+		}
+	}),
+	async answerAskByUser(id, answer, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const row = await db.inbox.answerByUser(id, answer, at);
+		if (!row) return void 0;
+		const repoAction = await maybeExecuteRepoAddAction(row);
+		const resolvedAnswer = repoAction ? formatRepoActionAnswer(answer, repoAction) : answer;
+		if (askWait.resolveAnswered(id, resolvedAnswer)) {
+			if (row.origin === "worker") await db.inbox.finishAnswer(id, at);
+			else await db.inbox.settleAnswer(id, at);
+		}
+		return {
+			inbox: row,
+			...repoAction ? { repoAction } : {}
+		};
+	},
+	async dismissAskByScope(id, scope, reason = "已撤回该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const row = await db.inbox.dismissScoped(id, scope, reason, at);
+		if (!row) return void 0;
+		askWait.resolveDismissed(id, reason);
+		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
+		const allowedTargets = row.type === "user" ? /* @__PURE__ */ new Set([
+			"reception",
+			"orchestrator",
+			"manager",
+			"user"
+		]) : row.type === "reception" ? /* @__PURE__ */ new Set([
+			"user",
+			"reception",
+			"orchestrator",
+			"manager"
+		]) : /* @__PURE__ */ new Set([
+			"user",
+			"reception",
+			"orchestrator",
+			"manager"
+		]);
+		const cascaded = [];
+		for (const related of relatedOpen) {
+			if (!allowedTargets.has(related.type)) continue;
+			const cancelled = await db.inbox.dismissScoped(related.id, {
+				type: related.type === "user" ? scope.type === "manager" ? "orchestrator" : scope.type : related.type,
+				mainAgentId: related.mainAgentId,
+				projectId: related.projectId ?? void 0
+			}, "parent_ask_dismissed", at).catch(() => void 0);
+			if (cancelled) {
+				askWait.resolveDismissed(related.id, reason);
+				cascaded.push(cancelled);
+			}
+		}
+		return {
+			inbox: row,
+			related: cascaded
+		};
+	},
+	async dismissAskByUser(id, reason = "用户已关闭该提问", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const row = await db.inbox.dismissByUser(id, reason, at);
+		if (!row) return void 0;
+		const dismissedDirect = askWait.resolveDismissed(id, reason);
+		const relatedOpen = row.ticketId ? (await db.inbox.listByTicket(row.ticketId)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending") : (await db.inbox.listRecent(200)).filter((item) => item.id !== row.id && item.kind === "ask" && item.status === "pending" && (row.threadId && item.threadId === row.threadId || !row.threadId && row.triggerId && item.triggerId === row.triggerId));
+		await db.inbox.closeRelatedPendingAsks(row, at, "parent_ask_dismissed").catch(() => void 0);
+		for (const related of relatedOpen) askWait.resolveDismissed(related.id, reason);
+		if (!dismissedDirect && (row.origin === "reception" || row.origin === "orchestrator" || row.origin === "manager")) await db.inbox.enqueue({
+			id: `supermesh:dismiss:${row.id}`,
+			type: row.origin,
+			origin: "channel",
+			kind: "notice",
+			title: row.title,
+			message: `用户已关闭/忽略提问「${row.title || row.message.slice(0, 60)}」：${reason}`,
+			mainAgentId: row.mainAgentId,
+			projectId: row.projectId,
+			ticketId: row.ticketId,
+			workerId: row.workerId,
+			threadId: row.threadId,
+			triggerId: row.triggerId
+		}).catch(() => void 0);
+		return row;
+	},
+	deliverAnswers: singlet("inbox:answers", async () => {
+		if (await processing.isPaused()) return;
+		for (const message of await db.inbox.listAnswered()) {
+			if (stopped$2) break;
+			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			try {
+				if (message.origin !== "worker") {
+					const outcome = await maybeExecuteRepoAddAction(message);
+					const resolvedAnswer = outcome ? formatRepoActionAnswer(message.answer, outcome) : message.answer;
+					if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, resolvedAnswer)) {
+						await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+						continue;
+					}
+					const relayed = outcome ? {
+						...message,
+						answer: resolvedAnswer
+					} : message;
+					await db.inbox.enqueueAnswer(relayed);
+					await db.inbox.settleAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
+				const worker = message.workerId ? await db.worker.findById(message.workerId) : void 0;
+				if (!worker) {
+					await db.inbox.relayAnswer(message.id, "提问的 Worker 记录已不存在，答案没能送到它手里", (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (worker.status === "queued") continue;
+				const ticket = message.ticketId ? await db.ticket.findById(message.ticketId) : void 0;
+				if (ticket && !["done", "cancelled"].includes(ticket.status)) {
+					const decision = await authorization.recheck(ticket.id, { dedupe: true });
+					if (!decision.allowed) {
+						await authorization.notifyDenied(ticket.id, decision);
+						await db.inbox.relayAnswer(message.id, `授权复核未通过（${authorizationReasonLabel(decision.reason)}），答案未送达 Worker`, (/* @__PURE__ */ new Date()).toISOString());
+						continue;
+					}
+				}
+				if (askWait.hasWaiterForAsk(message.id) && askWait.resolveAnswered(message.id, message.answer)) {
+					await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				if (!await session.resolve(worker.id)) {
+					await db.inbox.relayAnswer(message.id, `${worker.id} 的会话已归档或日志缺失，答案没能送到它手里`, (/* @__PURE__ */ new Date()).toISOString());
+					continue;
+				}
+				const refs = await references.load();
+				if (!await resumeWorker(worker, message.answeredBy === "user")) continue;
+				await session.activate(worker.id);
+				await session.send(worker.id, `[Answer ${refs.short("i", message.id)}] ${refs.text(message.answer)}`, "reply", `supermesh:answer:${message.id}`);
+				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
+			} catch (error) {
+				if (stopped$2) break;
+				const reason = error instanceof Error ? error.message : String(error);
+				const settings = await setting.load();
+				const attempts = message.deliveryAttempts + 1;
+				const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
+				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString());
+				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
+			}
+		}
+	})
+});
+/**
+* 把已经结束、但会话还在的 Worker 重新拉起来。
+*
+* 答案要送进一个 ended 的 Worker，光 send 不够：worker 记录不回到 running，
+* 这一轮结束时就没人收尾（observe 只认 running），票会一直停在原状态。
+*/
+async function resumeWorker(worker$2, human) {
+	if (worker$2.status !== "ended") return true;
+	return worker.resume(worker$2.id, (/* @__PURE__ */ new Date()).toISOString(), human ? { priority: "human" } : {});
+}
+function isMeshGroup(threadId) {
+	if (!threadId) return false;
+	const sep = threadId.indexOf(":");
+	return sep > 0 && isBotChannelId(threadId.slice(0, sep)) && threadId.slice(sep + 1).startsWith("group:");
+}
+async function recipient(message) {
+	if (message.type === "reception") return session.create("reception", { mainAgentId: message.mainAgentId ?? "default" });
+	if (message.type === "orchestrator") return session.create("orchestrator", { mainAgentId: message.mainAgentId ?? "default" });
+	if (message.type === "manager" && message.projectId) return session.create("manager", { projectId: message.projectId });
+	throw new Error("invalid_inbox_recipient");
+}
+const APPROVED_RE = /^(?:批准|同意|允许|确认|通过|好的|可以|行|是|approve|approved|allow|yes|ok|confirm)(?:[\s。.!！,，:：-]|$)/i;
+const REJECTED_RE = /^(?:拒绝|不同意|取消|忽略|否|reject|rejected|deny|denied|cancel|no)(?:[\s。.!！,，:：-]|$)/i;
+function isApprovedAnswer(answer) {
+	const cleaned = (answer ?? "").trim();
+	if (!cleaned || REJECTED_RE.test(cleaned)) return false;
+	return APPROVED_RE.test(cleaned);
+}
+async function maybeExecuteRepoAddAction(row) {
+	if (row.actionKind !== "repo_add" || !row.actionPayload) return void 0;
+	let parsed;
+	try {
+		parsed = JSON.parse(row.actionPayload);
+	} catch {
+		return;
+	}
+	if (!parsed || typeof parsed !== "object") return void 0;
+	if (parsed._executed) return parsed._executed;
+	if (!isApprovedAnswer(row.answer)) return void 0;
+	let outcome;
+	try {
+		const result = await repository.executeRepoAction(parsed);
+		outcome = {
+			ok: true,
+			projectId: result.project.id,
+			projectName: result.project.name,
+			repositoryId: result.repository.id,
+			repositoryName: result.repository.name,
+			directory: result.repository.directory
+		};
+	} catch (error) {
+		outcome = {
+			ok: false,
+			error: error instanceof Error ? error.message : String(error)
 		};
 	}
-	const passedReason = trigger.ref === "passive_batch" ? "群聊旁听聚合，进入评估" : trigger.mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入";
-	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
-	if (trigger.ref !== "passive_batch" && await triggerRouting.dispatchToSubscribedTickets(trigger.id, thread, thread.title, input.text)) return {
-		status: "delivered",
-		created: 1
-	};
-	const mainAgentId = thread.mainAgentId ?? void 0;
-	let projectId = thread.projectId;
-	if (isBotChannelId(trigger.channelId)) {
-		if ((await courier.state(trigger.channelId, "trigger_meta", trigger.id))?.chatId?.startsWith("room:")) projectId = null;
+	await db.inbox.setActionPayload(row.id, JSON.stringify({
+		...parsed,
+		_executed: outcome
+	})).catch(() => void 0);
+	return outcome;
+}
+function formatRepoActionAnswer(answer, outcome) {
+	if (outcome.ok) return `${answer}\n[仓库已自动落地] projectId=${outcome.projectId} (${outcome.projectName}), repositoryId=${outcome.repositoryId} (${outcome.repositoryName}), directory=${outcome.directory}`;
+	return `${answer}\n[仓库落地失败] ${outcome.error ?? "unknown_error"}`;
+}
+function orchestratorMessagePriority(message, passiveTriggerIds) {
+	if (!Boolean(message.triggerId && passiveTriggerIds.has(message.triggerId))) {
+		if (message.id.startsWith("supermesh:answer:") || message.kind === "ask" || message.kind === "trigger" && (message.trigger?.strength === "explicit" || message.trigger?.mentioned === true)) return 0;
+		return 1;
 	}
-	const inboxId = `${trigger.id}:inbox:reception`;
-	const delivered = await triggerRouting.deliver(trigger.id, [{
+	return message.message.includes("· 紧急 ·") ? 2 : 3;
+}
+// src/service/bot.ts
+const instances = /* @__PURE__ */ new Map();
+const configLocks = /* @__PURE__ */ new Map();
+const accountLocks = /* @__PURE__ */ new Map();
+let roleWriteLock = Promise.resolve();
+let booted = false;
+function ensureBooted() {
+	if (booted) return;
+	registerBotDriver(dsBotDriver);
+	for (const driver of listBotDrivers()) if (!instances.has(driver.id)) instances.set(driver.id, buildBotInstance(driver));
+	booted = true;
+}
+function ensureInstance(id) {
+	ensureBooted();
+	const existing = instances.get(id);
+	if (existing) return existing;
+	const driver = getBotDriver(id);
+	if (!driver) return void 0;
+	const instance = buildBotInstance(id === driver.id ? driver : {
+		...driver,
+		id
+	});
+	instances.set(id, instance);
+	return instance;
+}
+function serializeRoleWrite(action) {
+	const next = roleWriteLock.then(action);
+	roleWriteLock = next.then(() => void 0, () => void 0);
+	return next;
+}
+function serializeConfigWrite(id, fn) {
+	const task = (configLocks.get(id) ?? Promise.resolve()).then(fn);
+	const barrier = task.then(() => void 0, () => void 0);
+	configLocks.set(id, barrier);
+	return task.finally(() => {
+		if (configLocks.get(id) === barrier) configLocks.delete(id);
+	});
+}
+function serializeAccountSync(id, fn) {
+	const task = (accountLocks.get(id) ?? Promise.resolve()).then(fn, fn);
+	const barrier = task.then(() => void 0, () => void 0);
+	accountLocks.set(id, barrier);
+	return task.finally(() => {
+		if (accountLocks.get(id) === barrier) accountLocks.delete(id);
+	});
+}
+function readConfigurationMetadata(raw) {
+	if (!raw) return {
+		commitName: "",
+		commitEmail: "",
+		providerId: "",
+		meshBot: false
+	};
+	const value = JSON.parse(raw);
+	if (!value || typeof value !== "object" || !("commitName" in value) || !("commitEmail" in value) || typeof value.commitName !== "string" || typeof value.commitEmail !== "string" || "providerId" in value && value.providerId !== void 0 && typeof value.providerId !== "string") throw new Error("invalid_channel_metadata");
+	return {
+		commitName: value.commitName,
+		commitEmail: value.commitEmail,
+		providerId: "providerId" in value && typeof value.providerId === "string" ? value.providerId : "",
+		meshBot: "meshBot" in value && value.meshBot === true
+	};
+}
+async function resolveMeshBot() {
+	const metadata = readConfigurationMetadata((await db.sourceState.find("ds-bot", "configuration"))?.value);
+	const providerId = metadata.meshBot ? metadata.providerId : "";
+	const dsBotAvailable = isDsBotAvailable();
+	const current = providerId && dsBotAvailable ? listDsBots().find((item) => item.botId === providerId) : void 0;
+	const appId = dsBotAvailable ? current?.botId ?? "" : providerId;
+	return {
+		configured: Boolean(providerId),
+		dsBotAvailable,
+		appId,
+		hasCredential: Boolean(appId),
+		botName: current?.botName
+	};
+}
+async function configStorageKey(id) {
+	const { appId } = await resolveMeshBot();
+	return `chat-config:${id}:${encodeURIComponent(appId)}.json`;
+}
+async function loadStoredConfig(id, key) {
+	return sanitizeDsBotConfig(normalizeChatConfig(await storage.getItem(key ?? await configStorageKey(id))));
+}
+function mergeConfigPatch(currentConfig, chatPatch) {
+	return normalizeChatConfig({
+		...currentConfig,
+		...chatPatch,
+		access: chatPatch.access ? {
+			...currentConfig.access,
+			...chatPatch.access
+		} : currentConfig.access,
+		observer: chatPatch.observer ? {
+			...currentConfig.observer,
+			...chatPatch.observer,
+			criteria: chatPatch.observer.criteria ? {
+				...currentConfig.observer.criteria,
+				...chatPatch.observer.criteria
+			} : currentConfig.observer.criteria
+		} : currentConfig.observer,
+		updatedAt: now()
+	});
+}
+async function resolveStoredCredentials() {
+	const { appId } = await resolveMeshBot();
+	return appId ? {
+		appId,
+		appSecret: ""
+	} : null;
+}
+async function isChannelEnabled(id) {
+	const [row, mesh] = await Promise.all([db.channel.findById(id), resolveMeshBot()]);
+	return Boolean(row?.enabled) && mesh.hasCredential;
+}
+async function syncBotAccountStatus(id, status) {
+	await serializeAccountSync(id, async () => {
+		const existing = await db.channelAccount.findById(`${id}:bot`);
+		if (!existing) return;
+		const nextStatus = status.status === "connected" ? "online" : "offline";
+		if (status.botName && (existing.name !== status.botName || status.botAvatar !== void 0 && existing.avatar !== status.botAvatar)) await db.channelAccount.update(existing.id, {
+			name: status.botName,
+			...status.botAvatar !== void 0 ? { avatar: status.botAvatar } : {},
+			status: nextStatus
+		});
+		else if (existing.status !== nextStatus) await db.channelAccount.setStatus(existing.id, nextStatus);
+	});
+}
+function buildBotInstance(driver) {
+	return createDsBotChannel(driver, {
+		loadCredentials: () => resolveStoredCredentials(),
+		loadConfig: () => loadStoredConfig(driver.id),
+		isEnabled: () => isChannelEnabled(driver.id),
+		resolveMainAgentId: () => mainAgent.resolveChannelOwner(driver.id),
+		onStatusChange: (status) => {
+			syncBotAccountStatus(driver.id, status);
+		},
+		wakeInbox: async () => {
+			await inbox.deliverAnswers().catch(() => void 0);
+			await inbox.deliver().catch(() => void 0);
+		}
+	});
+}
+function validateMeshBotName(raw) {
+	const meshBotName = raw === void 0 ? "Mesh" : typeof raw === "string" ? raw.trim() : "";
+	if (!meshBotName || meshBotName.length > 40 || /[@`\r\n]/.test(meshBotName) || [
+		"all",
+		"everyone",
+		"所有人",
+		"全体",
+		"user",
+		"you"
+	].includes(meshBotName.toLowerCase())) throw new TypeError("invalid_mesh_bot_name");
+	return meshBotName;
+}
+function listWorkspaceDirectories() {
+	try {
+		return getServerContext(server).workspaceRegistry.list().map((item) => item.path);
+	} catch {
+		return [];
+	}
+}
+async function latestDropOf(id) {
+	const rejected = await db.triggerDisposition.latestRejected(id);
+	if (!rejected) return null;
+	let senderId;
+	const meta = await db.sourceState.find(id, `trigger_meta:${rejected.triggerId}`);
+	if (meta) try {
+		const parsed = JSON.parse(meta.value);
+		if (parsed && typeof parsed === "object" && "senderId" in parsed && typeof parsed.senderId === "string" && parsed.senderId.trim()) senderId = parsed.senderId.trim();
+	} catch {}
+	return {
+		reason: rejected.outcome,
+		actor: rejected.actorName?.trim() || "unknown",
+		...senderId ? { senderId } : {},
+		at: rejected.at
+	};
+}
+function pickBestRoomTitle(candidates) {
+	const values = [
+		candidates.overrideName,
+		candidates.platformName,
+		candidates.metaTitle,
+		candidates.threadTitle
+	];
+	for (const value of values) {
+		const clean = value ? sanitizeChatTitle(value) : "";
+		if (clean && !isOpaqueIdentifier(clean) && !isSyntheticChatTitle(clean)) return clean;
+	}
+	for (const value of values) {
+		const clean = value ? sanitizeChatTitle(value) : "";
+		if (clean) return clean;
+	}
+	return "";
+}
+async function buildChannelViewInternal(id, row, members) {
+	ensureBooted();
+	const resolvedRow = row ?? await db.channel.findById(id);
+	const resolvedMembers = members ?? (await db.channelAccount.findByChannel(id)).map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({
+		id: accountId,
+		channelId,
+		role,
+		name,
+		avatar,
+		status,
+		createdAt
+	}));
+	const platform = botPlatformOf(id) ?? "ds-bot";
+	const [mesh, chatConfig, lastDrop] = await Promise.all([
+		resolveMeshBot(),
+		loadStoredConfig(id).catch(() => sanitizeDsBotConfig(normalizeChatConfig(null))),
+		latestDropOf(id)
+	]);
+	const driverStatus = instances.get(id)?.connectionStatus() ?? { status: "disconnected" };
+	const driver = getBotDriver(id);
+	const enabled = Boolean(resolvedRow?.enabled) && mesh.hasCredential;
+	const configured = mesh.configured;
+	const isOnline = driverStatus.status === "connected";
+	const accounts = resolvedMembers.filter((member) => mesh.hasCredential && member.role === "bot").map((member) => ({
+		...member,
+		name: mesh.botName ?? member.name
+	}));
+	const meshRoomList = mesh.dsBotAvailable && mesh.appId ? listMeshRooms(mesh.appId) : void 0;
+	const workspaceDirectories = meshRoomList?.length ? listWorkspaceDirectories() : [];
+	const meshRooms = meshRoomList ? (await Promise.all(meshRoomList.map(async (room) => meshRoomProject(room.chatId, resolveGroupPolicy(chatConfig, room.chatId).defaultProjectId, workspaceDirectories)))).flatMap((room) => room ? [room] : []) : void 0;
+	return {
+		id,
+		kind: platform,
+		category: "bot",
+		mainAgentId: resolvedRow?.mainAgentId ?? "default",
+		name: resolvedRow?.name ?? driver?.name ?? "DS Bot",
+		host: resolvedRow?.host ?? null,
+		enabled,
+		createdAt: resolvedRow?.createdAt ?? "",
+		accounts,
+		configured,
+		supported: true,
+		hasCredential: mesh.hasCredential,
+		status: !configured || !mesh.hasCredential ? "unconfigured" : !enabled ? "disabled" : isOnline ? "online" : "offline",
+		commitName: "",
+		commitEmail: "",
+		commitEmailSuggestion: "",
+		providerId: mesh.appId,
+		lastDrop: lastDrop && lastDrop.senderId !== `ds-bot:${mesh.appId}:user` && !lastDrop.senderId?.startsWith(`ds-bot:${mesh.appId}:bot:`) ? null : lastDrop,
+		capabilities: driver ? listBotCapabilities(driver) : [],
+		authMethods: ["native"],
+		supportsMultiInstance: false,
+		appId: mesh.appId,
+		dsBotAvailable: mesh.dsBotAvailable,
+		...meshRooms ? { meshRooms } : {},
+		chatConfig,
+		connectionStatus: !enabled ? "disconnected" : driverStatus.status,
+		connectionError: !enabled ? null : driverStatus.lastError ?? null
+	};
+}
+async function buildRoomsOverviewInternal(id) {
+	ensureBooted();
+	const driver = instances.get(id)?.driver ?? getBotDriver(id);
+	const [row, config, metas, archivedIds, threads, mesh] = await Promise.all([
+		db.channel.findById(id),
+		loadStoredConfig(id),
+		listChatRoomMetas(id),
+		listArchivedChatIds(id),
+		db.thread.listByChannel(id),
+		resolveMeshBot()
+	]);
+	const channelEnabled = Boolean(row?.enabled) && mesh.hasCredential;
+	const connectionStatus = instances.get(id)?.connectionStatus().status ?? "disconnected";
+	const overview = {
+		channelId: id,
+		name: row?.name ?? driver?.name ?? formatChannelName(id),
+		enabled: channelEnabled,
+		connectionStatus,
+		observerEnabled: false,
+		budget: {
+			used: 0,
+			limit: 0,
+			remaining: null,
+			windowResetAt: null
+		},
+		criteria: {
+			instructions: "",
+			focusTopics: [],
+			ignoreTopics: []
+		}
+	};
+	const groupMap = /* @__PURE__ */ new Map();
+	for (const group of config.groups) groupMap.set(group.chatId, group);
+	const metaMap = /* @__PURE__ */ new Map();
+	for (const meta of metas) metaMap.set(meta.chatId, meta);
+	const liveRoomNames = /* @__PURE__ */ new Map();
+	if (mesh.dsBotAvailable && mesh.appId) for (const room of listMeshRooms(mesh.appId)) liveRoomNames.set(room.chatId, room.name);
+	const threadMetaByChat = /* @__PURE__ */ new Map();
+	for (const thread of threads) {
+		if (thread.kind !== "chat") continue;
+		const { scope, chatId } = extractBotScopeAndId(id, thread.refId);
+		if (!chatId) continue;
+		const prev = threadMetaByChat.get(chatId);
+		if (!prev || thread.updatedAt > (prev.updatedAt ?? "")) threadMetaByChat.set(chatId, {
+			scope,
+			...thread.title ? { title: thread.title } : {},
+			updatedAt: thread.updatedAt
+		});
+	}
+	const allChatIds = /* @__PURE__ */ new Set([
+		...groupMap.keys(),
+		...metaMap.keys(),
+		...archivedIds,
+		...threadMetaByChat.keys(),
+		...liveRoomNames.keys()
+	]);
+	const rooms = await Promise.all([...allChatIds].map(async (chatId) => {
+		const override = groupMap.get(chatId);
+		const meta = metaMap.get(chatId);
+		const threadInfo = threadMetaByChat.get(chatId);
+		const archived = await readChatArchive(id, chatId);
+		const lastArchived = archived.at(-1);
+		const parsed = parseDsBotChatId(chatId);
+		const scope = override ? "group" : parsed?.scope ?? meta?.scope ?? threadInfo?.scope ?? lastArchived?.scope ?? "group";
+		const policy = resolveGroupPolicy(config, chatId);
+		const listened = scope === "group" ? isGroupListened(config, chatId) : true;
+		const title = pickBestRoomTitle({
+			overrideName: override?.name,
+			platformName: scope === "group" ? liveRoomNames.get(chatId) : void 0,
+			metaTitle: meta?.title,
+			threadTitle: threadInfo?.title
+		}) || chatId;
+		const lastMessageAt = meta?.lastMessageAt || lastArchived?.createdAt || threadInfo?.updatedAt;
+		const lastMessagePreview = sanitizeChatText(meta?.lastMessagePreview || lastArchived?.text || "").replace(/\s+/g, " ").trim().slice(0, 140) || void 0;
+		const lastSenderName = meta?.lastSenderName || lastArchived?.senderName;
+		return {
+			channelId: id,
+			chatId,
+			scope,
+			title,
+			configured: Boolean(override),
+			listened,
+			passiveGroupEnabled: false,
+			passiveTicketPolicy: policy.passiveTicketPolicy,
+			...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
+			archivedCount: archived.length,
+			...lastMessageAt ? { lastMessageAt } : {},
+			...lastMessagePreview ? { lastMessagePreview } : {},
+			...lastSenderName ? { lastSenderName } : {},
+			live: {
+				phase: !channelEnabled || !listened ? "disabled" : "idle",
+				bufferedCount: 0,
+				readinessReason: "empty",
+				nextEvaluateAt: null,
+				cooldownUntil: null
+			}
+		};
+	}));
+	rooms.sort((a, b) => {
+		const aTime = a.lastMessageAt ?? "";
+		const bTime = b.lastMessageAt ?? "";
+		if (aTime !== bTime) return bTime.localeCompare(aTime);
+		return a.chatId.localeCompare(b.chatId);
+	});
+	return {
+		overview,
+		config,
+		rooms,
+		liveRoomNames
+	};
+}
+const bot = defineService({
+	async start(signal) {
+		ensureBooted();
+		for (const instance of instances.values()) await instance.start(signal).catch(() => void 0);
+	},
+	async stop() {
+		for (const instance of instances.values()) await instance.stop().catch(() => void 0);
+	},
+	async reconcile(id = "ds-bot", signal) {
+		ensureBooted();
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		await ensureInstance(id)?.reconcile(signal);
+	},
+	async flushAll(signal) {
+		ensureBooted();
+		const results = [];
+		for (const instance of instances.values()) {
+			signal?.throwIfAborted();
+			const flushed = await instance.flush(signal);
+			for (const item of flushed) results.push({
+				channelId: instance.id,
+				...item
+			});
+		}
+		return results;
+	},
+	getChannel(id = "ds-bot") {
+		return isBotChannelId(id) ? ensureInstance(id) : void 0;
+	},
+	statusOf(id = "ds-bot") {
+		ensureBooted();
+		return instances.get(id)?.connectionStatus() ?? { status: "disconnected" };
+	},
+	meshBot() {
+		return resolveMeshBot();
+	},
+	isAvailable() {
+		return isDsBotAvailable();
+	},
+	listBots() {
+		return listDsBots();
+	},
+	listRooms(botId) {
+		return listMeshRooms(botId);
+	},
+	readDirectory(botId) {
+		return readDsBotDirectory(botId);
+	},
+	workspaceDirectories() {
+		return meshWorkspaceDirectories();
+	},
+	async createRole(name = "Mesh") {
+		return createMeshBot(validateMeshBotName(name));
+	},
+	deleteRole(botId) {
+		return serializeRoleWrite(async () => {
+			ensureBooted();
+			const mesh = await resolveMeshBot();
+			if (!mesh.dsBotAvailable) throw new ChannelError("mesh_bot_unavailable");
+			if (!mesh.hasCredential || mesh.appId !== botId) throw new ChannelError("mesh_bot_changed");
+			await deleteMeshBot(botId);
+			await instances.get("ds-bot")?.stop();
+			await accountLocks.get("ds-bot");
+			await db.channel.removeMeshBinding();
+			return buildChannelViewInternal("ds-bot");
+		});
+	},
+	isMeshBotSender(channelId, userId) {
+		return isMeshBotSender(channelId, userId);
+	},
+	async administratorsFor(channelId, senderId) {
+		const identities = await administrator.identities(channelId);
+		if (senderId) {
+			if (isMeshBotSender(channelId, senderId)) return [];
+			const { appId } = await resolveMeshBot();
+			if (appId && senderId === `ds-bot:${appId}:user`) return [...identities, senderId];
+		}
+		return identities;
+	},
+	checkAccess(config, userId, administrators = [], channelId = "ds-bot") {
+		return checkBotUserAccess(config, userId, administrators, channelId);
+	},
+	evaluateAccess(config, input) {
+		return evaluateBotAccess(config, input);
+	},
+	async getCredentialsSummary() {
+		const { appId, hasCredential } = await resolveMeshBot();
+		return {
+			hasCredential,
+			appId
+		};
+	},
+	loadConfig(id = "ds-bot") {
+		return loadStoredConfig(id);
+	},
+	async saveConfig(id, patch) {
+		ensureBooted();
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("invalid_channel_config");
+		const allowedKeys = /* @__PURE__ */ new Set([
+			"enabled",
+			"createMeshBot",
+			"meshBotName",
+			"chatConfig"
+		]);
+		if (Object.keys(patch).some((key) => !allowedKeys.has(key))) throw new TypeError("invalid_channel_config");
+		if (patch.enabled !== void 0 && typeof patch.enabled !== "boolean") throw new TypeError("invalid_channel_config");
+		if (patch.createMeshBot !== void 0 && (patch.createMeshBot !== true || patch.enabled !== true || patch.chatConfig !== void 0)) throw new TypeError("invalid_channel_config");
+		if (patch.meshBotName !== void 0 && !patch.createMeshBot) throw new TypeError("invalid_channel_config");
+		const meshBotName = validateMeshBotName(patch.meshBotName);
+		if (patch.enabled === false && patch.chatConfig === void 0) return bot.removeCredentials(id);
+		const instance = ensureInstance(id);
+		const existingRow = await db.channel.findById(id);
+		const platformKind = botPlatformOf(id) ?? id;
+		const ownerMainAgentId = existingRow?.mainAgentId ?? "default";
+		const storedCreds = await resolveStoredCredentials();
+		let probed;
+		if (!storedCreds) {
+			if (!patch.createMeshBot) throw new TypeError("channel_account_required");
+			try {
+				probed = await createMeshBot(meshBotName);
+			} catch (error) {
+				if (error instanceof ChannelError && error.code === "bot_name_taken") throw new TypeError("bot_name_taken");
+				if (error instanceof ChannelError && (error.code === "not_logged_in" || error.code === "not_found")) throw new TypeError("channel_account_required");
+				throw new Error("channel_save_failed");
+			}
+		}
+		const nextAppId = probed?.botId ?? storedCreds?.appId ?? "";
+		const hasEffectiveCreds = Boolean(nextAppId);
+		const enabled = patch.enabled ?? (Boolean(probed) || Boolean(existingRow?.enabled));
+		if (enabled && !hasEffectiveCreds) throw new TypeError("channel_account_required");
+		const chatConfigPatch = patch.chatConfig;
+		if (chatConfigPatch !== void 0) {
+			if (!chatConfigPatch || typeof chatConfigPatch !== "object" || Array.isArray(chatConfigPatch)) throw new TypeError("invalid_chat_config");
+			mergeConfigPatch(await loadStoredConfig(id), chatConfigPatch);
+		}
+		try {
+			const existingAccount = await db.channelAccount.findById(`${id}:bot`);
+			const providerId = probed?.botId ?? nextAppId;
+			const botAccount = probed ? {
+				name: probed.botName,
+				avatar: null,
+				providerId: probed.botId
+			} : !existingAccount && hasEffectiveCreds ? {
+				name: instance.driver.name,
+				avatar: null,
+				providerId: nextAppId
+			} : void 0;
+			await db.channel.saveConfiguration(id, existingRow?.name ?? instance.driver.name, null, enabled, {
+				commitName: "",
+				commitEmail: "",
+				providerId,
+				meshBot: true
+			}, botAccount, false, {
+				kind: platformKind,
+				mainAgentId: ownerMainAgentId
+			});
+			if (!enabled) await instance.stop();
+			if (chatConfigPatch !== void 0) await serializeConfigWrite(id, async () => {
+				const key = await configStorageKey(id);
+				const mergedConfig = sanitizeDsBotConfig(mergeConfigPatch(await loadStoredConfig(id, key), chatConfigPatch));
+				await storage.setItem(key, mergedConfig);
+			});
+		} catch (error) {
+			if (error instanceof TypeError) throw error;
+			throw new Error("channel_save_failed");
+		}
+		if (enabled) await instance.reconcile().catch(() => void 0);
+		await accountLocks.get(id);
+		return buildChannelViewInternal(id);
+	},
+	async removeCredentials(id = "ds-bot") {
+		ensureBooted();
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		const instance = ensureInstance(id);
+		await db.channel.removeCredentials(id);
+		await instance.stop();
+		await accountLocks.get(id);
+		return buildChannelViewInternal(id);
+	},
+	buildChannelView(id, row, members) {
+		return buildChannelViewInternal(id, row, members);
+	},
+	async listMembers(id = "ds-bot") {
+		ensureBooted();
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		const [config, rawMembers, metas, mesh] = await Promise.all([
+			loadStoredConfig(id),
+			readChatKnownMembers(id),
+			listChatRoomMetas(id),
+			resolveMeshBot()
+		]);
+		const groupNames = /* @__PURE__ */ new Map();
+		for (const group of config.groups) if (group.name?.trim()) groupNames.set(group.chatId, group.name.trim());
+		const liveRoomNames = /* @__PURE__ */ new Map();
+		if (mesh.dsBotAvailable && mesh.appId) for (const room of listMeshRooms(mesh.appId)) liveRoomNames.set(room.chatId, room.name);
+		const metaTitles = /* @__PURE__ */ new Map();
+		for (const meta of metas) if (meta.title?.trim()) metaTitles.set(meta.chatId, meta.title.trim());
+		return {
+			channelId: id,
+			members: rawMembers.filter((item) => item.senderId === `ds-bot:${mesh.appId}:user` || item.senderId.startsWith(`ds-bot:${mesh.appId}:bot:`)).map((item) => {
+				const chatTitle = pickBestRoomTitle({
+					overrideName: groupNames.get(item.chatId),
+					platformName: item.scope === "group" ? liveRoomNames.get(item.chatId) : void 0,
+					metaTitle: metaTitles.get(item.chatId),
+					threadTitle: item.chatTitle
+				}) || void 0;
+				const boundAccount = resolveBoundAccount(config, item.senderId);
+				return {
+					...item,
+					...chatTitle ? { chatTitle } : {},
+					...boundAccount ? { boundAccount } : {}
+				};
+			})
+		};
+	},
+	async listRoomsOverview(id = "ds-bot", query) {
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		const { overview, rooms } = await buildRoomsOverviewInternal(id);
+		const scopeFilter = query?.scope ?? "all";
+		const needle = query?.query?.trim().toLowerCase();
+		const filtered = rooms.filter((room) => {
+			if (scopeFilter !== "all" && room.scope !== scopeFilter) return false;
+			if (needle) {
+				const hitTitle = room.title.toLowerCase().includes(needle);
+				const hitId = room.chatId.toLowerCase().includes(needle);
+				const hitPreview = room.lastMessagePreview?.toLowerCase().includes(needle) ?? false;
+				if (!hitTitle && !hitId && !hitPreview) return false;
+			}
+			return true;
+		});
+		return {
+			channels: [overview],
+			rooms: filtered
+		};
+	},
+	async getRoomDetail(id, chatId, query) {
+		ensureBooted();
+		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
+		const targetChatId = chatId.trim();
+		if (!targetChatId) throw new TypeError("invalid_chat_id");
+		const [{ overview, config, rooms, liveRoomNames }, archived, dismissedRanges, roomMeta] = await Promise.all([
+			buildRoomsOverviewInternal(id),
+			readChatArchive(id, targetChatId),
+			readDismissedRanges(id, targetChatId),
+			readChatRoomMeta(id, targetChatId)
+		]);
+		const policy = resolveGroupPolicy(config, targetChatId);
+		const groupOverride = config.groups.find((group) => group.chatId === targetChatId);
+		const existingRoom = rooms.find((item) => item.chatId === targetChatId);
+		const parsed = parseDsBotChatId(targetChatId);
+		const scope = existingRoom?.scope ?? parsed?.scope ?? roomMeta?.scope ?? "group";
+		const listened = scope === "group" ? isGroupListened(config, targetChatId) : true;
+		const room = existingRoom ?? {
+			channelId: id,
+			chatId: targetChatId,
+			scope,
+			title: pickBestRoomTitle({
+				overrideName: groupOverride?.name,
+				platformName: scope === "group" ? liveRoomNames.get(targetChatId) : void 0,
+				metaTitle: roomMeta?.title
+			}) || targetChatId,
+			configured: Boolean(groupOverride),
+			listened,
+			passiveGroupEnabled: false,
+			passiveTicketPolicy: policy.passiveTicketPolicy,
+			...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
+			archivedCount: archived.length,
+			...roomMeta?.lastMessageAt ? { lastMessageAt: roomMeta.lastMessageAt } : {},
+			...roomMeta?.lastMessagePreview ? { lastMessagePreview: sanitizeChatText(roomMeta.lastMessagePreview) } : {},
+			...roomMeta?.lastSenderName ? { lastSenderName: roomMeta.lastSenderName } : {},
+			live: {
+				phase: !overview.enabled || !listened ? "disabled" : "idle",
+				bufferedCount: 0,
+				readinessReason: "empty",
+				nextEvaluateAt: null,
+				cooldownUntil: null
+			}
+		};
+		const dismissedByIndex = mapDismissedIndices(archived, dismissedRanges);
+		let dismissedCount = 0;
+		const allMessages = archived.map((msg, index) => {
+			const dismissed = dismissedByIndex.get(index);
+			const isDirect = Boolean(msg.mentionedBot || msg.scope === "direct" || scope === "direct");
+			let status;
+			if (msg.isBot) status = "bot";
+			else if (isDirect) status = "direct";
+			else if (msg.triggerId) status = "followed";
+			else if (dismissed) status = "dismissed";
+			else status = "archived";
+			if (status === "dismissed") dismissedCount += 1;
+			const resolvedTriggerId = msg.triggerId;
+			const resolvedThreadId = msg.threadId ?? (resolvedTriggerId ? resolvedTriggerId.split(":msg:")[0]?.split(":batch:")[0] : void 0);
+			return {
+				messageId: msg.messageId,
+				senderId: msg.senderId,
+				senderName: msg.senderName || msg.senderId,
+				isBot: Boolean(msg.isBot),
+				text: msg.text,
+				createdAt: msg.createdAt,
+				status,
+				...msg.kind ? { kind: msg.kind } : {},
+				...msg.imagePaths?.length ? { imagePaths: msg.imagePaths } : {},
+				...msg.attachments?.length ? { attachments: msg.attachments } : {},
+				...msg.replyToMessageId ? { replyToMessageId: msg.replyToMessageId } : {},
+				...msg.rootId ? { rootId: msg.rootId } : {},
+				...dismissed ? { dismissedReason: dismissed.reason } : {},
+				...resolvedTriggerId ? { triggerId: resolvedTriggerId } : {},
+				...resolvedThreadId ? { threadId: resolvedThreadId } : {}
+			};
+		});
+		const includeDismissed = query?.includeDismissed !== false;
+		const statusFilter = query?.status ?? "all";
+		const needle = query?.query?.trim().toLowerCase();
+		const messages = allMessages.filter((msg) => {
+			if (!includeDismissed && msg.status === "dismissed" && statusFilter !== "dismissed") return false;
+			if (statusFilter !== "all" && msg.status !== statusFilter) return false;
+			if (needle) {
+				const hitText = msg.text.toLowerCase().includes(needle);
+				const hitSender = msg.senderName.toLowerCase().includes(needle) || msg.senderId.toLowerCase().includes(needle);
+				const hitReason = msg.dismissedReason?.toLowerCase().includes(needle) ?? false;
+				if (!hitText && !hitSender && !hitReason) return false;
+			}
+			return true;
+		});
+		const emptyCriteria = {
+			instructions: "",
+			focusTopics: [],
+			ignoreTopics: []
+		};
+		return {
+			room,
+			channel: overview,
+			policy: {
+				directEnabled: policy.directEnabled,
+				passiveGroupEnabled: false,
+				passiveIntervalSeconds: 0,
+				passiveMessageCount: 0,
+				passiveTicketPolicy: policy.passiveTicketPolicy,
+				...policy.defaultProjectId ? { defaultProjectId: policy.defaultProjectId } : {},
+				observer: {
+					enabled: false,
+					quietSeconds: policy.observer.quietSeconds,
+					forceMessageCount: policy.observer.forceMessageCount,
+					forceWaitSeconds: policy.observer.forceWaitSeconds,
+					cooldownSeconds: policy.observer.cooldownSeconds,
+					hourlyBudget: policy.observer.hourlyBudget
+				}
+			},
+			rules: {
+				channelCriteria: emptyCriteria,
+				groupCriteria: {},
+				effectiveCriteria: emptyCriteria,
+				inheritedFocusTopics: [],
+				ownFocusTopics: [],
+				inheritedIgnoreTopics: [],
+				ownIgnoreTopics: [],
+				changes: []
+			},
+			totalMessages: allMessages.length,
+			dismissedCount,
+			messages,
+			runs: []
+		};
+	},
+	async roomContext(chatId, defaultProjectId) {
+		return meshRoomContext(chatId, defaultProjectId ?? resolveGroupPolicy(await loadStoredConfig("ds-bot"), chatId).defaultProjectId);
+	},
+	readGroupHistory(roomId, botId) {
+		return readDsBotGroupHistory(roomId, botId);
+	},
+	parseChatId(chatId) {
+		return parseDsBotChatId(chatId);
+	},
+	isDirectBotDelegation(thread) {
+		return isDirectBotDelegation(thread);
+	}
+});
+// src/service/authorization.ts
+const CLOSED_STATUS$1 = ["done", "cancelled"];
+const REASON_LABELS = {
+	administrator_removed: "管理员身份已被移除",
+	permission_denied: "当前渠道权限不足",
+	group_disabled: "来源群已停用或权限降级",
+	inference_disabled: "自动推断已关闭或不再允许",
+	approval_invalid: "审批确认已失效",
+	trigger_missing: "来源触发已不存在",
+	actor_mismatch: "来源发送者身份不匹配",
+	source_unlinked: "来源话题已解除关联"
+};
+function authorizationReasonLabel(reason) {
+	return reason && reason in REASON_LABELS ? REASON_LABELS[reason] : "授权已失效";
+}
+function authorizationDenialMessage(ticketId, reason) {
+	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`;
+}
+function canonical(value) {
+	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+	if (value && typeof value === "object") {
+		const record = value;
+		return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+	}
+	return JSON.stringify(value);
+}
+function sha256(value) {
+	return createHash("sha256").update(canonical(value)).digest("hex");
+}
+function isMessagingChannelId(value) {
+	return isChatChannelId(value) || isBotChannelId(value);
+}
+function extractScopeAndId(channelId, threadIdOrRefId) {
+	return isBotChannelId(channelId) ? extractBotScopeAndId(channelId, threadIdOrRefId) : extractChatScopeAndId(channelId, threadIdOrRefId);
+}
+async function loadChatConfig(channelId) {
+	return isBotChannelId(channelId) ? bot.loadConfig(channelId).catch(() => normalizeChatConfig(null)) : chat.loadConfig(channelId).catch(() => normalizeChatConfig(null));
+}
+async function triggerMeta(channelId, triggerId) {
+	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
+	if (!row) return void 0;
+	try {
+		const parsed = JSON.parse(row.value);
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : void 0;
+	} catch {
+		return;
+	}
+}
+async function chatAdminsFor(channelId, senderId) {
+	if (isBotChannelId(channelId)) return bot.administratorsFor(channelId, senderId);
+	return administrator.identities(channelId);
+}
+async function effectiveTicketPolicy(channelId, threadId) {
+	const config = await loadChatConfig(channelId);
+	const { scope, chatId } = extractScopeAndId(channelId, threadId);
+	if (scope === "direct") return "auto_create";
+	return resolveGroupPolicy(config, chatId).passiveTicketPolicy;
+}
+async function actorIsAdmin(trigger, scope) {
+	if (!trigger.human) return false;
+	const channelId = trigger.channelId;
+	if (!isMessagingChannelId(channelId)) return administrator.isAdministrator(channelId, trigger.actorName);
+	const sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName ?? "";
+	if (!sender) return false;
+	const config = await loadChatConfig(channelId);
+	const administrators = await chatAdminsFor(channelId, sender);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return false;
+	return isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId).isAdmin : checkUserAccess(config, sender, administrators, channelId).isAdmin;
+}
+async function policyDigest(channelId, scope) {
+	const settings = await setting.load();
+	const admins = (await administrator.identities(channelId)).sort();
+	if (!isMessagingChannelId(channelId)) return sha256({
+		version: 1,
+		inferred: settings.inferred,
+		admins
+	});
+	const config = await loadChatConfig(channelId);
+	const chatId = scope.chatId ?? "";
+	const group = chatId ? resolveGroupPolicy(config, chatId) : null;
+	return sha256({
+		version: 1,
+		inferred: settings.inferred,
+		admins,
+		channelId,
+		chatScope: scope.chatScope ?? null,
+		chatId: chatId || null,
+		directEnabled: config.directEnabled,
+		publicGroupChatEnabled: config.publicGroupChatEnabled,
+		passiveGroupEnabled: config.passiveGroupEnabled,
+		passiveTicketPolicy: config.passiveTicketPolicy,
+		groupListenMode: config.groupListenMode,
+		groupListened: chatId && (scope.chatScope ?? "group") === "group" ? isGroupListened(config, chatId) : null,
+		effective: group ? {
+			directEnabled: group.directEnabled,
+			publicGroupChatEnabled: group.publicGroupChatEnabled,
+			passiveGroupEnabled: group.passiveGroupEnabled,
+			passiveTicketPolicy: group.passiveTicketPolicy
+		} : null,
+		allowUsers: [...config.access.allowUsers].map((value) => value.toLowerCase()).sort(),
+		denyUsers: [...config.access.denyUsers].map((value) => value.toLowerCase()).sort(),
+		bindings: (config.access.bindings ?? []).map((binding) => ({
+			account: binding.account.toLowerCase(),
+			userIds: binding.userIds.map((value) => value.toLowerCase()).sort()
+		})).sort((left, right) => left.account.localeCompare(right.account))
+	});
+}
+async function scopeFor(ticketId, channelId, threadId, chatScope, chatId) {
+	const links = await db.ticketThread.listByTicket(ticketId);
+	const ticket = await db.ticket.findById(ticketId);
+	const threadIds = [...new Set(links.map((link) => link.threadId))].sort();
+	if (!isMessagingChannelId(channelId) || chatScope && chatId) return {
+		projectId: ticket?.projectId ?? "",
+		threadIds,
+		...chatScope ? { chatScope } : {},
+		...chatId ? { chatId } : {}
+	};
+	const thread = threadId ? await db.thread.findById(threadId) : void 0;
+	if (!thread) return {
+		projectId: ticket?.projectId ?? "",
+		threadIds
+	};
+	const extracted = extractScopeAndId(channelId, thread.refId);
+	return {
+		projectId: ticket?.projectId ?? "",
+		threadIds,
+		chatScope: extracted.scope,
+		chatId: extracted.chatId
+	};
+}
+async function prepareGrant(input) {
+	const trigger = input.triggerId ? await db.trigger.findById(input.triggerId) : void 0;
+	const threadId = input.threadId ?? trigger?.threadId ?? input.threadIds[0] ?? null;
+	const messaging = isMessagingChannelId(input.channelId);
+	const meta = trigger && messaging ? await triggerMeta(input.channelId, trigger.id) : void 0;
+	let chatScope;
+	let chatId;
+	if (messaging) {
+		chatScope = meta?.scope;
+		chatId = meta?.chatId;
+		if ((!chatScope || !chatId) && threadId) {
+			const thread = await db.thread.findById(threadId);
+			if (thread) {
+				const extracted = extractScopeAndId(input.channelId, thread.refId);
+				chatScope ??= extracted.scope;
+				chatId ??= extracted.chatId;
+			}
+		}
+	}
+	let actorName = input.actorName ?? trigger?.actorName ?? null;
+	let actorId = input.actorId;
+	if (actorId === void 0) actorId = messaging ? meta?.senderId ?? trigger?.actorName ?? null : trigger?.actorName ?? null;
+	actorName = actorName?.trim() || null;
+	actorId = actorId?.trim().toLowerCase() || null;
+	const scope = {
+		projectId: input.projectId,
+		threadIds: [...new Set(input.threadIds)].sort(),
+		...chatScope ? { chatScope } : {},
+		...chatId ? { chatId } : {}
+	};
+	return {
+		channelId: input.channelId,
+		triggerId: trigger?.id ?? input.triggerId ?? null,
+		threadId,
+		actorName,
+		actorId,
+		basis: input.basis,
+		scope: JSON.stringify(scope),
+		policyDigest: await policyDigest(input.channelId, scope)
+	};
+}
+async function resolvedScope(grant) {
+	const fallback = await scopeFor(grant.ticketId, grant.channelId, grant.threadId);
+	const parsed = parseAuthorizationScope(grant.scope) ?? fallback;
+	if (!isMessagingChannelId(grant.channelId) || parsed.chatScope && parsed.chatId) return parsed;
+	const threadId = grant.threadId ?? parsed.threadIds[0];
+	const thread = threadId ? await db.thread.findById(threadId) : void 0;
+	if (!thread) return parsed;
+	const extracted = extractScopeAndId(grant.channelId, thread.refId);
+	return {
+		projectId: parsed.projectId,
+		threadIds: parsed.threadIds,
+		chatScope: parsed.chatScope ?? extracted.scope,
+		chatId: parsed.chatId ?? extracted.chatId
+	};
+}
+async function nextAt(ticketId) {
+	const latest = await db.ticketAuthorization.latest(ticketId);
+	return new Date(Math.max(Date.now(), latest ? Date.parse(latest.createdAt) + 1 : 0)).toISOString();
+}
+async function appendGrant(ticketId, prepared) {
+	return db.ticketAuthorization.append({
+		id: randomUUID(),
+		ticketId,
+		...prepared,
+		createdAt: await nextAt(ticketId),
+		recheckedAt: null,
+		recheckResult: null,
+		recheckReason: null,
+		revokedAt: null
+	});
+}
+async function evaluateChatAdmin(channelId, actorId, scope) {
+	const config = await loadChatConfig(channelId);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
+	if (isChatChannelId(channelId) && isPrivateChatChannel(channelId)) return null;
+	const sender = actorId ?? "";
+	if (!sender) return "actor_mismatch";
+	const administrators = await chatAdminsFor(channelId, sender);
+	const decision = isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId) : checkUserAccess(config, sender, administrators, channelId);
+	if (decision.denied) return "permission_denied";
+	if (!decision.isAdmin) return "administrator_removed";
+	return null;
+}
+async function evaluateChatInferred(channelId, grant, scope) {
+	const config = await loadChatConfig(channelId);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
+	if (!isChatChannelId(channelId) || !isPrivateChatChannel(channelId)) {
+		const sender = grant.actorId ?? "";
+		if (!sender) return "actor_mismatch";
+		const administrators = await chatAdminsFor(channelId, sender);
+		const access = isBotChannelId(channelId) ? bot.evaluateAccess(config, {
+			channelId,
+			userId: sender,
+			scope: scope.chatScope ?? "group",
+			chatId: scope.chatId,
+			administrators
+		}) : evaluateChatAccess(config, {
+			channelId,
+			userId: sender,
+			scope: scope.chatScope ?? "group",
+			chatId: scope.chatId,
+			administrators
+		});
+		if (!access.allowed) {
+			const group = scope.chatId ? resolveGroupPolicy(config, scope.chatId) : config;
+			if ((scope.chatScope ?? "group") === "group" && !group.publicGroupChatEnabled && !access.denied) return "group_disabled";
+			return "permission_denied";
+		}
+	}
+	return (scope.chatScope === "direct" ? "auto_create" : await effectiveTicketPolicy(channelId, grant.threadId ?? scope.chatId ?? "")) === "auto_create" ? null : "inference_disabled";
+}
+async function evaluateGrant(grant, ticket, scope) {
+	if (grant.basis === "manual" || grant.basis === "self") return { allowed: true };
+	const channelId = grant.channelId;
+	if (grant.basis === "approval") {
+		const actorId = grant.actorId ?? (grant.actorName === "web" ? "web" : null);
+		if (!actorId || actorId === "web" || actorId === "owner") return { allowed: true };
+		if (isMessagingChannelId(channelId)) {
+			const denied = await evaluateChatAdmin(channelId, actorId, scope);
+			return denied ? {
+				allowed: false,
+				reason: denied
+			} : { allowed: true };
+		}
+		return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : {
+			allowed: false,
+			reason: "administrator_removed"
+		};
+	}
+	if (grant.basis === "inferred") {
+		if (isMessagingChannelId(channelId)) {
+			const denied = await evaluateChatInferred(channelId, grant, scope);
+			return denied ? {
+				allowed: false,
+				reason: denied
+			} : { allowed: true };
+		}
+		return (await setting.load()).inferred === "auto" ? { allowed: true } : {
+			allowed: false,
+			reason: "inference_disabled"
+		};
+	}
+	const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
+	if (!trigger) return {
+		allowed: false,
+		reason: "trigger_missing"
+	};
+	if (!trigger.human) return {
+		allowed: false,
+		reason: "actor_mismatch"
+	};
+	if (grant.basis === "subscribed_follow" && !(await db.ticketThread.listByTicket(ticket.id)).some((link) => link.threadId === trigger.threadId)) return {
+		allowed: false,
+		reason: "source_unlinked"
+	};
+	if (isMessagingChannelId(channelId)) {
+		let sender = grant.actorId;
+		if (sender) {
+			const meta = await triggerMeta(channelId, trigger.id);
+			if (meta?.senderId && meta.senderId.toLowerCase() !== sender.toLowerCase()) return {
+				allowed: false,
+				reason: "actor_mismatch"
+			};
+		} else sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName?.toLowerCase() ?? null;
+		const denied = await evaluateChatAdmin(channelId, sender, scope);
+		return denied ? {
+			allowed: false,
+			reason: denied
+		} : { allowed: true };
+	}
+	const identity = grant.actorId ?? grant.actorName;
+	if (!identity) return {
+		allowed: false,
+		reason: "actor_mismatch"
+	};
+	return await administrator.isAdministrator(channelId, identity) ? { allowed: true } : {
+		allowed: false,
+		reason: "administrator_removed"
+	};
+}
+async function appendRecheck(grant, verdict, digest) {
+	const at = await nextAt(grant.ticketId);
+	return db.ticketAuthorization.append({
+		id: randomUUID(),
+		ticketId: grant.ticketId,
+		channelId: grant.channelId,
+		triggerId: grant.triggerId,
+		threadId: grant.threadId,
+		actorName: grant.actorName,
+		actorId: grant.actorId,
+		basis: grant.basis,
+		scope: grant.scope,
+		policyDigest: digest,
+		createdAt: at,
+		recheckedAt: at,
+		recheckResult: verdict.allowed ? "allowed" : "denied",
+		recheckReason: verdict.allowed ? null : verdict.reason,
+		revokedAt: verdict.allowed ? null : at
+	});
+}
+async function synthesizeLegacyGrant(ticket) {
+	const links = await db.ticketThread.listByTicket(ticket.id);
+	const threadIds = links.map((link) => link.threadId);
+	const thread = links.length ? await db.thread.findById(links[0].threadId) : void 0;
+	const trigger = thread ? await db.trigger.findLatestByThread(thread.id) : void 0;
+	if (!trigger) return appendGrant(ticket.id, await prepareGrant({
+		channelId: ticket.channelId,
+		basis: "manual",
+		projectId: ticket.projectId,
+		threadIds,
+		threadId: links[0]?.threadId ?? null,
+		triggerId: null,
+		actorName: null,
+		actorId: null
+	}));
+	const prepared = await prepareGrant({
+		channelId: trigger.channelId,
+		basis: "inferred",
+		projectId: ticket.projectId,
+		threadIds: threadIds.length ? threadIds : [trigger.threadId],
+		triggerId: trigger.id,
+		threadId: trigger.threadId,
+		actorName: trigger.actorName
+	});
+	const scope = parseAuthorizationScope(prepared.scope);
+	const bots = await db.channelAccount.findByChannel(trigger.channelId);
+	const actor = (trigger.actorName ?? "").toLowerCase();
+	const self = actor !== "" && bots.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
+	const followers = await db.ticketThread.listFollowers(trigger.threadId);
+	const subscribed = trigger.ref !== "passive_batch" && followers.some((row) => !CLOSED_STATUS$1.includes(row.status));
+	let basis = "inferred";
+	if (self) basis = "self";
+	else if (await actorIsAdmin(trigger, scope)) basis = trigger.mentioned ? "admin_mention" : subscribed ? "subscribed_follow" : "inferred";
+	return appendGrant(ticket.id, {
+		...prepared,
+		basis
+	});
+}
+const authorization = defineService({
+	prepareGrant,
+	async recheck(ticketId, options = {}) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) throw new Error("工单不存在");
+		let grant = await db.ticketAuthorization.latestGrant(ticketId);
+		if (!grant) grant = await synthesizeLegacyGrant(ticket);
+		const scope = await resolvedScope(grant);
+		const digest = await policyDigest(grant.channelId, scope);
+		const latest = await db.ticketAuthorization.latest(ticketId);
+		if (options.dedupe && latest && latest.id !== grant.id && latest.recheckResult && latest.createdAt >= grant.createdAt && latest.policyDigest === digest) return {
+			allowed: latest.recheckResult === "allowed",
+			reason: latest.recheckResult === "denied" ? latest.recheckReason : null,
+			ticketId,
+			grant,
+			recheck: latest,
+			recorded: false
+		};
+		const verdict = await evaluateGrant(grant, ticket, scope);
+		const recheck = await appendRecheck(grant, verdict, digest);
+		return {
+			allowed: verdict.allowed,
+			reason: verdict.allowed ? null : verdict.reason,
+			ticketId,
+			grant,
+			recheck,
+			recorded: true
+		};
+	},
+	async confirm(ticketId, actorName = "owner") {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) throw new Error("工单不存在");
+		if (CLOSED_STATUS$1.includes(ticket.status)) throw new Error("工单已结束");
+		const links = await db.ticketThread.listByTicket(ticketId);
+		const grant = await appendGrant(ticketId, await prepareGrant({
+			channelId: ticket.channelId,
+			basis: "manual",
+			projectId: ticket.projectId,
+			threadIds: links.map((link) => link.threadId),
+			threadId: links[0]?.threadId ?? null,
+			triggerId: null,
+			actorName,
+			actorId: "owner"
+		}));
+		const scope = await resolvedScope(grant);
+		return {
+			grant,
+			recheck: await appendRecheck(grant, { allowed: true }, await policyDigest(grant.channelId, scope))
+		};
+	},
+	async list(ticketId) {
+		return db.ticketAuthorization.listByTicket(ticketId);
+	},
+	async notifyDenied(ticketId, decision) {
+		if (decision.allowed) return;
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return;
+		await db.inbox.enqueue({
+			id: `supermesh:authorization-denied:${decision.recheck.id}`,
+			type: "manager",
+			projectId: ticket.projectId,
+			origin: "system",
+			kind: "notice",
+			ticketId: ticket.id,
+			title: "授权复核未通过",
+			message: authorizationDenialMessage(ticket.id, decision.reason)
+		}).catch(() => void 0);
+	}
+});
+// src/service/ticket-revival.ts
+function escapeRegExp(value) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+/** 评论正文里点名了哪些票：按完整票号匹配，避免 T-1 误命中 T-10 或更长的词。 */
+function referencedTicketIds(text, tickets) {
+	const matched = [];
+	for (const ticket of tickets) {
+		if (!ticket.id || matched.includes(ticket.id)) continue;
+		if (new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(ticket.id)}(?![A-Za-z0-9_-])`, "i").test(text)) matched.push(ticket.id);
+	}
+	return matched;
+}
+/**
+* 话题订阅票的投递计划：活票照旧跟进；已结束票只在人的新消息里恢复。
+* 同一话题只有一张结束票时直接恢复；多张结束票必须由票号或引用消息明确指向一张，
+* 指不清就交给主编排分诊，不能默认总拉起最后一张，也不能静默丢掉人的后续。
+*/
+function planSubscriptionRecipients(input) {
+	const followers = input.tickets.filter((ticket) => ticket.status !== "cancelled");
+	const live = followers.filter((ticket) => ticket.status !== "done");
+	const done = followers.filter((ticket) => ticket.status === "done");
+	if (!input.human || !input.fresh) return {
+		revive: [],
+		follow: live,
+		triage: false
+	};
+	const pointed = new Set(input.pointedTicketIds ?? []);
+	for (const id of referencedTicketIds(input.body ?? "", input.tickets)) pointed.add(id);
+	const directed = input.tickets.filter((ticket) => pointed.has(ticket.id));
+	const explicit = directed.filter((ticket) => ticket.status === "done");
+	const directedCancelled = directed.some((ticket) => ticket.status === "cancelled");
+	if (!live.length) {
+		if (directedCancelled) return {
+			revive: [],
+			follow: [],
+			triage: done.length > 0
+		};
+		if (explicit.length === 1) return {
+			revive: explicit,
+			follow: [],
+			triage: false
+		};
+		if (explicit.length > 1) return {
+			revive: [],
+			follow: [],
+			triage: true
+		};
+		if (done.length === 1 && explicit.length === 0) return {
+			revive: done,
+			follow: [],
+			triage: false
+		};
+		return {
+			revive: [],
+			follow: [],
+			triage: done.length > 0
+		};
+	}
+	if (!directedCancelled && explicit.length === 1) return {
+		revive: explicit,
+		follow: live,
+		triage: false
+	};
+	return {
+		revive: [],
+		follow: live,
+		triage: false
+	};
+}
+/** 聊天里引用/回复到某张票的结果卡片或提问消息时，这条回复就明确指向那张票。 */
+async function quotedTicketIds(channelId, triggerId) {
+	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
+	if (!row) return [];
+	let meta;
+	try {
+		meta = JSON.parse(row.value);
+	} catch {
+		return [];
+	}
+	if (!meta || typeof meta !== "object" || Array.isArray(meta)) return [];
+	const record = meta;
+	const remoteIds = [record.replyToMessageId, record.parentId].filter((value) => typeof value === "string" && value.trim() !== "");
+	const ticketIds = /* @__PURE__ */ new Set();
+	for (const remoteId of remoteIds) {
+		const quoted = await db.inbox.findByExternalMessageId(remoteId);
+		if (quoted?.ticketId) ticketIds.add(quoted.ticketId);
+	}
+	return [...ticketIds];
+}
+async function reviveTicketFromFollowup(input) {
+	const decision = await authorization.recheck(input.ticket.id);
+	if (!decision.allowed) {
+		await authorization.notifyDenied(input.ticket.id, decision);
+		return false;
+	}
+	if (!await db.ticket.revive(input.ticket.id, input.at)) return false;
+	if (input.human !== false) await ticketMedia.ingestFromText(input.ticket.id, input.body, {
+		sourceTriggerId: input.triggerId,
+		createdAt: input.at
+	}).catch(() => void 0);
+	const previous = (await db.worker.listByTicket(input.ticket.id)).sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+	await db.worker.queue(input.ticket.id, input.ticket.projectId, previous ? previous.directCheckout === 1 : void 0, true, "human");
+	return true;
+}
+// src/service/trigger-routing.ts
+const CLOSED_STATUS = ["done", "cancelled"];
+function isLiveTicket(ticket) {
+	return !CLOSED_STATUS.includes(ticket.status);
+}
+function ticketTarget(ticket) {
+	return {
+		key: `${ticket.projectId}:ticket:${ticket.id}`,
+		type: "manager",
+		projectId: ticket.projectId,
+		ticketId: ticket.id
+	};
+}
+function models(trx) {
+	return {
+		inbox: new Inbox(trx),
+		thread: new Thread(trx),
+		ticket: new Ticket(trx),
+		trigger: new Trigger(trx),
+		route: new TriggerRoute(trx),
+		disposition: new TriggerDisposition(trx),
+		links: new TicketThread(trx)
+	};
+}
+function transact(work) {
+	return db.transaction().execute((trx) => work(models(trx)));
+}
+function readModels() {
+	return models(db);
+}
+async function ownersWithin(m, trigger) {
+	if (!trigger.human) return [];
+	return (await m.route.owners(trigger.id)).map((owner) => owner.ticketId);
+}
+async function deliverWithin(m, triggerId, entries, evaluationReason, at, reopen = false) {
+	const pending = [];
+	for (const entry of entries) {
+		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
+		const existing = await m.inbox.findById(inboxId);
+		if (existing) {
+			if (!reopen || existing.status === "pending" && existing.releasedAt === null) continue;
+			pending.push({
+				entry,
+				inboxId,
+				reopened: true
+			});
+			continue;
+		}
+		pending.push({
+			entry,
+			inboxId,
+			reopened: false
+		});
+	}
+	if (!pending.length) return { created: 0 };
+	await m.disposition.appendIfLatestDiffers({
+		triggerId,
+		stage: "evaluation",
+		outcome: "entered",
+		reason: evaluationReason,
+		at
+	});
+	for (const { entry, inboxId, reopened } of pending) {
+		const payload = {
+			id: inboxId,
+			type: entry.target.type,
+			origin: entry.origin,
+			kind: entry.kind,
+			mainAgentId: entry.target.mainAgentId ?? null,
+			message: entry.message,
+			title: entry.title ?? null,
+			projectId: entry.target.projectId,
+			ticketId: entry.target.ticketId,
+			triggerId,
+			threadId: entry.threadId ?? null
+		};
+		if (reopened) await m.inbox.reopenForTrigger(payload);
+		else await m.inbox.enqueue(payload);
+		await m.disposition.append({
+			triggerId,
+			stage: "delivery",
+			outcome: "queued",
+			reason: entry.reason,
+			at,
+			ticketId: entry.target.ticketId
+		});
+	}
+	return { created: pending.length };
+}
+async function queueReassessmentWithin(m, trigger, at) {
+	const state = await m.route.find(trigger.id);
+	if (!state || state.requeued) return false;
+	const thread = await m.thread.findById(trigger.threadId);
+	const reasons = state.handbacks.map((item) => `${item.ticketId}：${item.reason}`).join("\n");
+	await m.inbox.enqueue({
+		id: `${trigger.id}:inbox:main:reassess`,
+		type: "orchestrator",
+		origin: "channel",
+		kind: "trigger",
+		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
+		title: thread?.title ?? null,
+		projectId: thread?.projectId ?? null,
+		ticketId: null,
+		triggerId: trigger.id,
+		threadId: trigger.threadId
+	});
+	await m.route.markRequeued(trigger.id, at);
+	return true;
+}
+function evaluationLabel(targets) {
+	const labels = targets.map((target) => {
+		if (target.type === "orchestrator") return "主编排";
+		if (target.ticketId) return `工单 ${target.ticketId}`;
+		return "项目编排";
+	});
+	return `进入评估：${[...new Set(labels)].join("、")}`;
+}
+const triggerRouting = defineService({
+	ticketTarget,
+	isLiveTicket,
+	async state(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? {
+			trigger,
+			state: await db.triggerRoute.find(trigger.id)
+		} : void 0;
+	},
+	async recordAdmission(triggerId, outcome, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		if (!await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "admission",
+			outcome,
+			reason,
+			at
+		})) return false;
+		if (outcome !== "admitted") await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason: "未通过来源准入，未进入评估",
+			at
+		});
+		return true;
+	},
+	async recordAdmitted(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, "admitted", reason, at);
+	},
+	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
+	},
+	async recordDeferred(triggerId, reason = "全局处理已暂停，恢复后重新评估", at = (/* @__PURE__ */ new Date()).toISOString()) {
+		await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "paused",
+			reason,
+			at
+		});
+	},
+	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason,
+			at
+		});
+	},
+	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
+		const detail = note ? conciseReason(note, "", 120) : "";
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "ticket",
+			outcome: "created",
+			reason: detail ? `已创建工单 ${ticketId}：${detail}` : `已创建工单 ${ticketId}`,
+			at,
+			ticketId
+		});
+	},
+	async recordApprovalDenied(triggerId, code, actorName, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const actor = actorName?.trim();
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "approval",
+			outcome: code,
+			reason: actor ? `${actor} 不是管理员，不能审批建单；请由管理员确认` : `${admissionReason(code)}；审批未通过`,
+			at
+		});
+	},
+	async recordFanout(triggerId, entries) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) return void 0;
+		const normalized = entries.map((entry) => typeof entry === "string" ? {
+			ticketId: entry,
+			role: "follow"
+		} : entry);
+		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString(), options) {
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId, void 0, at);
+			return { created: 0 };
+		}
+		const targets = entries.map((entry) => entry.target);
+		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at, options?.reopen ?? false));
+	},
+	async isContextOnly(triggerId, ticketId) {
+		return await db.triggerRoute.relationOf(triggerId, ticketId) === "context";
+	},
+	async deliverToTicket(triggerId, thread, ticket, title, message, relation) {
+		const context = relation === "context";
+		await triggerRouting.deliver(triggerId, [{
+			target: ticketTarget(ticket),
+			origin: "channel",
+			kind: context ? "notice" : "trigger",
+			title: context ? `仅上下文 · ${title}` : title,
+			message,
+			threadId: thread.id,
+			reason: context ? `仅上下文投递：${ticket.id}` : `发给工单 ${ticket.id} 的项目编排`
+		}], context ? `仅上下文投递：工单 ${ticket.id}` : evaluationLabel([ticketTarget(ticket)]));
+	},
+	async owners(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? ownersWithin(readModels(), trigger) : [];
+	},
+	async traces(triggerIds) {
+		const ids = triggerIds ?? (await db.trigger.listRecent(1e3)).map((row) => row.id);
+		if (!ids.length) return [];
+		const [routes, dispositions] = await Promise.all([db.triggerRoute.listStates(ids), db.triggerDisposition.listByTriggers(ids)]);
+		const dispositionsByTrigger = /* @__PURE__ */ new Map();
+		for (const row of dispositions) {
+			const entry = {
+				id: row.id,
+				triggerId: row.triggerId,
+				stage: row.stage,
+				outcome: row.outcome,
+				reason: row.reason,
+				at: row.at,
+				ticketId: row.ticketId
+			};
+			const list = dispositionsByTrigger.get(row.triggerId);
+			if (list) list.push(entry);
+			else dispositionsByTrigger.set(row.triggerId, [entry]);
+		}
+		const traces = [];
+		for (const triggerId of ids) {
+			const route = routes.get(triggerId);
+			const rows = dispositionsByTrigger.get(triggerId) ?? [];
+			if (!route && !rows.length) continue;
+			traces.push({
+				triggerId,
+				requeued: route?.requeued ?? false,
+				requeuedAt: route?.requeuedAt ?? null,
+				fanout: route?.fanouts ?? [],
+				handbacks: route?.handbacks ?? [],
+				dispositions: rows
+			});
+		}
+		return traces;
+	},
+	async dispatchToSubscribedTickets(triggerId, thread, ticketsOrTitle, titleOrMessage, explicitMessage) {
+		if (await processing.isPaused()) {
+			await triggerRouting.recordDeferred(triggerId);
+			return true;
+		}
+		const title = typeof ticketsOrTitle === "string" ? ticketsOrTitle : titleOrMessage;
+		const message = typeof ticketsOrTitle === "string" ? titleOrMessage : explicitMessage ?? title;
+		const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : void 0;
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger || !trigger.human) return false;
+		const state = await db.triggerRoute.find(trigger.id);
+		if (state?.requeued) return true;
+		const links = await db.ticketThread.listByThread(thread.id);
+		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
+		const candidates = passedTickets ?? (await Promise.all(links.map((link) => db.ticket.findById(link.ticketId)))).filter((ticket) => ticket !== void 0);
+		const live = candidates.filter((ticket) => isLiveTicket(ticket));
+		const full = live.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
+		const context = live.filter((ticket) => relationByTicket.get(ticket.id) === "context");
+		let plannedRevive = [];
+		if (!state) {
+			const subscribed = candidates.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
+			const pointedTicketIds = await quotedTicketIds(trigger.channelId, trigger.id);
+			plannedRevive = planSubscriptionRecipients({
+				tickets: subscribed,
+				human: true,
+				fresh: true,
+				body: trigger.text,
+				pointedTicketIds
+			}).revive;
+		}
+		if (!state && !plannedRevive.length && !full.length && !context.length) return false;
+		const revived = [];
+		for (const ticket of plannedRevive) if (await reviveTicketFromFollowup({
+			ticket,
+			triggerId: trigger.id,
+			body: trigger.text,
+			at: trigger.at
+		})) revived.push(ticket);
+		return transact(async (m) => {
+			const current = await m.route.find(trigger.id);
+			let allowedFull;
+			let allowedContext = [];
+			let allowedRevive = [];
+			if (current) {
+				const returned = new Set(current.handbacks.map((item) => item.ticketId));
+				allowedFull = full.filter((ticket) => current.fanout.includes(ticket.id) && !returned.has(ticket.id));
+				allowedRevive = revived.filter((ticket) => current.fanout.includes(ticket.id) && !returned.has(ticket.id));
+			} else {
+				allowedFull = full;
+				allowedContext = context;
+				allowedRevive = revived;
+				if (allowedRevive.length || allowedFull.length || allowedContext.length) await m.route.ensureFanout(trigger.id, [
+					...allowedRevive.map((ticket) => ({
+						ticketId: ticket.id,
+						role: "revive",
+						relation: relationByTicket.get(ticket.id) ?? "followed"
+					})),
+					...allowedFull.map((ticket) => ({
+						ticketId: ticket.id,
+						role: "follow",
+						relation: relationByTicket.get(ticket.id) ?? "followed"
+					})),
+					...allowedContext.map((ticket) => ({
+						ticketId: ticket.id,
+						role: "follow",
+						relation: "context"
+					}))
+				], (/* @__PURE__ */ new Date()).toISOString());
+			}
+			const at = (/* @__PURE__ */ new Date()).toISOString();
+			const entries = [
+				...allowedRevive.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "trigger",
+					title,
+					message,
+					threadId: thread.id,
+					reason: `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`
+				})),
+				...allowedFull.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "trigger",
+					title,
+					message,
+					threadId: thread.id,
+					reason: `发给工单 ${ticket.id} 的项目编排`
+				})),
+				...allowedContext.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "notice",
+					title: `仅上下文 · ${title}`,
+					message,
+					threadId: thread.id,
+					reason: `仅上下文投递：${ticket.id}`
+				}))
+			];
+			if (entries.length) await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map((entry) => entry.target)), at);
+			if (current) return current.entries.some((item) => item.relation !== "context") || allowedFull.length > 0 || allowedRevive.length > 0;
+			return allowedFull.length > 0 || allowedRevive.length > 0;
+		});
+	},
+	async handback(ticketId, triggerId, reason, actor) {
+		const trimmed = reason.trim();
+		if (!trimmed) throw new Error("交回触发必须说明原因");
+		const clean = conciseReason(trimmed, trimmed, 200);
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
+			const mails = (await m.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
+			if (await m.route.relationOf(trigger.id, ticketId) === "context") throw new Error("仅上下文订阅不能接手或交回触发");
+			let state = await m.route.find(trigger.id);
+			if (!state) {
+				if (!mails.length) throw new Error("该触发未投递给此工单");
+				state = await m.route.ensureFanout(trigger.id, [{
+					ticketId,
+					role: "follow"
+				}], (/* @__PURE__ */ new Date()).toISOString());
+			}
+			if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			if (await m.route.handbackOf(trigger.id, ticketId)) return {
+				handedBack: false,
+				alreadyHandedBack: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			if (mails.some((mail) => mail.releasedAt)) return {
+				handedBack: false,
+				alreadyReleased: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			if (!(await m.route.recordHandback(trigger.id, ticketId, clean, now)).added) return {
+				handedBack: false,
+				alreadyHandedBack: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "handback",
+				outcome: "handed_back",
+				reason: clean,
+				at: now,
+				ticketId
+			});
+			for (const mail of mails) if (mail.status === "pending") await m.inbox.markDone(mail.id, now);
+			if (actor?.role === "worker") await m.inbox.enqueue({
+				id: `supermesh:handback:${trigger.id}:${ticketId}`,
+				type: "manager",
+				projectId: ticket.projectId,
+				origin: "worker",
+				kind: "notice",
+				ticketId,
+				threadId: trigger.threadId,
+				triggerId: trigger.id,
+				title: "触发已交回",
+				message: `${ticketId} 已交回触发 ${trigger.id}：${clean}。这条通知只做收尾，不需要据此派工或回复。`
+			});
+			const owners = await ownersWithin(m, trigger);
+			if (owners.length) {
+				await m.disposition.append({
+					triggerId: trigger.id,
+					stage: "reassess",
+					outcome: "waiting",
+					reason: `仍有其他工单在处理：${owners.join("、")}，暂不重新评估`,
+					at: now
+				});
+				return {
+					handedBack: true,
+					queued: false,
+					owners
+				};
+			}
+			const queued = await queueReassessmentWithin(m, trigger, now);
+			if (queued) await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "reassess",
+				outcome: "queued",
+				reason: "相关工单已全部交回，已交主编排重新评估",
+				at: now
+			});
+			return {
+				handedBack: true,
+				queued,
+				owners: []
+			};
+		});
+	},
+	async attach(ticketId, triggerId, note) {
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const currentRelation = await m.links.findRelation(ticket.id, trigger.threadId);
+			if (currentRelation === "context") await m.links.setRelation(ticket.id, trigger.threadId, "followed");
+			else if (!currentRelation) await m.links.link(ticket.id, trigger.threadId, now, "followed");
+			const state = await m.route.reattach(trigger.id, ticket.id, "attach", now);
+			const thread = await m.thread.findById(trigger.threadId);
+			const trimmed = note?.trim() ?? "";
+			const message = trimmed ? `${trimmed}\n\n${trigger.text}` : trigger.text;
+			const reopened = await m.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null, ticket.projectId, `${trigger.id}:inbox:${ticketTarget(ticket).key}`);
+			if (!reopened) {
+				const target = ticketTarget(ticket);
+				await m.inbox.enqueue({
+					id: `${trigger.id}:inbox:${target.key}`,
+					type: "manager",
+					origin: "channel",
+					kind: "trigger",
+					message,
+					title: thread?.title ?? null,
+					projectId: ticket.projectId,
+					ticketId: ticket.id,
+					triggerId: trigger.id,
+					threadId: trigger.threadId
+				});
+			}
+			const detail = trimmed ? conciseReason(trimmed, "", 120) : "";
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "attach",
+				outcome: "reattached",
+				reason: detail ? `重新挂到该工单：${detail}` : "重新挂到该工单并恢复待处理",
+				at: now,
+				ticketId: ticket.id
+			});
+			return {
+				ticketId: ticket.id,
+				triggerId: trigger.id,
+				fanout: state.fanout,
+				reopened: Boolean(reopened)
+			};
+		});
+	},
+	async claim(ticketId, triggerId) {
+		return db.triggerRoute.claim(ticketId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async claimPendingForTicket(ticketId) {
+		return db.triggerRoute.claimPendingForTicket(ticketId, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async claimForReply(projectId, triggerId) {
+		return db.triggerRoute.claimForProject(projectId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async reconcileClosed(at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const rows = await db.selectFrom("inbox").innerJoin("ticket", "ticket.id", "inbox.ticketId").select(["inbox.ticketId", "ticket.status"]).distinct().where("inbox.kind", "=", "trigger").where("inbox.triggerId", "is not", null).where("inbox.status", "=", "pending").where("inbox.releasedAt", "is", null).where("ticket.status", "in", [...CLOSED_STATUS]).execute();
+		for (const row of rows) {
+			if (!row.ticketId) continue;
+			await db.transaction().execute((trx) => new TriggerRoute(trx).releaseTicket(row.ticketId, row.status, at));
+		}
+		return rows.length;
+	},
+	async followup(row, role) {
+		if (!row.triggerId) return void 0;
+		const relation = row.ticketId ? await db.triggerRoute.relationOf(row.triggerId, row.ticketId) : void 0;
+		if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) return void 0;
+		const [handback, ownerRows, route] = await Promise.all([
+			row.ticketId ? db.triggerRoute.handbackOf(row.triggerId, row.ticketId) : Promise.resolve(void 0),
+			db.triggerRoute.owners(row.triggerId),
+			db.triggerRoute.route(row.triggerId)
+		]);
+		const owners = ownerRows.map((owner) => ({
+			ticketId: owner.ticketId,
+			role: "manager",
+			read: owner.read,
+			claimed: owner.claimed
+		}));
+		const read = row.readAt !== null;
+		const claimed = row.claimedAt !== null;
+		let state;
+		if (relation === "context" && row.kind !== "trigger") state = row.releasedAt ? "released" : row.status === "done" ? "resolved" : "context";
+		else if (handback) state = "handed-back";
+		else if (row.releasedAt) state = row.type === "orchestrator" && row.releasedTo === "orchestrator" && row.status === "pending" ? "returned" : "released";
+		else if (row.claimedAt) state = "claimed";
+		else if (row.readAt) state = "read";
+		else if (row.status === "pending") state = "delivered";
+		else state = "resolved";
+		let owner = null;
+		if (owners.length === 1) owner = {
+			role: "manager",
+			ticketId: owners[0].ticketId
+		};
+		else if (owners.length === 0 && (row.type === "orchestrator" || row.releasedTo === "orchestrator" || Boolean(route?.requeuedAt))) owner = {
+			role: "orchestrator",
+			ticketId: null
+		};
+		let needsAction = false;
+		const active = row.status === "pending";
+		if (active && !row.releasedAt && !handback) {
+			if (role === "manager") needsAction = row.type === "manager" && Boolean(row.ticketId) && relation !== "context";
+			else if (role === "orchestrator" && row.type === "orchestrator") needsAction = owners.length === 0;
+		} else if (active && row.type === "orchestrator" && row.releasedAt && row.releasedTo === "orchestrator" && role === "orchestrator") needsAction = owners.length === 0;
+		return {
+			relation: relation ?? null,
+			state,
+			read,
+			claimed,
+			owners,
+			owner,
+			ownerRole: owner?.role ?? null,
+			ownerTicketId: owner?.ticketId ?? null,
+			needsAction
+		};
+	},
+	async ticketFollowups(ticketId) {
+		const rows = await db.inbox.listByTicket(ticketId);
+		const result = [];
+		for (const row of rows) {
+			if (!row.triggerId) continue;
+			const relation = await db.triggerRoute.relationOf(row.triggerId, ticketId);
+			if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) continue;
+			const followup = await triggerRouting.followup(row, "manager");
+			if (followup) result.push({
+				...row,
+				followup
+			});
+		}
+		return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.seq - left.seq);
+	},
+	async ticketFollowupsCompact(ticketId) {
+		return (await triggerRouting.ticketFollowups(ticketId)).filter((row) => row.followup.state !== "resolved").map((row) => ({
+			triggerId: row.triggerId,
+			threadId: row.threadId,
+			relation: row.followup.relation,
+			state: row.followup.state,
+			read: row.followup.read,
+			claimed: row.followup.claimed,
+			ownerRole: row.followup.ownerRole,
+			ownerTicketId: row.followup.ownerTicketId,
+			owners: row.followup.owners,
+			needsAction: row.followup.needsAction
+		}));
+	}
+});
+const OWN_MESSAGES_STATE_KEY$1 = "own_messages";
+const SEEN_INBOUND_STATE_KEY$1 = "seen_inbound";
+const PARTICIPATED_THREADS_STATE_KEY = "participated_threads";
+const ASK_MSG_PREFIX$1 = "ask_msg:";
+const OBSERVER_LAST_SPEAK_PREFIX = "observer_last_speak:";
+const OBSERVER_LAST_SKIP_PREFIX = "observer_last_skip:";
+const OBSERVER_LAST_ERROR_PREFIX = "observer_last_error:";
+const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6e3;
+function normalizeIsoTimestamp$1(value) {
+	if (!value) return now();
+	const numeric = Number(value);
+	if (Number.isFinite(numeric) && numeric > 0) {
+		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
+		return new Date(ms).toISOString();
+	}
+	const parsed = Date.parse(value);
+	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : now();
+}
+function sameCredentials$1(left, right) {
+	if (!left || !right) return left === right;
+	return left.appId === right.appId && left.appSecret === right.appSecret && (left.domain ?? "") === (right.domain ?? "");
+}
+function serializeByKey(locks, key, fn) {
+	const next = (locks.get(key) ?? Promise.resolve()).then(fn);
+	const barrier = next.then(() => void 0, () => void 0);
+	locks.set(key, barrier);
+	return next.finally(() => {
+		if (locks.get(key) === barrier) locks.delete(key);
+	});
+}
+var BoundedFifoSet$1 = class {
+	channelId;
+	stateKey;
+	capacity;
+	list = [];
+	set = /* @__PURE__ */ new Set();
+	hydrated = false;
+	hydrating = null;
+	constructor(channelId, stateKey, capacity = 256) {
+		this.channelId = channelId;
+		this.stateKey = stateKey;
+		this.capacity = capacity;
+	}
+	async hydrate() {
+		if (this.hydrated) return;
+		if (this.hydrating) return this.hydrating;
+		this.hydrating = (async () => {
+			const row = await db.sourceState.find(this.channelId, this.stateKey);
+			if (row) try {
+				const parsed = JSON.parse(row.value);
+				if (Array.isArray(parsed)) {
+					for (const entry of parsed) if (typeof entry === "string" && entry && !this.set.has(entry)) {
+						this.list.push(entry);
+						this.set.add(entry);
+					}
+					while (this.list.length > this.capacity) {
+						const oldest = this.list.shift();
+						this.set.delete(oldest);
+					}
+				}
+			} catch {}
+			this.hydrated = true;
+		})().finally(() => {
+			this.hydrating = null;
+		});
+		return this.hydrating;
+	}
+	has(id) {
+		return this.set.has(id);
+	}
+	async add(id) {
+		await this.hydrate();
+		if (!id) return false;
+		if (this.set.has(id)) return false;
+		this.list.push(id);
+		this.set.add(id);
+		while (this.list.length > this.capacity) {
+			const oldest = this.list.shift();
+			this.set.delete(oldest);
+		}
+		await db.sourceState.set(this.channelId, this.stateKey, JSON.stringify(this.list), now());
+		return true;
+	}
+};
+function defaultTitle(driverName, scope, label, body) {
+	const snippet = sanitizeChatText(body).replace(/\s+/g, " ").trim().slice(0, 40);
+	const prefix = `${driverName}${scope === "direct" ? "私聊" : "群聊"}`;
+	const cleanLabel = formatActorDisplay(label);
+	return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
+}
+function formatDirectRef(driver, chatId) {
+	return driver.facets.threading?.formatDirectRef(chatId) ?? `c2c:${chatId}`;
+}
+function formatGroupRef(driver, chatId, rootId) {
+	const threading = driver.facets.threading;
+	if (threading) return threading.formatGroupRef(chatId, threading.perMessageRoot ? rootId : void 0);
+	return `group:${chatId}`;
+}
+function parseRootId(driver, refId) {
+	const threading = driver.facets.threading;
+	if (threading) return threading.parseRef(refId).rootId;
+}
+function resolveThreadRef(driver, message) {
+	const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : "";
+	const threading = driver.facets.threading;
+	if (threading?.resolveThreadRef) {
+		const resolved = threading.resolveThreadRef(message);
+		const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : "";
+		return {
+			refId: resolved.refId,
+			title: resolvedTitle || cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
+			url: resolved.url ?? message.url
+		};
+	}
+	if (message.refId) return {
+		refId: message.refId,
+		title: cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
+		url: message.url
+	};
+	if (message.scope === "direct") return {
+		refId: formatDirectRef(driver, message.chatId),
+		title: cleanChatTitle || defaultTitle(driver.name, "direct", message.senderName || message.chatId, message.text),
+		url: message.url
+	};
+	const anchor = threading?.perMessageRoot ? message.rootId || message.messageId : void 0;
+	return {
+		refId: formatGroupRef(driver, message.chatId, anchor),
+		title: cleanChatTitle || defaultTitle(driver.name, "group", message.chatId, message.text),
+		url: message.url
+	};
+}
+function chatTriggerId(threadId, kind, messageId) {
+	return `${threadId}:${kind}:${messageId}`;
+}
+async function lookupAskMessageRef(channelId, remoteIds) {
+	for (const remoteId of remoteIds) {
+		if (!remoteId) continue;
+		const row = await db.sourceState.find(channelId, `${ASK_MSG_PREFIX$1}${remoteId}`);
+		if (!row) continue;
+		try {
+			const parsed = JSON.parse(row.value);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.askId === "string") return parsed;
+		} catch {}
+	}
+}
+async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
+	if (existingProjectId) return existingProjectId;
+	const candidate = defaultProjectId?.trim();
+	if (!candidate) return null;
+	const project = await db.project.findById(candidate);
+	return project ? project.id : null;
+}
+async function landInboundAttachments(ctx, message, signal) {
+	if (!message.attachments?.length) return {
+		imagePaths: [],
+		files: []
+	};
+	const credentials = await ctx.deps.loadCredentials();
+	const download = ctx.driver.facets.media?.download;
+	const landed = await landChatAttachments({
+		channelId: ctx.driver.id,
+		attachments: message.attachments,
+		uploadDir: ctx.deps.uploadDir,
+		downloadAttachment: download && credentials ? (attachment, sig) => download(attachment, credentials, sig) : void 0,
+		signal
+	});
+	return {
+		imagePaths: landed.images.map((item) => item.localPath),
+		files: landed.files,
+		...landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}
+	};
+}
+function formatInboundAttachmentLines(landed) {
+	return [
+		formatLandedImageLines(landed.imagePaths),
+		formatFailedImageLines(landed.imageErrors),
+		formatAttachmentLines(landed.files)
+	].filter(Boolean).join("\n");
+}
+async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, newInboxId, doneAt) {
+	const pending = await db.inbox.listPending(ctx.targetRole);
+	for (const prior of pending) {
+		if (prior.id === newInboxId || prior.kind !== "trigger" || prior.readAt !== null) continue;
+		const sameThread = prior.threadId === threadId;
+		const sameGroupChat = !sameThread && Boolean(chatId && prior.threadId?.startsWith(`${ctx.driver.id}:`)) && (() => {
+			const extracted = extractChatScopeAndId(ctx.driver.id, prior.threadId);
+			return extracted.scope === "group" && extracted.chatId === chatId;
+		})();
+		if (!sameThread && !sameGroupChat) continue;
+		const priorTrigger = prior.triggerId ? await db.trigger.findById(prior.triggerId) : void 0;
+		if (priorTrigger && priorTrigger.channelId === ctx.driver.id && priorTrigger.mentioned === 0 && priorTrigger.ref === "passive_batch") await db.inbox.markDone(prior.id, doneAt);
+	}
+}
+async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
+	if (await processing.isPaused()) {
+		await triggerRouting.recordDeferred(triggerId);
+		return;
+	}
+	if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
+		await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
+		return;
+	}
+	await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? "群聊旁听聚合，进入评估" : mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入"), now());
+	if (!isPassiveBatch && await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, body)) {
+		await ctx.wakeMailboxes();
+		return;
+	}
+	const mainAgentId = thread.mainAgentId ?? await ctx.resolveMainAgentId();
+	const inboxId = `${triggerId}:inbox:${ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole}`;
+	if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(ctx, thread.id, chatId ?? "", inboxId, createdAt);
+	await triggerRouting.deliver(triggerId, [{
 		target: {
-			key: "reception",
-			type: "reception",
+			key: ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole,
+			type: ctx.targetRole,
 			...mainAgentId ? { mainAgentId } : {},
-			projectId,
+			projectId: thread.projectId,
 			ticketId: null
 		},
 		inboxId,
 		origin: "channel",
 		kind: "trigger",
-		message: input.text,
+		message: body,
 		title: thread.title,
 		threadId: thread.id,
-		reason: trigger.ref === "passive_batch" ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
-	}], "进入评估：主编排", now(), { reopen: input.reopen });
-	return delivered.created ? {
-		status: "delivered",
-		created: delivered.created
-	} : {
-		status: "skipped",
-		reason: "没有可投递的目标，未进入评估",
-		created: 0
-	};
-}
-async function evaluateGitTrigger(trigger, initialThread, input) {
-	let thread = initialThread;
-	const links = await db.ticketThread.listByThread(thread.id);
-	const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
-	const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
-	const { inferred } = await setting.load();
-	const accounts = await db.channelAccount.findByChannel(trigger.channelId);
-	const actor = (trigger.actorName ?? "").toLowerCase();
-	const self = actor !== "" && accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
-	const admin = await isChannelAdministrator(trigger.channelId, trigger.actorName);
-	const admission = {
-		self,
-		human: input.human,
-		historical: input.historical,
-		subscribed: subscriptions.length > 0,
-		admin,
-		mentioned: input.mentioned,
-		mentionedOthers: input.mentionedOthers,
-		kind: trigger.kind,
-		issue: thread.kind === "issue",
-		ignored: thread.triage === "ignored",
-		inferred
-	};
-	const strength = channelTriggerStrength(admission);
-	if (!strength) {
-		const rejection = channelTriggerRejection(admission) ?? "rejected";
-		await triggerRouting.recordRejected(trigger.id, rejection, now());
-		return {
-			status: "rejected",
-			reason: admissionReason(rejection),
-			created: 0
-		};
-	}
-	const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : admission.mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
-	await triggerRouting.recordAdmitted(trigger.id, passedReason, now());
-	let resolvedMainAgentId = thread.mainAgentId ?? null;
-	if (!resolvedMainAgentId && isGitChannelId(trigger.channelId)) {
-		const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
-		const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
-		resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
-			projectId: thread.projectId,
-			projectName: boundProject?.name ?? null,
-			repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
-			threadTitle: thread.title,
-			body: input.text
-		})).mainAgentId;
-		await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
-		thread = {
-			...thread,
-			mainAgentId: resolvedMainAgentId
-		};
-	}
-	const deliveries = /* @__PURE__ */ new Map();
-	const offer = (target, reason, extra) => {
-		if (!deliveries.has(target.key)) deliveries.set(target.key, {
-			target: {
-				...target,
-				...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
-			},
-			origin: "channel",
-			kind: extra?.kind ?? "trigger",
-			message: input.text,
-			title: extra?.title ?? thread.title,
-			threadId: thread.id,
-			reason
-		});
-	};
-	const pendingClaims = [];
-	const contextTickets = [];
-	for (const link of links) {
-		if (link.relation !== "context") continue;
-		const ticket = await db.ticket.findById(link.ticketId);
-		if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
-	}
-	const offerContext = () => {
-		for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
-			kind: "notice",
-			title: `仅上下文 · ${thread.title}`
-		});
-	};
-	const state = (await triggerRouting.state(trigger.id))?.state;
-	const requeued = Boolean(state?.requeued);
-	if (subscriptions.length) {
-		let tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
-		if (input.liveOnly) tickets = tickets.filter((ticket) => triggerRouting.isLiveTicket(ticket));
-		const plan = courier.recipients({
-			thread,
-			tickets,
-			human: input.human,
-			mentioned: input.mentioned,
-			fresh: input.fresh,
-			revive: input.revive
-		});
-		if (!state) {
-			const fanout = [
-				...plan.revive.map((item) => ({
-					ticketId: item.ticket.id,
-					role: "revive",
-					relation: relationByTicket.get(item.ticket.id) ?? "followed"
-				})),
-				...plan.follow.map((item) => ({
-					ticketId: item.ticket.id,
-					role: "follow",
-					relation: relationByTicket.get(item.ticket.id) ?? "followed"
-				})),
-				...contextTickets.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: "context"
-				}))
-			];
-			if (fanout.length) await triggerRouting.recordFanout(trigger.id, fanout);
-		}
-		const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
-		const allowed = (ticketId) => {
-			if (state?.requeued) return false;
-			return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
-		};
-		for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
-			const decision = await authorization.recheck(ticket.id);
-			if (!decision.allowed) {
-				await authorization.notifyDenied(ticket.id, decision);
-				continue;
-			}
-			if (!await db.ticket.revive(ticket.id, trigger.at)) continue;
-			if (input.human) await ticketMedia.ingestFromText(ticket.id, input.text, {
-				sourceTriggerId: trigger.id,
-				createdAt: trigger.at
-			}).catch(() => void 0);
-			await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
-			offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
-			pendingClaims.push(ticket.id);
-		}
-		for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
-			if (input.human) await ticketMedia.ingestFromText(ticket.id, input.text, {
-				sourceTriggerId: trigger.id,
-				createdAt: trigger.at
-			}).catch(() => void 0);
-			if (input.fresh && input.human && trigger.kind === "comment") {
-				if (trigger.channelId === "github" && ticket.status === "ready" && !ticket.paused) {
-					const decision = await authorization.recheck(ticket.id);
-					if (!decision.allowed) await authorization.notifyDenied(ticket.id, decision);
-					else await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
-				}
-				if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
-			}
-			offer(target, `发给工单 ${ticket.id} 的项目编排`);
-		}
-		if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
-		if (!state) offerContext();
-	} else {
-		if (!state && contextTickets.length) {
-			await triggerRouting.recordFanout(trigger.id, contextTickets.map((ticket) => ({
-				ticketId: ticket.id,
-				role: "follow",
-				relation: "context"
-			})));
-			offerContext();
-		}
-		const target = strength === "self" ? {
-			key: orchestratorDeliveryKey,
-			type: "orchestrator",
-			mainAgentId: resolvedMainAgentId,
-			projectId: thread.projectId,
-			ticketId: null
-		} : courier.route(thread, null);
-		offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
-	}
-	if (deliveries.size) {
-		const delivered = await triggerRouting.deliver(trigger.id, [...deliveries.values()], void 0, now(), { reopen: input.reopen });
-		for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, trigger.id);
-		return {
-			status: "delivered",
-			created: delivered.created
-		};
-	}
-	if (input.fresh) await triggerRouting.recordEvaluationSkipped(trigger.id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
-	return {
-		status: "skipped",
-		reason: requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估",
-		created: 0
-	};
-}
-/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
-async function deliveryTargetSuffix(row) {
-	const thread = row.threadId ? await db.thread.findById(row.threadId) : row.triggerId ? await db.trigger.findById(row.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
-	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
-}
-/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor(port, thread, target, ticketProjectId) {
-	let project;
-	try {
-		project = await port.projectFor(target, ticketProjectId);
-	} catch (error) {
-		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
-	}
-	if (project) return project;
-	const remoteList = (thread.projectId ? await db.repository.listByProject(thread.projectId) : []).map((repo) => repo.remoteUrl).filter(Boolean).join(", ");
-	const scope = port.scope(target);
-	throw new ChannelError("unknown_repository", void 0, void 0, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`);
+		reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
+	}], "进入评估：主编排", now());
+	await ctx.wakeMailboxes();
 }
 // src/channel/chat/history.ts
 function createChatHistory(ctx) {
@@ -29237,7 +29374,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DclGTkJs.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CKWkPVzJ.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29285,7 +29422,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-C1hG41VG.js");
+					const { chat } = await import("./chat-DxN6qSJm.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29305,10 +29442,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-C1hG41VG.js");
+			const { chat } = await import("./chat-DxN6qSJm.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-DclGTkJs.js");
+			const { bot } = await import("./bot-CKWkPVzJ.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -31061,7 +31198,7 @@ function createDshLlmObserverEvaluator(resolveModel) {
 function createChatObserverRunner(ctx) {
 	const passiveSupported = !ctx.privateOnly && ctx.driver.facets.group?.passiveSupported !== false;
 	async function readObserverLastSpeak(chatId) {
-		const row = await db.sourceState.find(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`);
+		const row = await db.sourceState.find(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`);
 		if (!row) return void 0;
 		try {
 			const parsed = JSON.parse(row.value);
@@ -31079,7 +31216,7 @@ function createChatObserverRunner(ctx) {
 		}
 	}
 	async function writeObserverLastSpeak(chatId, state) {
-		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`, JSON.stringify(state), now());
+		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`, JSON.stringify(state), now());
 	}
 	async function recordObserverSkip(chatId, reason, extra) {
 		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SKIP_PREFIX}${chatId}`, JSON.stringify({
@@ -37538,12 +37675,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-DclGTkJs.js");
+			const { bot } = await import("./bot-CKWkPVzJ.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-C1hG41VG.js");
+			const { chat } = await import("./chat-DxN6qSJm.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37602,7 +37739,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-C1hG41VG.js");
+	const { chat } = await import("./chat-DxN6qSJm.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39308,7 +39445,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-C1hG41VG.js");
+	const { chat } = await import("./chat-DxN6qSJm.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39403,7 +39540,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-C1hG41VG.js");
+		const { chat } = await import("./chat-DxN6qSJm.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -44519,4 +44656,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { looksLikeUncardedQuestion as $, bot as A, now as At, isChannelAdministrator as B, git$1 as C, listChatChannelIds as Ct, isGitChannelId as D, DSH_PLUGIN_HOME as Dt, hasGitCapability as E, isOpenAsk as Et, chatEnvironment as F, ChannelError as Ft, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, record$2 as Mt, worktree as N, text as Nt, githubResource as O, isForbiddenRepoPath as Ot, references as P, timestamp as Pt, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, isChatChannelId as St, getGitProvider as T, summarizeTicketPullRequests as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, CHAT_SCENARIO_PRESET_LABELS as _t, worker as a, shortKind as at, resolveEffectiveTicketPolicy as b, resolveEffectivePersona as bt, notifyTicketReady as c, ticketAllowed as ct, server as d, processing as dt, markThread as et, isMemorySection as f, readChatArchive as ft, findTicketApprovalGrant as g, defineService as gt, consumeTicketApprovalGrant as h, ticketMedia as ht, extractBotScopeAndId as i, requireObserved as it, inbox as j, number as jt, project as k, digest as kt, result as l, ticketAuthorizationRequired as lt, channel as m, deliverable as mt, formatRoundContext as n, relayChatReplyToReception as nt, notifyFeishuTicketCreated as o, questionParameters as ot, memory as p, singlet as pt, setting as q, enqueueQuestion as r, replyKey as rt, syncRunningFeishuProgressCards as s, addressedToBot as st, registerDsBot as t, relayChatAskToReception as tt, session as u, triggerRouting as ut, normalizeAndValidateTicketApproval as v, extractChatScopeAndId as vt, shell as w, db as wt, isBotChannelId as x, resolveGroupPolicy as xt, registerTicketApproval as y, isGroupListened as yt, askWait as z };
+export { channelResource as $, askWait as A, now as At, courier as B, authorization as C, listChatChannelIds as Ct, references as D, DSH_PLUGIN_HOME as Dt, inbox as E, isOpenAsk as Et, isGitChannelId as F, ChannelError as Ft, triggerStrength as G, latestTriggerStrength as H, githubResource as I, setting as J, chat as K, project as L, shell as M, record$2 as Mt, getGitProvider as N, text as Nt, chatEnvironment as O, isForbiddenRepoPath as Ot, hasGitCapability as P, timestamp as Pt, assertRoleCanReadThread as Q, repository as R, triggerRouting as S, isChatChannelId as St, bot as T, summarizeTicketPullRequests as Tt, registerMissingThreads as U, isChannelAdministrator as V, resolveChatTriggerAuthority as W, ticketAllowed as X, addressedToBot as Y, ticketAuthorizationRequired as Z, hasTicketApprovalGrant as _, CHAT_SCENARIO_PRESET_LABELS as _t, worker as a, relayChatAskToReception as at, resolveEffectiveTicketPolicy as b, resolveEffectivePersona as bt, notifyTicketReady as c, requireObserved as ct, server as d, processing as dt, filterContextThreadsForRole as et, isMemorySection as f, readChatArchive as ft, findTicketApprovalGrant as g, defineService as gt, consumeTicketApprovalGrant as h, ticketMedia as ht, extractBotScopeAndId as i, markThread as it, git$1 as j, number as jt, askScopeKeyOf as k, digest as kt, result as l, shortKind as lt, channel as m, deliverable as mt, formatRoundContext as n, isThreadSubscribedForTrigger as nt, notifyFeishuTicketCreated as o, relayChatReplyToReception as ot, memory as p, singlet as pt, roleModel as q, enqueueQuestion as r, looksLikeUncardedQuestion as rt, syncRunningFeishuProgressCards as s, replyKey as st, registerDsBot as t, filterTicketThreadsForRole as tt, session as u, questionParameters as ut, normalizeAndValidateTicketApproval as v, extractChatScopeAndId as vt, authorizationDenialMessage as w, db as wt, isBotChannelId as x, resolveGroupPolicy as xt, registerTicketApproval as y, isGroupListened as yt, worktree as z };

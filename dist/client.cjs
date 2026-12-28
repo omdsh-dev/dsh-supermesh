@@ -78426,6 +78426,7 @@ function Overview() {
 	if ($[55] !== t27 || $[56] !== t29) {
 		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 			tone: t27,
+			className: "shrink-0",
 			children: t29
 		});
 		$[55] = t27;
@@ -78471,6 +78472,7 @@ function Overview() {
 		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			size: "sm",
 			variant: "outline",
+			className: "shrink-0",
 			disabled: t33,
 			onClick: t34,
 			children: t36
@@ -91705,10 +91707,6 @@ function TicketDetail() {
 								title: t("actionCenterNoSummary")
 							})
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, {
-							contexts: detail.contexts,
-							labels: markdownLabels
-						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Subscriptions, {
 							ticketId: task.id,
 							detail
@@ -91742,6 +91740,10 @@ function TicketDetail() {
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
 					className: "@container flex min-w-0 flex-col gap-4",
 					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contexts, {
+							contexts: detail.contexts,
+							labels: markdownLabels
+						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Authorization, {
 							ticketId: task.id,
 							authorizations: detail.authorizations,
