@@ -1,8 +1,20 @@
 {
   "arm": "after",
-  "capturedAt": "2026-12-28T11:58:00.338Z",
+  "capturedAt": "2026-12-28T15:34:04.798Z",
   "dshVersion": "0.3.0-rc.4",
-  "pluginSnapshot": "e40ab8f (final head: main 87b74ff with T-145 + audit changes)",
+  "pluginSnapshot": "7f89cb8 (final runtime code: origin/main 2beae142 + T-174 audit integration)",
+  "capturedBy": "T-174 recovered Worker on final runtime code",
+  "pluginCommit": "7f89cb893a1bce5d129877da15f540a4715600b9",
+  "screenshotFile": "worker-workspace-after.png",
+  "screenshotSha256": "793ae6a4b531c7e86731dbaf384b88b76c00881e07cf092945ceb0c2a2a2b1b1",
+  "distHashes": {
+    "index": "8207c7a057ed6c7a2d65854ebaaff7408bc7cc6e9ba56bd502fc18aebbe13898",
+    "client": "c6b854aa626a8e99699096e807bfa1a7dc3531648a52c64761a7d08701792567",
+    "roomChunk": {
+      "file": "room-DNE_JDdo.js",
+      "sha256": "2d5e2ff61b44549700ea2a4cc0e30f7003e145724d4f7280b76ae0d43e9e9a2c"
+    }
+  },
   "inputs": {
     "project": {
       "id": "proj_orbit_evidence",
@@ -13,7 +25,7 @@
       "name": "Orbit Gateway",
       "slug": "orbit-gateway",
       "workspaceIdSeeded": null,
-      "workspaceIdFinal": "7b7b2f34-18d0-487b-b05a-b586fd46b39f",
+      "workspaceIdFinal": "20f9e82e-069f-4c43-a50f-66527db79d28",
       "directory": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway"
     },
     "ticket": {
@@ -23,10 +35,10 @@
       "workspaceDir": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway\\.agents\\worktrees\\dsh\\task-d6b560"
     },
     "worker": {
-      "id": "c10e9a96-0b64-46f8-bc58-b5789f20f02b",
+      "id": "bc6acf8e-680f-439e-a388-0ee0f1a83a5d",
       "status": "ended",
-      "startedAt": "2026-12-28T11:57:24.107Z",
-      "endedAt": "2026-12-28T11:57:24.215Z",
+      "startedAt": "2026-12-28T15:33:56.391Z",
+      "endedAt": "2026-12-28T15:33:56.510Z",
       "endedReason": "failed",
       "title": "订单事件重试",
       "workspaceDir": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway\\.agents\\worktrees\\dsh\\task-d6b560"
@@ -39,29 +51,29 @@
   },
   "sidebarMembership": [
     {
-      "id": "b19bc44b-c4a8-4a5c-943a-aca399a13c54",
+      "id": "81f94657-f377-408f-bf56-05b31d11b3b0",
       "title": "代理工作区",
       "path": "$DSH_HOME\\.supermesh\\workspace",
       "sessionIds": [
-        "session-8e2f8cb8-33f6-4934-b955-475a5b340378",
-        "1f9df328-74c8-4933-bdae-186a56daec2f"
+        "9c7de2b9-4e70-4704-a925-43b35c5d0739",
+        "session-bc81518e-7e36-40f4-b9bb-91176544177d"
       ],
       "containsWorker": false
     },
     {
-      "id": "7b7b2f34-18d0-487b-b05a-b586fd46b39f",
+      "id": "20f9e82e-069f-4c43-a50f-66527db79d28",
       "title": "Orbit Gateway",
-      "path": "G:\\Projects\\dsh-supermesh\\.agents\\worktrees\\dsh\\verify-t144-audit-and-workspace-screenshots\\.temp\\evidence\\fixtures-after\\orbit-gateway",
+      "path": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway",
       "sessionIds": [
-        "c10e9a96-0b64-46f8-bc58-b5789f20f02b"
+        "bc6acf8e-680f-439e-a388-0ee0f1a83a5d"
       ],
       "containsWorker": true
     }
   ],
   "workerSession": {
-    "file": "$DSH_HOME\\sessions\\--G-Projects-dsh-supermesh-.agents-worktrees-dsh-verify-t144-audit-and-workspace-screenshots-.temp-evidence-fixtures-after-orbit-gateway--\\c10e9a96-0b64-46f8-bc58-b5789f20f02b\\session.v4.jsonl.zstd",
+    "file": "$DSH_HOME\\sessions\\--G-Projects-dsh-supermesh-.agents-worktrees-dsh-finish-t174-audit-workspace-evidence-.temp-evidence-fixtures-after-orbit-gateway--\\bc6acf8e-680f-439e-a388-0ee0f1a83a5d\\session.v4.jsonl.zstd",
     "headerCwd": "$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway",
-    "headerId": "c10e9a96-0b64-46f8-bc58-b5789f20f02b",
+    "headerId": "bc6acf8e-680f-439e-a388-0ee0f1a83a5d",
     "eventTypes": [
       "session",
       "permission/preset",
@@ -83,7 +95,11 @@
       "assistant/attempt",
       "step/end",
       "turn/end"
-    ]
+    ],
+    "sessionTitle": "订单事件重试",
+    "sessionTitleSource": "user",
+    "titleLlmRequestCount": 0,
+    "worktreeCreatedEvent": true
   },
   "checks": {
     "workerSessionArchived": false,
