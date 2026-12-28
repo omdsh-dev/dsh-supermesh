@@ -35,7 +35,7 @@ import { createMigrator } from '@/database/utils/migration'
 
 const worker = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID
 const name = worker ? `data.worker-${worker}.db` : 'data.db'
-const file = worker ? name : join(DSH_PLUGIN_HOME, name)
+const file = worker ? (process.env.SUPERMESH_TEST_DB_FILE ?? name) : join(DSH_PLUGIN_HOME, name)
 if (!worker) {
   mkdirSync(DSH_PLUGIN_HOME, { recursive: true })
   const legacy = join(process.cwd(), name)

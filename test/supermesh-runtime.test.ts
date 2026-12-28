@@ -23,7 +23,7 @@ async function runCase(name: string): Promise<string> {
     const child = spawn(executable, [fixture, scenario], {
       cwd: directory,
       env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !key.toUpperCase().startsWith('GIT_') && key.toUpperCase() !== 'PATH')),
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !key.toUpperCase().startsWith('GIT_') && key.toUpperCase() !== 'PATH' && key !== 'SUPERMESH_TEST_DB_FILE')),
         PATH: [process.env.SUPERMESH_TEST_GLAB_DIR, ...(process.env.PATH ?? '').split(delimiter).filter(path => !/[\\/]\.supermesh[\\/](?:cli|role-cli)[\\/]bin[\\/]?$/i.test(path) && !/[\\/]worker-bin[\\/]?$/i.test(path))].filter(Boolean).join(delimiter),
         ELECTRON_RUN_AS_NODE: '1',
         DSH_INSTALL_DIR: installation,
