@@ -5596,6 +5596,9 @@ var Worker = class Worker extends Model {
 	async listFailedRestores() {
 		return failedRestores(this.db).execute();
 	}
+	async listArchiveCandidates() {
+		return this.db.selectFrom("worker").innerJoin("ticket", "ticket.id", "worker.ticketId").select(["worker.id", "worker.ticketId"]).where("worker.status", "=", "ended").where("worker.startedAt", "is not", null).where((eb) => eb.or([eb("ticket.status", "in", ["done", "cancelled"]), eb.and([eb("ticket.status", "=", "ready"), eb("worker.endedReason", "=", "completed")])])).orderBy("worker.endedAt", "desc").execute();
+	}
 	async findDirectExecution(id) {
 		return directExecution(this.db, id).executeTakeFirst();
 	}
@@ -25759,11 +25762,49 @@ function parseAuthorizationScope(value) {
 		return null;
 	}
 }
+// src/utils/session-errors.ts
+const WRITER_HELD_PATTERN = /is already owned by an active write handle|session\/writer-held/i;
+const LIFECYCLE_CONTENTION_PATTERN = /session_busy|runtime_stopping|session_stopped/i;
+function errorCode(error) {
+	if (typeof error !== "object" || error === null) return void 0;
+	const code = error.code;
+	return typeof code === "string" ? code : void 0;
+}
+function errorName(error) {
+	if (typeof error !== "object" || error === null) return void 0;
+	const name = error.name;
+	return typeof name === "string" ? name : void 0;
+}
+function sessionErrorMessage(error) {
+	if (error instanceof Error) return error.message;
+	if (typeof error === "string") return error;
+	if (typeof error === "object" && error !== null) {
+		const message = error.message;
+		if (typeof message === "string") return message;
+	}
+	return String(error);
+}
+function isSessionWriterHeld(error) {
+	if (errorCode(error) === "session/writer-held") return true;
+	if (errorName(error) === "SessionAlreadyOwnedError") return true;
+	return WRITER_HELD_PATTERN.test(sessionErrorMessage(error));
+}
+function isSessionContentionError(error) {
+	if (isSessionWriterHeld(error)) return true;
+	const code = errorCode(error);
+	if (code === "session_busy" || code === "runtime_stopping" || code === "session_stopped") return true;
+	return LIFECYCLE_CONTENTION_PATTERN.test(sessionErrorMessage(error));
+}
+function isSessionContentionMessage(message) {
+	return typeof message === "string" && (WRITER_HELD_PATTERN.test(message) || LIFECYCLE_CONTENTION_PATTERN.test(message));
+}
 // src/service/inbox.ts
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
 const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
+const DELIVERY_WARNING_INTERVAL_MS = 6e4;
 const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
+const deliveryWarnings = /* @__PURE__ */ new Map();
 let stopped$2 = false;
 function isBotThreadId(threadId) {
 	if (!threadId) return false;
@@ -26172,6 +26213,7 @@ const inbox = defineService({
 	start() {
 		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
 		stopped$2 = false;
+		deliveryWarnings.clear();
 		return async () => {
 			stopped$2 = true;
 			await Promise.allSettled([singlet.drain()]);
@@ -26180,21 +26222,34 @@ const inbox = defineService({
 	deliver: singlet("inbox:delivery", async () => {
 		if (await processing.isPaused()) return;
 		const settings = await setting.load();
-		const notified = /* @__PURE__ */ new Set();
 		const woken = /* @__PURE__ */ new Set();
+		const now = (/* @__PURE__ */ new Date()).toISOString();
+		const pending = [];
 		for (const message of await db.inbox.listDelivery()) {
 			if (stopped$2) break;
+			if (message.deliveryState === "failed" && message.nextRetryAt === null && !isSessionContentionMessage(message.deliveryError)) continue;
+			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
+			if (message.type === "manager" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
+			if (message.kind === "notice" && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId)) continue;
+			pending.push(message);
+		}
+		const groups = /* @__PURE__ */ new Map();
+		for (const message of pending) {
 			const key = [
 				message.type,
 				message.mainAgentId ?? "default",
 				message.projectId,
 				message.ticketId
 			].join(":");
-			if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused) continue;
-			if (message.type === "manager" && message.projectId && !(await db.project.findById(message.projectId))?.enabled) continue;
-			if (message.kind === "notice" && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId)) continue;
-			if (notified.has(key)) continue;
-			if (message.deliveryState === "failed" && message.nextRetryAt === null || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
+			const group = groups.get(key);
+			if (group) group.push(message);
+			else groups.set(key, [message]);
+		}
+		for (const group of groups.values()) {
+			if (stopped$2) break;
+			const due = group.filter((message) => !(message.nextRetryAt && message.nextRetryAt > now));
+			if (!due.length) continue;
+			const message = due[0];
 			try {
 				const id = await recipient(message);
 				if (!id) throw new Error("recipient_session_unavailable");
@@ -26218,15 +26273,23 @@ const inbox = defineService({
 					woken.add(id);
 					await inbox.notify(agent);
 				}
-				notified.add(key);
-				if (message.deliveryState !== "sent" || !message.deliveredAt) await db.inbox.resetDelivery(message.id);
+				for (const row of group) {
+					if (row.status === "pending" && (row.deliveryState !== "sent" || !row.deliveredAt)) await db.inbox.resetDelivery(row.id);
+					deliveryWarnings.delete(row.id);
+				}
 			} catch (error) {
 				if (stopped$2) break;
 				const reason = error instanceof Error ? error.message : String(error);
-				const attempts = message.deliveryAttempts + 1;
-				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
-				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(message.id, reason);
+				const contended = isSessionContentionError(error);
+				let attempts = message.deliveryAttempts + 1;
+				let delay = 0;
+				for (const row of due) {
+					attempts = row.deliveryAttempts + 1;
+					delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
+					await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + delay).toISOString());
+					if (!contended && attempts >= settings.deliveryMaxAttempts) await db.inbox.markStalled(row.id, reason);
+				}
+				warnDeliveryFailure(message, reason, attempts, delay / 1e3, error);
 			}
 		}
 	}),
@@ -26363,11 +26426,26 @@ const inbox = defineService({
 				const attempts = message.deliveryAttempts + 1;
 				const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
 				await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString());
-				if (attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
+				if (!isSessionContentionError(error) && attempts >= settings.deliveryMaxAttempts) await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, (/* @__PURE__ */ new Date()).toISOString());
 			}
 		}
 	})
 });
+function warnDeliveryFailure(message, reason, attempts, delaySeconds, error) {
+	const now = Date.now();
+	const previous = deliveryWarnings.get(message.id);
+	if (previous && previous.reason === reason && now - previous.at < DELIVERY_WARNING_INTERVAL_MS) return;
+	if (deliveryWarnings.size >= 256) {
+		const oldest = deliveryWarnings.keys().next().value;
+		if (oldest !== void 0) deliveryWarnings.delete(oldest);
+	}
+	deliveryWarnings.set(message.id, {
+		reason,
+		at: now
+	});
+	const kind = isSessionContentionError(error) ? "contention" : "failed";
+	console.warn(`[supermesh:inbox:delivery] ${kind} ${message.id} (${message.type}${message.projectId ? ` project=${message.projectId}` : ""}): ${reason}; attempt=${attempts} nextRetryAt=+${delaySeconds}s`);
+}
 /**
 * 把已经结束、但会话还在的 Worker 重新拉起来。
 *
@@ -29454,7 +29532,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-bMlzbTiv.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BUt6DvvK.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29502,7 +29580,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-BWUdE-NN.js");
+					const { chat } = await import("./chat-B9S6-ptM.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29522,10 +29600,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-BWUdE-NN.js");
+			const { chat } = await import("./chat-B9S6-ptM.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-bMlzbTiv.js");
+			const { bot } = await import("./bot-BUt6DvvK.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -36101,6 +36179,10 @@ const hintStore = globalThis;
 const workerHints = hintStore[Symbol.for("dsh-supermesh.worker-session-hints")] ??= /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
 const PERSISTED_META_TTL_MS = 15e3;
+const creatingSessions = /* @__PURE__ */ new Map();
+const activatingSessions = /* @__PURE__ */ new Map();
+const contentionLogAt = /* @__PURE__ */ new Map();
+const CONTENTION_LOG_INTERVAL_MS$1 = 15e3;
 let controller = new AbortController();
 let stopped$1 = false;
 function detached(ctx, sid, snapshot) {
@@ -36185,6 +36267,9 @@ const session = defineService({
 		controller = new AbortController();
 		stopped$1 = false;
 		persistedMetaCache.clear();
+		creatingSessions.clear();
+		activatingSessions.clear();
+		contentionLogAt.clear();
 		return async () => {
 			stopped$1 = true;
 			persistedMetaCache.clear();
@@ -36349,18 +36434,18 @@ const session = defineService({
 			workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title;
 			workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || void 0;
 			const workspace = await workerWorkspace(ticket.id, project.id);
-			created = await ctx.sessionController.create({
+			created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
 				sessionId: SessionId(requestedId),
 				workspaceId: workspace.id,
 				...workerPreset ? { agentPreset: workerPreset } : {}
-			});
+			}));
 		} else {
 			const workspaceId = (await session.workspace()).id;
-			created = await ctx.sessionController.create({
+			created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
 				sessionId: SessionId(requestedId),
 				workspaceId,
 				agentPreset: role
-			});
+			}));
 		}
 		const id = created.sessionId;
 		if (id !== requestedId) {
@@ -36462,7 +36547,7 @@ const session = defineService({
 		await retireLegacyWorkspace(ctx);
 		return ctx.workspaceRegistry.create(DSH_WORKSPACE_HOME, "代理工作区");
 	}),
-	activate: (id) => resolveAgent(id),
+	activate: (id) => activateAgent(id),
 	async lookup(id) {
 		if (!await session.resolve(id)) return null;
 		return getServerContext(server).agents.get(SessionId(id)) ?? null;
@@ -36663,10 +36748,50 @@ function pinWorkerTitle(agent, workerTicketTitle) {
 	titles.rename(agent.session, current?.title ?? workerTicketTitle.trim());
 }
 async function resolveAgent(id) {
+	const pendingCreate = creatingSessions.get(id);
+	if (pendingCreate) await pendingCreate.catch(() => void 0);
 	if (!await session.resolve(id)) throw new Error("unknown_session");
-	const result = await getServerContext(server).sessionController.resolveAgent(SessionId(id));
-	if ("error" in result) throw result.error;
+	const ctx = getServerContext(server);
+	const sid = SessionId(id);
+	const live = ctx.agents.get(sid);
+	if (live) return live;
+	const result = await ctx.sessionController.resolveAgent(sid);
+	if ("error" in result) {
+		if (isSessionContentionError(result.error)) {
+			const raced = ctx.agents.get(sid);
+			if (raced) return raced;
+			logSessionContention(ctx, id, result.error);
+		}
+		throw result.error;
+	}
 	return result.agent;
+}
+function trackSessionCreation(id, create) {
+	const task = create();
+	creatingSessions.set(id, task);
+	return task.finally(() => {
+		if (creatingSessions.get(id) === task) creatingSessions.delete(id);
+	});
+}
+function activateAgent(id) {
+	const current = activatingSessions.get(id);
+	if (current) return current;
+	const task = resolveAgent(id).finally(() => {
+		if (activatingSessions.get(id) === task) activatingSessions.delete(id);
+	});
+	activatingSessions.set(id, task);
+	return task;
+}
+function logSessionContention(ctx, id, error) {
+	const now = Date.now();
+	const previous = contentionLogAt.get(id);
+	if (previous !== void 0 && now - previous < CONTENTION_LOG_INTERVAL_MS$1) return;
+	if (contentionLogAt.size >= 256) {
+		const oldest = contentionLogAt.keys().next().value;
+		if (oldest !== void 0) contentionLogAt.delete(oldest);
+	}
+	contentionLogAt.set(id, now);
+	ctx.logger.warn("supermesh: session %s is writer-held (liveAgent=%s liveSession=%s): %s; activation deferred for retry", id, Boolean(ctx.agents.get(SessionId(id))), Boolean(ctx.sessions.get(SessionId(id))), sessionErrorMessage(error));
 }
 // src/service/result.ts
 const execute = promisify(execFile);
@@ -37787,12 +37912,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-bMlzbTiv.js");
+			const { bot } = await import("./bot-BUt6DvvK.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-BWUdE-NN.js");
+			const { chat } = await import("./chat-B9S6-ptM.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37851,7 +37976,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-BWUdE-NN.js");
+	const { chat } = await import("./chat-B9S6-ptM.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39557,7 +39682,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-BWUdE-NN.js");
+	const { chat } = await import("./chat-B9S6-ptM.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39652,7 +39777,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-BWUdE-NN.js");
+		const { chat } = await import("./chat-B9S6-ptM.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -39899,19 +40024,32 @@ async function finalizeFeishuProgressCard(ticketId, status, note, options) {
 	});
 }
 // src/service/archive.ts
+const warned = /* @__PURE__ */ new Set();
+function warnOnce(ctx, key, message, ...args) {
+	if (warned.has(key)) return;
+	if (warned.size >= 256) {
+		const oldest = warned.values().next().value;
+		if (oldest !== void 0) warned.delete(oldest);
+	}
+	warned.add(key);
+	ctx.logger.warn(message, ...args);
+}
 const archive = defineService({ async session(id, options) {
 	const settings = await setting.load();
 	if (!options?.force && !settings.autoArchiveWorkers) return false;
 	const ctx = getServerContext(server);
 	if (ctx.workspaceRegistry.archivedSessionIds.includes(id)) return false;
-	await session.stop(id).catch(() => void 0);
 	for (let attempt = 0; attempt < 3; attempt++) try {
 		await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true });
 		return true;
 	} catch (error) {
-		if (error instanceof Error && error.name === "WorkspaceUnknownSessionError") return false;
+		if (error instanceof Error && error.name === "WorkspaceUnknownSessionError") {
+			warnOnce(ctx, `unknown:${id}`, "supermesh: cannot archive session %s: session not found", id);
+			return false;
+		}
 		if (attempt === 2) {
-			ctx.logger.warn("supermesh: archiving session %s failed: %s", id, error instanceof Error ? error.message : String(error));
+			const message = error instanceof Error ? error.message : String(error);
+			warnOnce(ctx, `archive:${id}:${message}`, "supermesh: archiving session %s failed: %s", id, message);
 			return false;
 		}
 		await new Promise((resolve) => setTimeout(resolve, 500));
@@ -40069,6 +40207,10 @@ let stopped = false;
 let observing = false;
 let slotTail = Promise.resolve();
 let slotActive = 0;
+let recoveryRetryAt = 0;
+const recoveryContentionLogAt = /* @__PURE__ */ new Map();
+const RECOVERY_CONTENTION_DELAY_MS = 5e3;
+const CONTENTION_LOG_INTERVAL_MS = 15e3;
 const closed = (ticket) => ticket.status === "done" || ticket.status === "cancelled";
 async function allPullRequestsSettled(ticketId) {
 	const repos = await db.ticketRepository.listByTicket(ticketId);
@@ -40174,6 +40316,8 @@ async function resumeWithPriority(id, at, options = {}) {
 }
 const RESUME_NOTE = "恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。";
 const DISPATCH_REMINDER_DELAY_MS = 6e4;
+const ARCHIVE_SWEEP_INTERVAL_MS = 3e4;
+let archiveSweepAt = 0;
 const dispatchNoticeId = (ticketId) => `supermesh:dispatch:${ticketId}`;
 const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, async (ticketId) => {
 	const ticket = await db.ticket.findById(ticketId);
@@ -40183,7 +40327,7 @@ const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, 
 	if (endedWorkers.length) {
 		const ctx = getServerContext(server);
 		for (const current of endedWorkers) {
-			if (!finished && !await session.isDedicatedWorker(current.id).catch(() => false)) continue;
+			if (!finished && (ticket.status !== "ready" || current.endedReason !== "completed" || !await session.isDedicatedWorker(current.id).catch(() => false))) continue;
 			if (await archive.session(current.id, finished ? { force: true } : void 0).catch((error) => {
 				ctx.logger.warn("supermesh: archiving worker %s failed: %s", current.id, error instanceof Error ? error.message : String(error));
 				return false;
@@ -40202,6 +40346,27 @@ const archiveEndedWorkers = singlet((ticketId) => `worker:archive:${ticketId}`, 
 		}, now).catch(() => void 0);
 	}
 });
+async function sweepClosedWorkers() {
+	if (stopped) return;
+	if (Date.now() - archiveSweepAt < ARCHIVE_SWEEP_INTERVAL_MS) return;
+	let ctx;
+	try {
+		ctx = getServerContext(server);
+	} catch {
+		return;
+	}
+	archiveSweepAt = Date.now();
+	const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
+	const tickets = /* @__PURE__ */ new Set();
+	for (const ended of await db.worker.listArchiveCandidates()) if (!archived.has(ended.id)) tickets.add(ended.ticketId);
+	if (!tickets.size) return;
+	for (const ticketId of tickets) {
+		if (stopped) break;
+		await archiveEndedWorkers(ticketId).catch((error) => {
+			ctx.logger.warn("supermesh: archive sweep for ticket %s failed: %s", ticketId, error instanceof Error ? error.message : String(error));
+		});
+	}
+}
 const finish = singlet((current) => `worker:finish:${current.id}`, async (current, reason) => {
 	const workerRow = await db.worker.findById(current.id);
 	if (!workerRow || workerRow.status === "ended") return;
@@ -40244,8 +40409,7 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 			if (reason === "failed" || workerRow.reportState === "failed") finalizeFeishuProgressCard(ticket.id, "failed", workerRow.report ?? void 0).catch(() => void 0);
 		}
 	}
-	const ended = await db.ticket.findById(workerRow.ticketId);
-	if (ended && closed(ended)) await archiveEndedWorkers(ended.id);
+	await archiveEndedWorkers(workerRow.ticketId);
 	await notifyRouter(workerRow, reason);
 });
 async function retryOrFail(current, failure) {
@@ -40346,6 +40510,9 @@ const worker = defineService({
 		stopped = false;
 		observing = true;
 		recoveryId = randomUUID();
+		recoveryRetryAt = 0;
+		archiveSweepAt = 0;
+		recoveryContentionLogAt.clear();
 		return async () => {
 			stopped = true;
 			observing = false;
@@ -40730,6 +40897,25 @@ const worker = defineService({
 				} catch (error) {
 					const reason = error instanceof Error ? error.message : String(error);
 					const now = (/* @__PURE__ */ new Date()).toISOString();
+					if (isSessionContentionError(error)) {
+						if (started) {
+							counts = priority === "human" ? {
+								...counts,
+								humanRunning: Math.max(0, counts.humanRunning - 1)
+							} : {
+								...counts,
+								backgroundRunning: Math.max(0, counts.backgroundRunning - 1)
+							};
+							recoveryRetryAt = Date.now() + RECOVERY_CONTENTION_DELAY_MS;
+						} else {
+							const current = await db.worker.findById(workerRow.id);
+							const latest = await db.ticket.findById(ticket.id);
+							if (current?.status === "queued" && latest && !closed(latest) && latest.status === "running") await db.ticket.setOpenStatus(ticket.id, "queued", now);
+						}
+						logWorkerContention(workerRow.id, "dispatch", error);
+						if (stopped) break;
+						continue;
+					}
 					if (reason === "unknown_session" || reason === "session_identity_conflict") {
 						if (started) counts = priority === "human" ? {
 							...counts,
@@ -40766,10 +40952,12 @@ const worker = defineService({
 					if (stopped) break;
 				}
 			}
+			await sweepClosedWorkers();
 		});
 	}),
 	reconcileBackground: singlet("worker:background", async () => {
 		const now = (/* @__PURE__ */ new Date()).toISOString();
+		const ctx = getServerContext(server);
 		for (const workerRow of await db.worker.listRunning()) {
 			if (stopped) break;
 			if (!workerRow.backgroundUntil) continue;
@@ -40778,7 +40966,12 @@ const worker = defineService({
 			const activity = await session.activity(workerRow.id);
 			const expired = workerRow.backgroundUntil <= now;
 			if (!expired && (activity.running || activity.background || activity.queued)) continue;
-			if (expired) await session.stop(workerRow.id);
+			if (expired) try {
+				await session.stop(workerRow.id);
+			} catch (error) {
+				ctx.logger.warn("supermesh: stopping background worker %s failed: %s", workerRow.id, error instanceof Error ? error.message : String(error));
+				continue;
+			}
 			await finish(workerRow, expired ? "stopped" : void 0);
 		}
 	}),
@@ -40920,6 +41113,7 @@ const worker = defineService({
 		}
 	}),
 	recover: singlet("worker:recovery", async () => {
+		recoveryRetryAt = 0;
 		for (const previous of await db.worker.listFailedRestores()) {
 			if (stopped) break;
 			try {
@@ -41044,6 +41238,12 @@ const worker = defineService({
 				}
 				const current = await db.worker.findById(workerRow.id);
 				if (!current || current.status !== "running" || !latest || closed(latest)) continue;
+				if (isSessionContentionError(error)) {
+					if (latest.prepareError && isSessionContentionMessage(latest.prepareError)) await db.ticket.setPrepareError(ticket.id, null, now);
+					recoveryRetryAt = Date.now() + RECOVERY_CONTENTION_DELAY_MS;
+					logWorkerContention(workerRow.id, "recover", error);
+					continue;
+				}
 				await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: workerRow.id });
 			}
 		}
@@ -41059,7 +41259,12 @@ const worker = defineService({
 			const ticket = await db.ticket.findById(ticketId).catch(() => void 0);
 			if (ticket && closed(ticket)) await archiveEndedWorkers(ticket.id).catch(() => void 0);
 		}
+		await sweepClosedWorkers();
 	}),
+	async recoverDeferred() {
+		if (stopped || !recoveryRetryAt || Date.now() < recoveryRetryAt) return;
+		await worker.recover();
+	},
 	async observe(source, event) {
 		if (!observing || stopped || event.type !== "turn/end") return;
 		if (event.data.reason.kind === "interrupted" || event.data.reason.kind === "aborted" && event.data.reason.reason.kind === "disposed") return;
@@ -41312,8 +41517,21 @@ async function notifyRouter(current, reason) {
 		const id = existing && await session.resolve(existing).then(Boolean, () => false) ? existing : await session.create("manager", { projectId: project.id });
 		await inbox.notify(await session.activate(id));
 	} catch (error) {
-		getServerContext(server).logger.warn("supermesh: worker %s settlement notice failed: %s", current.id, error instanceof Error ? error.message : String(error));
+		if (isSessionContentionError(error)) logWorkerContention(current.id, "settlement", error);
+		else getServerContext(server).logger.warn("supermesh: worker %s settlement notice failed: %s", current.id, sessionErrorMessage(error));
 	}
+}
+function logWorkerContention(workerId, phase, error) {
+	const key = `${phase}:${workerId}`;
+	const now = Date.now();
+	const previous = recoveryContentionLogAt.get(key);
+	if (previous !== void 0 && now - previous < CONTENTION_LOG_INTERVAL_MS) return;
+	if (recoveryContentionLogAt.size >= 256) {
+		const oldest = recoveryContentionLogAt.keys().next().value;
+		if (oldest !== void 0) recoveryContentionLogAt.delete(oldest);
+	}
+	recoveryContentionLogAt.set(key, now);
+	getServerContext(server).logger.warn("supermesh: worker %s %s deferred: session is busy (%s); will retry", workerId, phase, sessionErrorMessage(error));
 }
 // src/channel/_shared/thread.ts
 /**

@@ -27,6 +27,7 @@ import { setting } from '@/service/setting'
 import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
 import { defineService } from '@/utils/service'
+import { isSessionContentionError, sessionErrorMessage } from '@/utils/session-errors'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -48,6 +49,10 @@ const hintStore = globalThis as unknown as Record<symbol, Set<string> | undefine
 const workerHints = hintStore[Symbol.for('dsh-supermesh.worker-session-hints')] ??= new Set<string>()
 const persistedMetaCache = new Map<string, { header: SessionHeader, preset: string | null, expiresAt: number }>()
 const PERSISTED_META_TTL_MS = 15_000
+const creatingSessions = new Map<string, Promise<unknown>>()
+const activatingSessions = new Map<string, Promise<Agent>>()
+const contentionLogAt = new Map<string, number>()
+const CONTENTION_LOG_INTERVAL_MS = 15_000
 let controller = new AbortController()
 let stopped = false
 
@@ -148,6 +153,9 @@ export const session = defineService({
     controller = new AbortController()
     stopped = false
     persistedMetaCache.clear()
+    creatingSessions.clear()
+    activatingSessions.clear()
+    contentionLogAt.clear()
     return async () => {
       stopped = true
       persistedMetaCache.clear()
@@ -323,19 +331,19 @@ export const session = defineService({
         workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title
         workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || undefined
         const workspace = await workerWorkspace(ticket.id, project.id)
-        created = await ctx.sessionController.create({
+        created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
           sessionId: SessionId(requestedId),
           workspaceId: workspace.id,
           ...(workerPreset ? { agentPreset: workerPreset } : {}),
-        })
+        }))
       }
       else {
         const workspaceId = (await session.workspace()).id
-        created = await ctx.sessionController.create({
+        created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
           sessionId: SessionId(requestedId),
           workspaceId,
           agentPreset: role,
-        })
+        }))
       }
       const id = created.sessionId
       if (id !== requestedId) {
@@ -471,7 +479,7 @@ export const session = defineService({
   }),
   // 不能用 singlet 缓存：worker 每轮结束后会话是 end-seed，复用同一 worker 时必须重新
   // resolveAgent 才能续上。缓存会把上一轮已结束的 Agent 一直返回，新一轮 prompt 无处可投。
-  activate: (id: string) => resolveAgent(id),
+  activate: (id: string) => activateAgent(id),
   async lookup(id: string): Promise<Agent | null> {
     if (!(await session.resolve(id)))
       return null
@@ -732,10 +740,66 @@ function pinWorkerTitle(agent: Agent, workerTicketTitle: string): void {
 }
 
 async function resolveAgent(id: string): Promise<Agent> {
+  const pendingCreate = creatingSessions.get(id)
+  if (pendingCreate)
+    await pendingCreate.catch(() => undefined)
   if (!(await session.resolve(id)))
     throw new Error('unknown_session')
-  const result = await getServerContext<Context>(server).sessionController.resolveAgent(SessionId(id))
-  if ('error' in result)
+  const ctx = getServerContext<Context>(server)
+  const sid = SessionId(id)
+  const live = ctx.agents.get(sid)
+  if (live)
+    return live
+  const result = await ctx.sessionController.resolveAgent(sid)
+  if ('error' in result) {
+    if (isSessionContentionError(result.error)) {
+      const raced = ctx.agents.get(sid)
+      if (raced)
+        return raced
+      logSessionContention(ctx, id, result.error)
+    }
     throw result.error
+  }
   return result.agent
+}
+
+function trackSessionCreation<T>(id: string, create: () => Promise<T>): Promise<T> {
+  const task = create()
+  creatingSessions.set(id, task)
+  return task.finally(() => {
+    if (creatingSessions.get(id) === task)
+      creatingSessions.delete(id)
+  })
+}
+
+function activateAgent(id: string): Promise<Agent> {
+  const current = activatingSessions.get(id)
+  if (current)
+    return current
+  const task = resolveAgent(id).finally(() => {
+    if (activatingSessions.get(id) === task)
+      activatingSessions.delete(id)
+  })
+  activatingSessions.set(id, task)
+  return task
+}
+
+function logSessionContention(ctx: Context, id: string, error: unknown): void {
+  const now = Date.now()
+  const previous = contentionLogAt.get(id)
+  if (previous !== undefined && now - previous < CONTENTION_LOG_INTERVAL_MS)
+    return
+  if (contentionLogAt.size >= 256) {
+    const oldest = contentionLogAt.keys().next().value
+    if (oldest !== undefined)
+      contentionLogAt.delete(oldest)
+  }
+  contentionLogAt.set(id, now)
+  ctx.logger.warn(
+    'supermesh: session %s is writer-held (liveAgent=%s liveSession=%s): %s; activation deferred for retry',
+    id,
+    Boolean(ctx.agents.get(SessionId(id))),
+    Boolean(ctx.sessions.get(SessionId(id))),
+    sessionErrorMessage(error),
+  )
 }

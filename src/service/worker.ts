@@ -36,6 +36,7 @@ import { timeline } from '@/service/timeline'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
+import { isSessionContentionError, isSessionContentionMessage, sessionErrorMessage } from '@/utils/session-errors'
 import { summarizeTicketPullRequests, workerAwaitingReport } from '@/utils/ticket-state'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
@@ -48,6 +49,10 @@ let stopped = false
 let observing = false
 let slotTail: Promise<void> = Promise.resolve()
 let slotActive = 0
+let recoveryRetryAt = 0
+const recoveryContentionLogAt = new Map<string, number>()
+const RECOVERY_CONTENTION_DELAY_MS = 5_000
+const CONTENTION_LOG_INTERVAL_MS = 15_000
 
 const closed = (ticket: Selectable<DB['ticket']>): boolean => ticket.status === 'done' || ticket.status === 'cancelled'
 
@@ -176,6 +181,8 @@ async function resumeWithPriority(
 
 const RESUME_NOTE = '恢复继续：会话里已有完整派工指令，不要重做已经做过的步骤。先核对目录、git 历史与渠道的当前事实，再决定下一步；不要重复开 PR 或发布评论。'
 const DISPATCH_REMINDER_DELAY_MS = 60_000
+const ARCHIVE_SWEEP_INTERVAL_MS = 30_000
+let archiveSweepAt = 0
 const dispatchNoticeId = (ticketId: string): string => `supermesh:dispatch:${ticketId}`
 
 const archiveEndedWorkers = singlet(
@@ -189,7 +196,7 @@ const archiveEndedWorkers = singlet(
     if (endedWorkers.length) {
       const ctx = getServerContext<Context>(server)
       for (const current of endedWorkers) {
-        if (!finished && !(await session.isDedicatedWorker(current.id).catch(() => false)))
+        if (!finished && (ticket.status !== 'ready' || current.endedReason !== 'completed' || !(await session.isDedicatedWorker(current.id).catch(() => false))))
           continue
         const archived = await archive.session(current.id, finished ? { force: true } : undefined).catch((error: unknown) => {
           ctx.logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
@@ -212,6 +219,36 @@ const archiveEndedWorkers = singlet(
     }
   },
 )
+
+async function sweepClosedWorkers(): Promise<void> {
+  if (stopped)
+    return
+  if (Date.now() - archiveSweepAt < ARCHIVE_SWEEP_INTERVAL_MS)
+    return
+  let ctx: Context
+  try {
+    ctx = getServerContext<Context>(server)
+  }
+  catch {
+    return
+  }
+  archiveSweepAt = Date.now()
+  const archived = new Set<string>(ctx.workspaceRegistry.archivedSessionIds)
+  const tickets = new Set<string>()
+  for (const ended of await db.worker.listArchiveCandidates()) {
+    if (!archived.has(ended.id))
+      tickets.add(ended.ticketId)
+  }
+  if (!tickets.size)
+    return
+  for (const ticketId of tickets) {
+    if (stopped)
+      break
+    await archiveEndedWorkers(ticketId).catch((error: unknown) => {
+      ctx.logger.warn('supermesh: archive sweep for ticket %s failed: %s', ticketId, error instanceof Error ? error.message : String(error))
+    })
+  }
+}
 
 const finish = singlet(
   (current: Selectable<DB['worker']>) => `worker:finish:${current.id}`,
@@ -268,9 +305,7 @@ const finish = singlet(
           void finalizeFeishuProgressCard(ticket.id, 'failed', workerRow.report ?? undefined).catch(() => undefined)
       }
     }
-    const ended = await db.ticket.findById(workerRow.ticketId)
-    if (ended && closed(ended))
-      await archiveEndedWorkers(ended.id)
+    await archiveEndedWorkers(workerRow.ticketId)
     await notifyRouter(workerRow, reason)
   },
 )
@@ -386,6 +421,9 @@ export const worker = defineService({
     stopped = false
     observing = true
     recoveryId = randomUUID()
+    recoveryRetryAt = 0
+    archiveSweepAt = 0
+    recoveryContentionLogAt.clear()
     return async () => {
       stopped = true
       observing = false
@@ -776,6 +814,24 @@ export const worker = defineService({
         catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
           const now = new Date().toISOString()
+          if (isSessionContentionError(error)) {
+            if (started) {
+              counts = priority === 'human'
+                ? { ...counts, humanRunning: Math.max(0, counts.humanRunning - 1) }
+                : { ...counts, backgroundRunning: Math.max(0, counts.backgroundRunning - 1) }
+              recoveryRetryAt = Date.now() + RECOVERY_CONTENTION_DELAY_MS
+            }
+            else {
+              const current = await db.worker.findById(workerRow.id)
+              const latest = await db.ticket.findById(ticket.id)
+              if (current?.status === 'queued' && latest && !closed(latest) && latest.status === 'running')
+                await db.ticket.setOpenStatus(ticket.id, 'queued', now)
+            }
+            logWorkerContention(workerRow.id, 'dispatch', error)
+            if (stopped)
+              break
+            continue
+          }
           if (reason === 'unknown_session' || reason === 'session_identity_conflict') {
             if (started) {
               counts = priority === 'human'
@@ -814,11 +870,13 @@ export const worker = defineService({
             break
         }
       }
+      await sweepClosedWorkers()
     })
   }),
 
   reconcileBackground: singlet('worker:background', async () => {
     const now = new Date().toISOString()
+    const ctx = getServerContext<Context>(server)
     for (const workerRow of await db.worker.listRunning()) {
       if (stopped)
         break
@@ -831,8 +889,15 @@ export const worker = defineService({
       const expired = workerRow.backgroundUntil <= now
       if (!expired && (activity.running || activity.background || activity.queued))
         continue
-      if (expired)
-        await session.stop(workerRow.id)
+      if (expired) {
+        try {
+          await session.stop(workerRow.id)
+        }
+        catch (error) {
+          ctx.logger.warn('supermesh: stopping background worker %s failed: %s', workerRow.id, error instanceof Error ? error.message : String(error))
+          continue
+        }
+      }
       await finish(workerRow, expired ? 'stopped' : undefined)
     }
   }),
@@ -997,6 +1062,7 @@ export const worker = defineService({
     }
   }),
   recover: singlet('worker:recovery', async () => {
+    recoveryRetryAt = 0
     for (const previous of await db.worker.listFailedRestores()) {
       if (stopped)
         break
@@ -1147,6 +1213,13 @@ export const worker = defineService({
         const current = await db.worker.findById(workerRow.id)
         if (!current || current.status !== 'running' || !latest || closed(latest))
           continue
+        if (isSessionContentionError(error)) {
+          if (latest.prepareError && isSessionContentionMessage(latest.prepareError))
+            await db.ticket.setPrepareError(ticket.id, null, now)
+          recoveryRetryAt = Date.now() + RECOVERY_CONTENTION_DELAY_MS
+          logWorkerContention(workerRow.id, 'recover', error)
+          continue
+        }
         await db.ticket.setPrepareError(ticket.id, error instanceof Error ? error.message : String(error), now, { workerId: workerRow.id })
       }
     }
@@ -1167,7 +1240,13 @@ export const worker = defineService({
       if (ticket && closed(ticket))
         await archiveEndedWorkers(ticket.id).catch(() => undefined)
     }
+    await sweepClosedWorkers()
   }),
+  async recoverDeferred(): Promise<void> {
+    if (stopped || !recoveryRetryAt || Date.now() < recoveryRetryAt)
+      return
+    await worker.recover()
+  },
   async observe(source: Session, event: SessionEvent): Promise<void> {
     if (!observing || stopped || event.type !== 'turn/end')
       return
@@ -1513,6 +1592,29 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     await inbox.notify(await session.activate(id))
   }
   catch (error) {
-    getServerContext<Context>(server).logger.warn('supermesh: worker %s settlement notice failed: %s', current.id, error instanceof Error ? error.message : String(error))
+    if (isSessionContentionError(error))
+      logWorkerContention(current.id, 'settlement', error)
+    else
+      getServerContext<Context>(server).logger.warn('supermesh: worker %s settlement notice failed: %s', current.id, sessionErrorMessage(error))
   }
+}
+
+function logWorkerContention(workerId: string, phase: string, error: unknown): void {
+  const key = `${phase}:${workerId}`
+  const now = Date.now()
+  const previous = recoveryContentionLogAt.get(key)
+  if (previous !== undefined && now - previous < CONTENTION_LOG_INTERVAL_MS)
+    return
+  if (recoveryContentionLogAt.size >= 256) {
+    const oldest = recoveryContentionLogAt.keys().next().value
+    if (oldest !== undefined)
+      recoveryContentionLogAt.delete(oldest)
+  }
+  recoveryContentionLogAt.set(key, now)
+  getServerContext<Context>(server).logger.warn(
+    'supermesh: worker %s %s deferred: session is busy (%s); will retry',
+    workerId,
+    phase,
+    sessionErrorMessage(error),
+  )
 }

@@ -1,4 +1,4 @@
-import { $ as channelResource, A as askWait, At as now, B as courier, C as authorization, Ct as listChatChannelIds, D as references, Dt as DSH_PLUGIN_HOME, E as inbox, Et as isOpenAsk, F as isGitChannelId, Ft as ChannelError, G as triggerStrength, H as latestTriggerStrength, I as githubResource, J as setting, K as chat, L as project, M as shell, Mt as record, N as getGitProvider, Nt as text, O as chatEnvironment, Ot as isForbiddenRepoPath, P as hasGitCapability, Pt as timestamp, Q as assertRoleCanReadThread, R as repository, S as triggerRouting, St as isChatChannelId, T as bot, Tt as summarizeTicketPullRequests, U as registerMissingThreads, V as isChannelAdministrator, W as resolveChatTriggerAuthority, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as requireObserved, d as server, dt as processing, et as filterContextThreadsForRole, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as markThread, j as git, jt as number, k as askScopeKeyOf, kt as digest, l as result, lt as shortKind, m as channel, mt as deliverable, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as singlet, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as authorizationDenialMessage, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as worktree } from "./room-DNE_JDdo.js";
+import { $ as channelResource, A as askWait, At as now, B as courier, C as authorization, Ct as listChatChannelIds, D as references, Dt as DSH_PLUGIN_HOME, E as inbox, Et as isOpenAsk, F as isGitChannelId, Ft as ChannelError, G as triggerStrength, H as latestTriggerStrength, I as githubResource, J as setting, K as chat, L as project, M as shell, Mt as record, N as getGitProvider, Nt as text, O as chatEnvironment, Ot as isForbiddenRepoPath, P as hasGitCapability, Pt as timestamp, Q as assertRoleCanReadThread, R as repository, S as triggerRouting, St as isChatChannelId, T as bot, Tt as summarizeTicketPullRequests, U as registerMissingThreads, V as isChannelAdministrator, W as resolveChatTriggerAuthority, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as requireObserved, d as server, dt as processing, et as filterContextThreadsForRole, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as markThread, j as git, jt as number, k as askScopeKeyOf, kt as digest, l as result, lt as shortKind, m as channel, mt as deliverable, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as singlet, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as authorizationDenialMessage, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as worktree } from "./room-CecGeWjD.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6544,6 +6544,14 @@ async function activate() {
 		pending.add(task);
 		return task;
 	}
+	async function stage(name, work) {
+		if (controller.signal.aborted) return;
+		try {
+			await work();
+		} catch (error) {
+			getServerContext(server).logger.warn("supermesh: runtime stage %s failed: %s", name, error instanceof Error ? error.message : String(error));
+		}
+	}
 	try {
 		stops.push(() => channel.cleanup());
 		stops.push(session.start(), worktree.start(), project.start(), inbox.start(), worker$1.start());
@@ -6565,25 +6573,27 @@ async function activate() {
 		}, () => track(async () => {
 			if (!await processing.isPaused() && Date.now() - deferredCheckedAt >= 1e4) {
 				deferredCheckedAt = Date.now();
-				await courier.resumeDeferred();
+				await stage("courier", () => courier.resumeDeferred());
 			}
-			await worker$1.rescue();
-			await worker$1.reconcileBackground();
-			await worker$1.reconcileRetries();
-			await inbox.deliverAnswers();
-			await inbox.deliver();
-			await worker$1.reconcile();
-			await forge.reconcile();
+			await stage("rescue", () => worker$1.rescue());
+			await stage("background", () => worker$1.reconcileBackground());
+			await stage("retries", () => worker$1.reconcileRetries());
+			await stage("answers", () => inbox.deliverAnswers());
+			await stage("delivery", () => inbox.deliver());
+			await stage("reconcile", () => worker$1.reconcile());
+			await stage("recovery", () => worker$1.recoverDeferred());
+			await stage("forge", () => forge.reconcile());
 			const active = getServerContext(server).agents.list();
-			const entries = [];
-			for (const agent of active) {
-				const identity = await session.resolve(agent.id);
-				if (identity) entries.push({
-					agent,
-					identity
-				});
-			}
-			await chatEnvironment.reconcile(entries);
+			await stage("environment", async () => {
+				const entries = (await Promise.all(active.map(async (agent) => {
+					const identity = await session.resolve(agent.id);
+					return identity ? {
+						agent,
+						identity
+					} : void 0;
+				}))).filter((entry) => entry !== void 0);
+				await chatEnvironment.reconcile(entries);
+			});
 		})));
 		unregister.push(scheduler.use({
 			id: "supermesh:projects",
