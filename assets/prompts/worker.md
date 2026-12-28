@@ -12,7 +12,7 @@
 ## Timeline 进度维护与内部汇报
 
 - **用 DSH Timeline 维护过程进度**：使用 `timeline_tree` / `timeline_tasks` 维护分仓任务树与子任务状态（开始、拆分、完成、补充关键说明），让项目编排和人类在 Web 面板实时追踪进展。**不再用 `report` 上报中间进度**。
-- **`report` 仅用于阶段收口（`ready | failed | dropped`）**：
+- **`report` 仅用于阶段收口（`ready | failed | dropped`）**：未调用 `report` 就结束正常回合只会进入待命状态，不会视为交付完成。
   - `ready`：已自查并通过相关验证，可供验收或合入。**人类验收看的是凝练直观的成果与改动全景，严禁长篇大论、代码 Diff 或 `+add/-del` 原始行数统计**，请填好简短清晰的 `summary` 与按需选填的 `deliverables`：
     - `deliverables.headline`：1 句凝练结论（≤ 50 字），直接说清具体交付结果。
     - `deliverables.highlights`：可选，最多 3 条超短要点（每条 ≤ 35 字），直击可见变化。

@@ -4,7 +4,7 @@ import { result } from '@/service/result'
 import { setting } from '@/service/setting'
 import { timeline } from '@/service/timeline'
 import { triggerRouting } from '@/service/trigger-routing'
-import { deriveTicketState, isTicketClosed, latestWorker, summarizeTicketPullRequests } from '@/utils/ticket-state'
+import { deriveTicketState, isTicketClosed, latestWorker, summarizeTicketPullRequests, workerAwaitingReport } from '@/utils/ticket-state'
 import { workerQueueStatus } from '@/utils/worker-slots'
 
 export default defineHandler(async (event) => {
@@ -46,17 +46,19 @@ export default defineHandler(async (event) => {
   }))).filter(item => item !== null)
   const dependencies = [...outgoing, ...incoming.filter(link => !outgoing.some(other => other.ticketId === link.ticketId && other.relatedId === link.relatedId && other.kind === link.kind))]
   const latestWorkerRow = latestWorker(executions)
+  const pendingAsk = inbox.some(message => message.kind === 'ask' && message.status === 'pending')
   const state = deriveTicketState({
     ticket,
     latestWorker: latestWorkerRow ?? null,
-    pendingAsk: inbox.some(message => message.kind === 'ask' && message.status === 'pending'),
+    pendingAsk,
   })
   const queue = workerQueueStatus(settings, runningWorkers, queuedWorkers, id)
   const waitingForSlot = ticket.status === 'queued' && queue.position !== null && !ticket.paused && !state.prepareError
   const canRetry = !isTicketClosed(ticket.status) && !ticket.paused
     && !(latestWorkerRow && (latestWorkerRow.status === 'running' || latestWorkerRow.status === 'queued'))
     && (Boolean(state.prepareError)
-      || Boolean(latestWorkerRow && (latestWorkerRow.reportState === 'failed' || latestWorkerRow.endedReason === 'failed')))
+      || Boolean(latestWorkerRow && (latestWorkerRow.reportState === 'failed' || latestWorkerRow.endedReason === 'failed'))
+      || Boolean(workerAwaitingReport(latestWorkerRow) && !pendingAsk))
   const prSummary = summarizeTicketPullRequests(repositories)
   const media = mediaRows.map(item => ({
     id: item.id,

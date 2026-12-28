@@ -26,7 +26,7 @@ import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Repositories } from '@/client/pages/ticket/detail/components/repositories'
 import { Section } from '@/client/pages/ticket/detail/components/section'
 import { Subscriptions } from '@/client/pages/ticket/detail/components/subscriptions'
-import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
+import { executionAwaitingReport, executionFailure, latestExecution } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
   const { t } = useTranslation()
@@ -88,6 +88,7 @@ export function TicketDetail(): ReactNode {
   const latest = latestExecution(detail?.executions ?? [])
   const failure = executionFailure(latest)
   const closed = Boolean(task && (task.status === 'done' || task.status === 'cancelled'))
+  const awaitingReport = !closed && executionAwaitingReport(latest)
   const active = Boolean(task && !closed)
   const pendingAsks = (detail?.inbox ?? []).filter(message => message.kind === 'ask' && message.status === 'pending')
   const inputImages = (detail?.media ?? []).filter(item => item.role === 'input' && item.kind === 'image' && item.url.startsWith('/api/supermesh/'))
@@ -183,6 +184,12 @@ export function TicketDetail(): ReactNode {
               <span className="font-medium">{t('ticketExecutionFailedTitle')}</span>
               <span className="break-all">{failure.report || t('ticketExecutionFailedNoReport')}</span>
               <span className="text-(--dsw-alias-label-secondary)">{t('ticketExecutionFailedHelp')}</span>
+            </div>
+          )}
+          {awaitingReport && (
+            <div role="status" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-warn-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              <span className="font-medium text-(--dsw-alias-label-primary)">{t('ticketExecutionIdleTitle')}</span>
+              <span>{t('ticketExecutionIdleHelp')}</span>
             </div>
           )}
 

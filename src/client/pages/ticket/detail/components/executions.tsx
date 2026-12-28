@@ -18,6 +18,7 @@ const STATUS: Record<Execution['status'], DshSupermeshKey> = {
 
 const OUTCOME: Record<NonNullable<Execution['endedReason'] | Execution['reportState']>, DshSupermeshKey> = {
   completed: 'ticketStatusDone',
+  idle: 'ticketWorkerIdle',
   stopped: 'ticketStopped',
   restarted: 'ticketRestarted',
   failed: 'resultPageVerifyStatusFailed',
@@ -38,7 +39,8 @@ export function Executions({ executions }: { executions: Execution[] }): ReactNo
               {[...executions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((exec) => {
                 const start = exec.startedAt ?? exec.createdAt
                 const sessionId = sessions.get(exec.id)
-                const state = exec.endedReason ? OUTCOME[exec.endedReason] : STATUS[exec.status]
+                const endedReason = exec.endedReason === 'completed' && !exec.reportState ? 'idle' : exec.endedReason
+                const state = endedReason ? OUTCOME[endedReason] : STATUS[exec.status]
                 const report = exec.reportState ? OUTCOME[exec.reportState] : null
                 const failed = exec.reportState === 'failed' || exec.endedReason === 'failed'
                 return (

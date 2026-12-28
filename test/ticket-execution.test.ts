@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { executionFailure, formatTicketDuration, latestExecution, orderTimelineTasks, pickLatestReportHighlight, timelineTrackTasks } from '@/client/pages/ticket/model'
+import { executionAwaitingReport, executionFailure, formatTicketDuration, inactiveRunningBadge, latestExecution, orderTimelineTasks, pickLatestReportHighlight, timelineTrackTasks } from '@/client/pages/ticket/model'
 
 describe('工单执行失败展示', () => {
   it('只读取最新一次执行，新的执行不会继承旧的失败状态', () => {
@@ -16,6 +16,20 @@ describe('工单执行失败展示', () => {
     expect(executionFailure({ createdAt: '2026-01-01T00:00:00.000Z', reportState: null, report: null, endedReason: 'failed', endedAt: '2026-01-01T00:02:00.000Z' })).toEqual({ report: '', at: '2026-01-01T00:02:00.000Z' })
     expect(executionFailure({ createdAt: '2026-01-01T00:00:00.000Z', reportState: 'ready', report: '完成', endedReason: 'completed' })).toBeNull()
     expect(executionFailure()).toBeNull()
+  })
+
+  it('未汇报正常结束与已收口交付可区分，历史 completed+NULL 按待命未汇报展示', () => {
+    expect(executionAwaitingReport({ createdAt: '2026-01-01T00:00:00.000Z', status: 'ended', endedReason: 'idle', reportState: null })).toBe(true)
+    expect(executionAwaitingReport({ createdAt: '2026-01-01T00:00:00.000Z', status: 'ended', endedReason: 'completed', reportState: null })).toBe(true)
+    expect(executionAwaitingReport({ createdAt: '2026-01-01T00:00:00.000Z', status: 'ended', endedReason: 'completed', reportState: 'ready' })).toBe(false)
+    expect(executionAwaitingReport({ createdAt: '2026-01-01T00:00:00.000Z', status: 'ended', endedReason: 'failed', reportState: null })).toBe(false)
+    expect(executionAwaitingReport({ createdAt: '2026-01-01T00:00:00.000Z', status: 'ended', endedReason: 'stopped', reportState: null })).toBe(false)
+
+    const base = { status: 'running' as const, activeSessionId: null, needsHuman: true, pendingAsk: false, latestWorkerEndedReason: 'idle', latestWorkerReportState: null }
+    expect(inactiveRunningBadge(base)).toEqual({ label: 'ticketWorkerIdle', tone: 'warning' })
+    expect(inactiveRunningBadge({ ...base, latestWorkerEndedReason: 'completed' })).toEqual({ label: 'ticketWorkerIdle', tone: 'warning' })
+    expect(inactiveRunningBadge({ ...base, pendingAsk: true })).toEqual({ label: 'ticketWorkerWaitingHuman', tone: 'warning' })
+    expect(inactiveRunningBadge({ ...base, latestWorkerEndedReason: 'completed', latestWorkerReportState: 'ready', needsHuman: false })).toEqual({ label: 'ticketWorkerWaitingRecovery', tone: 'quiet' })
   })
 })
 

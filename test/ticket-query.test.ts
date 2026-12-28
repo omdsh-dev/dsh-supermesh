@@ -315,16 +315,16 @@ describe('ticket backend filtering, pagination and enrichment', () => {
     ]).execute()
     await connection.insertInto('worker').values([
       { id: 'w-030', ticketId: 'T-030', status: 'ended', createdAt: '2026-02-03T00:00:00.000Z', startedAt: '2026-02-03T00:00:00.000Z', endedAt: '2026-02-03T00:01:00.000Z', title: null, endedReason: 'completed', reportState: 'ready', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
-      { id: 'w-031', ticketId: 'T-031', status: 'ended', createdAt: '2026-02-03T00:02:00.000Z', startedAt: '2026-02-03T00:02:00.000Z', endedAt: '2026-02-03T00:03:00.000Z', title: null, endedReason: 'completed', reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+      { id: 'w-031', ticketId: 'T-031', status: 'ended', createdAt: '2026-02-03T00:02:00.000Z', startedAt: '2026-02-03T00:02:00.000Z', endedAt: '2026-02-03T00:03:00.000Z', title: null, endedReason: 'idle', reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
       { id: 'w-032', ticketId: 'T-032', status: 'ended', createdAt: '2026-02-03T00:04:00.000Z', startedAt: '2026-02-03T00:04:00.000Z', endedAt: '2026-02-03T00:05:00.000Z', title: null, endedReason: 'completed', reportState: 'ready', report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
     ]).execute()
     const doneIds = (await model.findManyPage(1, 20, { status: 'done' })).data.map(row => row.id).sort()
     expect(doneIds).toEqual(['T-003', 'T-032'])
     expect((await model.findManyPage(1, 20, { status: 'ready' })).data.map(row => row.id)).toEqual(['T-030'])
-    expect(await model.countFiltered()).toEqual({ all: 8, added: 1, inProgress: 3, completed: 2, blocked: 1 })
+    expect(await model.countFiltered()).toEqual({ all: 8, added: 1, inProgress: 3, completed: 2, blocked: 2 })
     const p1 = new Map((await model.listFiltered({ projectId: 'p1' })).map(row => [row.id, row]))
     expect(p1.get('T-030')).toMatchObject({ status: 'ready', needsHuman: false, prepareError: null })
-    expect(p1.get('T-031')).toMatchObject({ status: 'running', needsHuman: false, prepareError: null })
+    expect(p1.get('T-031')).toMatchObject({ status: 'running', needsHuman: true, prepareError: null })
     expect(p1.has('T-032')).toBe(false)
     expect((await model.listFiltered({ projectId: 'p1', status: 'done' })).find(row => row.id === 'T-032')).toMatchObject({ status: 'done', needsHuman: false, prepareError: null })
     expect((await model.listFiltered({ projectId: 'p1', status: 'cancelled' })).find(row => row.id === 'T-033')).toMatchObject({ status: 'cancelled', needsHuman: false, prepareError: null })
@@ -364,5 +364,21 @@ describe('ticket backend filtering, pagination and enrichment', () => {
     expect((await model.findManyPage(1, 10, { status: 'blocked' })).data.map(row => row.id)).not.toContain('T-020')
     expect(await model.countFiltered()).toEqual({ all: 6, added: 1, inProgress: 3, completed: 1, blocked: 2 })
     expect((await model.listFiltered({ projectId: 'p1' })).find(row => row.id === 'T-021')).toMatchObject({ status: 'running', needsHuman: true, attention: true })
+  })
+
+  it('derives blocked state for idle workers and legacy unreported completed records', async () => {
+    const at = '2024-03-01T00:00:00.000Z'
+    await connection.insertInto('ticket').values([
+      { id: 'T-idle', projectId: 'p1', channelId: 'github', title: '未汇报结束', description: null, status: 'running', paused: 0, prepareError: null, createdAt: at, updatedAt: at },
+      { id: 'T-legacy', projectId: 'p1', channelId: 'github', title: '历史未汇报结束', description: null, status: 'running', paused: 0, prepareError: null, createdAt: at, updatedAt: at },
+    ]).execute()
+    await connection.insertInto('worker').values([
+      { id: 'w-idle', ticketId: 'T-idle', status: 'ended', createdAt: at, startedAt: at, endedAt: at, title: null, endedReason: 'idle', reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+      { id: 'w-legacy', ticketId: 'T-legacy', status: 'ended', createdAt: at, startedAt: at, endedAt: at, title: null, endedReason: 'completed', reportState: null, report: null, reportAt: null, backgroundUntil: null, recoveryNote: null },
+    ]).execute()
+    const rows = await model.findManyPage(1, 20, { query: '未汇报结束' })
+    expect(rows.data.map(row => [row.id, row.needsHuman])).toEqual([['T-idle', true], ['T-legacy', true]])
+    const blocked = await model.findManyPage(1, 20, { status: 'blocked', query: '汇报结束' })
+    expect(blocked.data.map(row => row.id).sort()).toEqual(['T-idle', 'T-legacy'])
   })
 })

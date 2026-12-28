@@ -1941,10 +1941,11 @@ const cases = {
     await waitFor(async () => (await db.worker.findById(requeued.id))?.status === 'ended')
     const settled = await db.worker.findById(requeued.id)
     assert.equal(settled.status, 'ended')
-    assert.equal(settled.endedReason, 'completed')
+    assert.equal(settled.endedReason, 'idle')
+    assert.equal(settled.reportState, null)
     assert.equal(settled.retryAttempts, 0, '成功结束后重试次数归零')
     const successMail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).filter(row => row.id.startsWith(`supermesh:settlement:${requeued.id}:`)).at(-1))
-    assert.match(successMail?.title ?? '', new RegExp(`^Worker ${ticketId} finished\\.`))
+    assert.match(successMail?.title ?? '', new RegExp(`^Worker ${ticketId} ended its turn without reporting\\.`))
     assert.equal(successMail?.message.includes('failed before it finished'), false)
 
     const again = await db.worker.queue(ticketId, p.id)
@@ -1966,7 +1967,7 @@ const cases = {
     await settle()
     await waitFor(async () => (await db.worker.findById(again.id))?.status === 'ended')
     const thirdSettled = await db.worker.findById(again.id)
-    assert.equal(thirdSettled.endedReason, 'completed')
+    assert.equal(thirdSettled.endedReason, 'idle')
     assert.equal(thirdSettled.retryAttempts, 0, '第三次重试成功同样归零')
 
     const pausedTicket = 'retry-paused-ticket'
@@ -2040,7 +2041,7 @@ const cases = {
       const current = await db.worker.findById(recovered.id)
       return current?.status === 'ended' ? current : undefined
     })
-    assert.equal(completed.endedReason, 'completed')
+    assert.equal(completed.endedReason, 'idle')
     assert.equal(completed.retryAttempts, 0, '重试成功恢复后归零')
     assert.equal(completed.retryAt, null)
     const completedRepo = await primaryRepoOf(recoveredTicket)
@@ -2051,7 +2052,7 @@ const cases = {
     assert.match(recoveredMessages[0].content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), /恢复继续/)
     assert.equal((await db.inbox.listByTicket(recoveredTicket)).some(row => row.id.startsWith(`supermesh:settlement:${recovered.id}:`) && row.title.includes('failed')), false, '恢复成功不得出现失败结算')
     const successMail = await waitFor(async () => (await db.inbox.listByTicket(recoveredTicket)).filter(row => row.id.startsWith(`supermesh:settlement:${recovered.id}:`)).at(-1))
-    assert.match(successMail?.title ?? '', new RegExp(`^Worker ${recoveredTicket} finished\\.`))
+    assert.match(successMail?.title ?? '', new RegExp(`^Worker ${recoveredTicket} ended its turn without reporting\\.`))
     assert.equal(successMail?.message.includes('failed before it finished'), false)
 
     const exhaustedTicket = 'transient-exhausted-ticket'
@@ -2101,7 +2102,7 @@ const cases = {
     await settle()
     const manuallyRetried = await waitFor(async () => {
       const current = await db.worker.findById(exhausted.id)
-      return current?.status === 'ended' && current.endedReason === 'completed' ? current : undefined
+      return current?.status === 'ended' && current.endedReason === 'idle' ? current : undefined
     })
     assert.equal(manuallyRetried.retryAttempts, 0, '手动重试重新计数')
     assert.equal(manuallyRetried.retryAt, null)
@@ -2151,7 +2152,7 @@ const cases = {
       const current = await db.worker.findById(restarting.id)
       return current?.status === 'ended' ? current : undefined
     })
-    assert.equal(restartedCompleted.endedReason, 'completed')
+    assert.equal(restartedCompleted.endedReason, 'idle')
     assert.equal(restartedCompleted.retryAttempts, 0)
     assert.equal(restartedCompleted.retryAt, null)
     const restartedRepo = await primaryRepoOf(restartTicket)
@@ -3162,7 +3163,7 @@ const cases = {
     await waitFor(async () => (await db.worker.findById(id)).status === 'ended')
     await settle()
     const original = await db.worker.findById(id)
-    assert.equal(original.endedReason, 'completed')
+    assert.equal(original.endedReason, 'idle')
     await db.ticketRepository.setPullRequest(ticketId, p.repositoryId, 'https://github.com/example/direct-input/pull/1', 'open', 'failing', now)
     const ids = workspaceIds()
     await runtime.close()
@@ -3219,7 +3220,7 @@ const cases = {
     await settle()
     const original = await db.worker.findById(id)
     const originalRepo = await primaryRepoOf(ticketId)
-    assert.equal(original.endedReason, 'completed')
+    assert.equal(original.endedReason, 'idle')
     await db.worker.setReport(id, 'ready', '上一轮已完成', now)
     await db.ticket.setOpenStatus(ticketId, 'ready', now)
     assert.equal((await db.ticket.findById(ticketId)).status, 'ready')
@@ -3675,11 +3676,92 @@ const cases = {
     assert.equal(mail?.ticketId, ticketId)
     assert.equal(mail?.workerId, queued.id)
     assert.equal(mail?.kind, 'notice')
-    assert.match(mail.message, /Worker settlement-ticket finished/)
+    assert.match(mail.message, /Worker settlement-ticket ended its turn without reporting/)
+    assert.match(mail.message, /ticket is still open and the worker can receive follow-up messages/)
     assert.match(mail.message, /It left no closing message/)
     assert.equal((await db.worker.findById(queued.id)).status, 'ended')
-    assert.equal((await db.worker.findById(queued.id)).endedReason, 'completed')
+    assert.equal((await db.worker.findById(queued.id)).endedReason, 'idle')
+    assert.equal((await db.worker.findById(queued.id)).reportState, null)
     assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+    assert.equal((await db.ticket.findById(ticketId)).resultSummary, null)
+    const derived = (await db.ticket.findManyPage(1, 10, { query: 'settlement-ticket' })).data[0]
+    assert.equal(derived.status, 'running')
+    assert.equal(derived.needsHuman, true, '未汇报结束必须派生为待处理而不是已交付')
+    assert.equal(derived.latestWorkerEndedReason, 'idle')
+    assert.equal(derived.latestWorkerReportState, null)
+  },
+  async workerUnreportedEnd() {
+    const p = await project('unreported-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'unreported-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    const manager = await session.activate(await session.create('manager', { projectId: p.id }))
+    const worker = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: worker.id, ticketId, projectId: p.id, directory: p.directory })
+    await db.worker.start(worker.id, now)
+    await db.ticket.start(ticketId, now, now)
+    await session.send(worker.id, '执行这张票', 'queue', 'unreported:prompt')
+    await waitFor(async () => (await db.worker.findById(worker.id)).status === 'ended')
+    await settle()
+
+    const idle = await db.worker.findById(worker.id)
+    assert.equal(idle.status, 'ended')
+    assert.equal(idle.endedReason, 'idle', '未调用 report 的正常回合结束不得标为 completed')
+    assert.equal(idle.reportState, null)
+    assert.equal(idle.report, null)
+    assert.equal(idle.reportAt, null)
+    const ticket = await db.ticket.findById(ticketId)
+    assert.equal(ticket.status, 'running')
+    assert.equal(ticket.resultSummary, null)
+    const derived = (await db.ticket.findManyPage(1, 10, { query: ticketId })).data[0]
+    assert.equal(derived.status, 'running')
+    assert.equal(derived.needsHuman, true, '未汇报结束必须派生为待处理')
+    assert.equal(derived.latestWorkerEndedReason, 'idle')
+    assert.equal(derived.latestWorkerReportState, null)
+    const mail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${worker.id}:`)))
+    assert.match(mail?.title ?? '', /^Worker unreported-ticket ended its turn without reporting\./)
+    assert.doesNotMatch(mail?.title ?? '', /finished\. It cannot receive follow-up messages\./)
+    assert.match(mail?.message ?? '', /ticket is still open and the worker can receive follow-up messages/)
+
+    const held = runtime.holdPreStep()
+    try {
+      const sent = await runtime.ctx.tools.execute({
+        agent: manager,
+        signal: AbortSignal.timeout(15000),
+        calls: [{ type: 'tool-call', id: 'unreported-send', name: 'send', arguments: JSON.stringify({ workerId: (await references.load()).short('s', worker.id), text: '核对会话后继续收口', mode: 'queue' }) }],
+      })
+      assert.equal(sent.results[0].result.isError, false, JSON.stringify(sent.results[0].result))
+      await held.entered
+      const resumed = await db.worker.findById(worker.id)
+      assert.equal(resumed.status, 'running')
+      assert.equal(resumed.endedReason, null)
+      assert.equal((await db.ticket.findById(ticketId)).status, 'running')
+      const reported = await runtime.ctx.tools.execute({
+        signal: AbortSignal.timeout(15000),
+        calls: [{ type: 'tool-call', id: 'unreported-ready', name: 'report', arguments: JSON.stringify({ state: 'ready', summary: '核对会话后完成交付' }) }],
+        agent: runtime.ctx.agents.get(SessionId(worker.id)),
+      })
+      assert.equal(reported.results[0].result.isError, false, JSON.stringify(reported.results[0].result))
+    }
+    finally {
+      held.release()
+    }
+    await settle()
+    await waitFor(async () => (await db.worker.findById(worker.id)).status === 'ended')
+    const completed = await db.worker.findById(worker.id)
+    assert.equal(completed.endedReason, 'completed', '明确 report(ready) 后才能正常完成')
+    assert.equal(completed.reportState, 'ready')
+    assert.equal(completed.report, '核对会话后完成交付')
+    const ready = await db.ticket.findById(ticketId)
+    assert.equal(ready.status, 'ready')
+    assert.equal(ready.resultSummary, '核对会话后完成交付')
+    const derivedAfter = (await db.ticket.findManyPage(1, 10, { query: ticketId })).data[0]
+    assert.equal(derivedAfter.needsHuman, false)
+    assert.equal(derivedAfter.latestWorkerEndedReason, 'completed')
+    assert.equal(derivedAfter.latestWorkerReportState, 'ready')
+    const finalMail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${worker.id}:`) && row.title.startsWith('Worker unreported-ticket finished.')))
+    assert.match(finalMail?.message ?? '', /It cannot receive follow-up messages/)
+    assert.doesNotMatch(finalMail?.title ?? '', /without reporting/)
   },
   async workerPrepareErrorSettlement() {
     const p = await project('prepare-error-project')
@@ -3712,12 +3794,12 @@ const cases = {
     completeHold.release()
     await waitFor(async () => (await db.worker.findById(complete.id)).status === 'ended')
     await settle()
-    assert.equal((await db.worker.findById(complete.id)).endedReason, 'completed')
+    assert.equal((await db.worker.findById(complete.id)).endedReason, 'idle')
     assert.equal((await db.ticket.findById('prep-complete')).status, 'running')
     assert.equal((await db.ticket.findById('prep-complete')).prepareError, null, '完成结算后清除准备错误')
     const completeRow = (await db.ticket.findManyPage(1, 10, { query: 'prep-complete' })).data[0]
     assert.equal(completeRow.status, 'running')
-    assert.equal(completeRow.needsHuman, false)
+    assert.equal(completeRow.needsHuman, true)
     assert.equal(completeRow.prepareError, null)
     assert.equal((await db.ticket.countFiltered()).completed, completedBefore, 'worker 结束但未结单的票不计入 completed')
     assert.equal((await db.ticket.findManyPage(1, 10, { status: 'done' })).data.some(row => row.id === 'prep-complete'), false)
