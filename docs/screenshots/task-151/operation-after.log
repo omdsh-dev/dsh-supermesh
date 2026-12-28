@@ -1,0 +1,8 @@
+$ dsh --profile supermesh-evidence --from-default-profile web --dump-config -> 0
+$ dsh plugin --profile supermesh-evidence add --ignore-scripts link:G:/Projects/dsh-supermesh/.agents/worktrees/dsh/finish-t174-audit-workspace-evidence -> 0
+started host pid=23452 port=51717
+seed:{"arm":"after","home":"G:\\Projects\\dsh-supermesh\\.agents\\worktrees\\dsh\\finish-t174-audit-workspace-evidence\\.temp\\evidence\\home-after","repoDir":"G:\\Projects\\dsh-supermesh\\.agents\\worktrees\\dsh\\finish-t174-audit-workspace-evidence\\.temp\\evidence\\fixtures-after\\orbit-gateway","projectId":"proj_orbit_evidence","repoId":"repo_orbit_evidence","ticketId":"T-901","workerId":"bc6acf8e-680f-439e-a388-0ee0f1a83a5d"}
+dispatch:{"workerId":"bc6acf8e-680f-439e-a388-0ee0f1a83a5d","ticketId":"T-901","status":"queued"}
+capturedAt=2026-12-28T15:34:04.798Z dshVersion=0.3.0-rc.4 pluginCommit=7f89cb893a1bce5d129877da15f540a4715600b9
+dispatched worker startedAt=2026-12-28T15:33:56.391Z workspaceDir=$REPO\.temp\evidence\fixtures-after\orbit-gateway\.agents\worktrees\dsh\task-d6b560
+screenshot=G:\Projects\dsh-supermesh\.agents\worktrees\dsh\finish-t174-audit-workspace-evidence\.temp\evidence\captured-after\worker-workspace-after.png pageErrors=[]
