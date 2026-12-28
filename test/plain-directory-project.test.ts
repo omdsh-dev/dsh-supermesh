@@ -51,6 +51,7 @@ async function createGitRepo(directory: string): Promise<string> {
 async function createTicket(ticketId: string, projectId: string, title: string): Promise<void> {
   createdTicketIds.push(ticketId)
   const now = new Date().toISOString()
+  await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('ticket').values({
     id: ticketId,
     projectId,
