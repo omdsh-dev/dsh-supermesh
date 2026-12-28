@@ -1,18 +1,63 @@
 import type { Page } from 'playwright'
 import type { BrowserCommand } from 'vitest/node'
 import type { ShellScaffold } from './shell'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import process from 'node:process'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { launchShell, logs } from './shell'
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
 interface BrowserDshSession {
   scaffold: ShellScaffold
   page?: Page
   errors: () => string[]
   previewDismissed?: boolean
+  mutableRoot?: string
 }
 const sessions = new Map<string, BrowserDshSession>()
+
+async function dismissPreview(session: BrowserDshSession, page: Page): Promise<void> {
+  if (session.previewDismissed)
+    return
+  const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
+  await preview.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined)
+  if (!await preview.isVisible().catch(() => false))
+    return
+  await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
+  await preview.waitFor({ state: 'hidden' })
+  session.previewDismissed = true
+}
+
+function runBuild(root: string): Promise<void> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [join(REPO_ROOT, 'scripts', 'build.ts'), '--root', root], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, FORCE_COLOR: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    let output = ''
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk
+    })
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk
+    })
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      if (code === 0)
+        resolvePromise()
+      else
+        reject(new Error(`rebuild failed (${code}): ${output.slice(-2_000)}`))
+    })
+  })
+}
 
 export const launchDsh: BrowserCommand<[], { baseUrl: string }> = async (context) => {
   if (context.provider.name !== 'playwright')
@@ -22,6 +67,131 @@ export const launchDsh: BrowserCommand<[], { baseUrl: string }> = async (context
   if (scaffold.cookie)
     await context.context.addCookies([scaffold.cookie.cookie])
   return { baseUrl: scaffold.baseUrl }
+}
+
+export const launchMutableDsh: BrowserCommand<[], { baseUrl: string }> = async (context) => {
+  if (context.provider.name !== 'playwright')
+    throw new Error('DSH E2E requires the Playwright browser provider')
+  const temporary = join(REPO_ROOT, '.temp')
+  await mkdir(temporary, { recursive: true })
+  const root = await mkdtemp(join(temporary, 'dsh-e2e-plugin-'))
+  for (const directory of ['src', 'assets', 'locale'])
+    await cp(join(REPO_ROOT, directory), join(root, directory), { recursive: true })
+  for (const file of ['package.json', 'tsconfig.json', 'tsdown.config.ts', 'cordis.patch.yml'])
+    await copyFile(join(REPO_ROOT, file), join(root, file))
+  let scaffold: ShellScaffold
+  try {
+    await runBuild(root)
+    scaffold = await launchShell({ pluginRoot: root })
+  }
+  catch (error) {
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
+  sessions.set(context.sessionId, { scaffold, errors: () => [], mutableRoot: root })
+  if (scaffold.cookie)
+    await context.context.addCookies([scaffold.cookie.cookie])
+  return { baseUrl: scaffold.baseUrl }
+}
+
+export const rebuildMutableDsh: BrowserCommand<[], { oldChunk: string, newChunk: string, oldChunkRetained: boolean, statuses: number[], fetchErrors: string[], finalStatus: number, recovered: boolean, reloadedDescriptionCount: number, pageText: string, pageErrors: string[] }> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  const page = session?.page
+  if (!session?.mutableRoot || !page)
+    throw new Error('mutable DSH shell must be launched and opened first')
+  const root = session.mutableRoot
+  await dismissPreview(session, page)
+  await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
+  await page.getByText(/多渠道协作与任务编排|Multi-channel collaboration and task orchestration/).first().waitFor({ state: 'visible' })
+  const dist = join(root, 'dist')
+  const oldChunk = (await readdir(dist)).find(name => name.startsWith('room-') && name.endsWith('.js'))
+  if (!oldChunk)
+    throw new Error('initial build has no room chunk')
+  const sessionFile = join(root, 'src', 'service', 'session.ts')
+  const source = await readFile(sessionFile, 'utf8')
+  await writeFile(sessionFile, source.replaceAll('runtime_stopping', `runtime_stopping_reload_${Date.now()}`))
+  const localeFile = join(root, 'src', 'client', 'locale', 'index.ts')
+  const locale = await readFile(localeFile, 'utf8')
+  await writeFile(localeFile, locale
+    .replace(/desc: '多渠道协作与任务编排[^']*'/, 'desc: \'多渠道协作与任务编排 · reload\'')
+    .replace(/desc: 'Multi-channel collaboration and task orchestration[^']*'/, 'desc: \'Multi-channel collaboration and task orchestration · reload\''))
+  await page.evaluate(() => {
+    const state = { statuses: [] as number[], fetchErrors: [] as string[], stopped: false }
+    ;(window as Window & { __supermeshReloadProbe?: typeof state }).__supermeshReloadProbe = state
+    void (async () => {
+      while (!state.stopped) {
+        try {
+          const response = await fetch('/api/supermesh/status')
+          state.statuses.push(response.status)
+        }
+        catch (error) {
+          state.fetchErrors.push(String(error))
+        }
+        await new Promise(resolve => setTimeout(resolve, 150))
+      }
+    })()
+  })
+  await runBuild(root)
+  const probe = await page.evaluate(() => {
+    const state = (window as Window & { __supermeshReloadProbe?: { statuses: number[], fetchErrors: string[], stopped: boolean } }).__supermeshReloadProbe
+    if (state)
+      state.stopped = true
+    return state ?? { statuses: [], fetchErrors: [], stopped: true }
+  })
+  const newChunk = (await readdir(dist)).find(name => name.startsWith('room-') && name.endsWith('.js') && name !== oldChunk)
+  if (!newChunk)
+    throw new Error('rebuilt dist has no new room chunk')
+  let recovered = false
+  const reloadedDescription = page.getByText(/多渠道协作与任务编排 · reload|Multi-channel collaboration and task orchestration · reload/)
+  try {
+    await reloadedDescription.waitFor({ state: 'visible', timeout: 8_000 })
+    recovered = true
+  }
+  catch {
+    await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
+    try {
+      await reloadedDescription.waitFor({ state: 'visible', timeout: 30_000 })
+      recovered = true
+    }
+    catch {}
+  }
+  const finalStatus = await page.evaluate(async () => (await fetch('/api/supermesh/status')).status)
+  const pageText = await page.locator('body').textContent().catch(() => '') ?? ''
+  const reloadedDescriptionCount = await reloadedDescription.count()
+  return { oldChunk, newChunk, oldChunkRetained: existsSync(join(dist, oldChunk)), statuses: probe.statuses, fetchErrors: probe.fetchErrors, finalStatus, recovered, reloadedDescriptionCount, pageText, pageErrors: session.errors() }
+}
+
+export const exerciseOfflineRecovery: BrowserCommand<[], { bannerShown: boolean, bannerHidden: boolean, alerts: string[] }> = async (context) => {
+  const session = sessions.get(context.sessionId)
+  const page = session?.page
+  if (!session || !page)
+    throw new Error('DSH page must be opened first')
+  await dismissPreview(session, page)
+  await session.scaffold.suspend()
+  let resumed = false
+  try {
+    await page.getByRole('button', { name: 'Supermesh', exact: true }).click()
+    const banner = page.getByRole('status').filter({ hasText: /Supermesh 连接暂时中断|Supermesh connection interrupted/ })
+    await banner.waitFor({ state: 'visible', timeout: 20_000 })
+    const cookie = await session.scaffold.resume()
+    resumed = true
+    if (cookie)
+      await context.context.addCookies([cookie.cookie])
+    await banner.waitFor({ state: 'hidden', timeout: 30_000 })
+    await page.getByText(/多渠道协作与任务编排|Multi-channel collaboration and task orchestration/).first().waitFor({ state: 'visible' })
+    let alerts = await page.locator('[role="alert"]').allTextContents()
+    const deadline = Date.now() + 12_000
+    while (alerts.length && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      alerts = await page.locator('[role="alert"]').allTextContents()
+    }
+    return { bannerShown: true, bannerHidden: true, alerts }
+  }
+  catch (error) {
+    if (!resumed)
+      await session.scaffold.resume().catch(() => undefined)
+    throw error
+  }
 }
 
 export const restartDsh: BrowserCommand<[], void> = async (context) => {
@@ -544,6 +714,12 @@ export const closeDsh: BrowserCommand<[], void> = async (context) => {
     await session.page?.close()
   }
   finally {
-    await session.scaffold.close()
+    try {
+      await session.scaffold.close()
+    }
+    finally {
+      if (session.mutableRoot)
+        await rm(session.mutableRoot, { recursive: true, force: true })
+    }
   }
 }

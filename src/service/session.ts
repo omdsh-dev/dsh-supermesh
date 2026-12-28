@@ -43,7 +43,9 @@ interface Identity { role: Role, mainAgentId?: string, projectId?: string, ticke
 const workerExcludedPresets = new Set(['cordis', 'worker'])
 
 const registered = new Set<string>()
-const activeWorkers = new Set<string>()
+const workers = new Set<string>()
+const hintStore = globalThis as unknown as Record<symbol, Set<string> | undefined>
+const workerHints = hintStore[Symbol.for('dsh-supermesh.worker-session-hints')] ??= new Set<string>()
 const persistedMetaCache = new Map<string, { header: SessionHeader, preset: string | null, expiresAt: number }>()
 const PERSISTED_META_TTL_MS = 15_000
 let controller = new AbortController()
@@ -52,6 +54,16 @@ let stopped = false
 function detached(ctx: Context, sid: SessionId, snapshot: SessionLogSnapshot): Session {
   const log = checkSessionLog(sid, snapshot.session, snapshot.events, snapshot.inheritedEventCount, 'snapshot')
   return Session.fromData(new ArraySessionData(log, ctx.sessionData), { mode: 'restore', projections: ctx.sessions.messageProjections })
+}
+
+function markWorker(agent: Agent): void {
+  workers.add(agent.session.id)
+  workerHints.add(agent.session.id)
+}
+
+function isWorkerAncestor(agent: Agent, ids: ReadonlySet<string>): boolean {
+  const parent = agent.session.header.parentSession
+  return Boolean(parent && ids.has(parent))
 }
 
 export const session = defineService({
@@ -67,16 +79,23 @@ export const session = defineService({
   isWorkerPresetAllowed(id: string): boolean {
     return !session.isOwnPreset(id) && !workerExcludedPresets.has(id)
   },
-  /** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠活跃集合，其余按预设判断。 */
+  /** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠持久绑定缓存及父会话，其余按预设判断。 */
   roleOf(agent: Agent): Role | null {
-    if (activeWorkers.has(agent.session.id))
-      return 'worker'
-    if (agent.session.header.parentSession && activeWorkers.has(agent.session.header.parentSession))
+    if (workers.has(agent.session.id) || isWorkerAncestor(agent, workers))
       return 'worker'
     const preset = getServerContext<Context>(server).agentPresets.composedPreset(agent.ctx)
     if (!preset || !registered.has(preset))
       return null
     return presets.find(role => role === preset) ?? null
+  },
+  isWorkerHint(agent: Agent): boolean {
+    return workerHints.has(agent.session.id) || isWorkerAncestor(agent, workerHints)
+  },
+  async syncWorkers(): Promise<void> {
+    const ids = await db.worker.listSessionIds()
+    workers.clear()
+    for (const id of ids)
+      workers.add(id)
   },
   async attach(agent: Agent): Promise<Role | null> {
     const ctx = getServerContext<Context>(server)
@@ -84,10 +103,7 @@ export const session = defineService({
       return null
     const worker = await db.worker.findById(agent.session.id)
     if (worker) {
-      activeWorkers.add(agent.session.id)
-      agent.ctx.effect(() => () => {
-        activeWorkers.delete(agent.session.id)
-      }, 'supermesh:worker-role')
+      markWorker(agent)
       await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd)
       return 'worker'
     }
@@ -181,6 +197,8 @@ export const session = defineService({
     if ([worker, project, boundMain].filter(Boolean).length > 1)
       throw new Error('session_binding_conflict')
     if (worker) {
+      workers.add(worker.id)
+      workerHints.add(worker.id)
       const ticket = await db.ticket.findById(worker.ticketId)
       return ticket ? { role: 'worker', projectId: ticket.projectId, ticketId: ticket.id, workerId: worker.id, ticketTitle: worker.title?.trim() || ticket.title } : null
     }
@@ -340,9 +358,11 @@ export const session = defineService({
       if (project && role === 'manager')
         await db.project.setManager(project.id, id, new Date().toISOString())
       if (role === 'worker') {
+        workers.add(id)
         const agent = ctx.agents.get(SessionId(id))
         if (!agent)
           throw new Error('worker_agent_missing')
+        markWorker(agent)
         pinWorkerTitle(agent, workerTicketTitle ?? '')
       }
       else {
@@ -551,7 +571,7 @@ export const session = defineService({
     const activities = await ctx.waterfall('workspace/session-activity', { sessionId: SessionId(id) }, () => Promise.resolve([]))
     const state = await ctx.sessionController.state({ sessionId: SessionId(id) }, controller.signal)
     const agent = ctx.agents.get(SessionId(id))
-    const goal = agent && activeWorkers.has(agent.id) ? ctx.get('goals')?.get(agent) : undefined
+    const goal = agent && session.roleOf(agent) === 'worker' ? ctx.get('goals')?.get(agent) : undefined
     // 目标驱动器在回合之间要先刷盘，临时 idle 并不表示 Worker 执行结束。
     const continuing = goal?.phase === 'active' && goal.activation === 'armed' && goal.roundsStarted < goal.maxGoalRounds
     return { running: state.running || continuing, background: activities.some(item => String(item.kind) !== 'turn'), queued: Boolean(state.queue?.length) }

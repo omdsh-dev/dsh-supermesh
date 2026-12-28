@@ -74,7 +74,7 @@ export async function injectMainAgentMemory(agent: Agent, mainAgentId?: string):
   }))
 }
 
-export async function handleAgentCreated(ctx: Context, agent: Agent, source?: SessionStartSource): Promise<undefined> {
+export async function restoreAgentRuntime(ctx: Context, agent: Agent, options: { source?: SessionStartSource, restore?: boolean } = {}): Promise<void> {
   const role = await session.attach(agent)
   if (role === 'worker') {
     ctx.effect(() => agent.ctx.effect(() => {
@@ -117,8 +117,11 @@ export async function handleAgentCreated(ctx: Context, agent: Agent, source?: Se
     return
   await attachAgentSkills(ctx, agent, role)
   const identity = await session.resolve(agent.id)
-  if (identity)
-    await chatEnvironment.attach(agent, identity)
+  if (identity) {
+    await ctx.effect(async function* () {
+      yield await agent.ctx.effect(() => chatEnvironment.attach(agent, identity), 'supermesh:agent-chat-environment')
+    }, 'supermesh:agent-chat-environment')
+  }
   const configured = await roleModel.resolveEffective(role, { mainAgentId: identity?.mainAgentId })
   if (configured) {
     await roleModel.initialize(agent, configured).catch((error: unknown) => {
@@ -127,7 +130,7 @@ export async function handleAgentCreated(ctx: Context, agent: Agent, source?: Se
   }
   if (role === 'worker')
     return
-  if ((role === 'orchestrator' || role === 'reception') && (!source || source === 'startup' || source === 'clear' || source === 'compact')) {
+  if (!options.restore && (role === 'orchestrator' || role === 'reception') && (!options.source || options.source === 'startup' || options.source === 'clear' || options.source === 'compact')) {
     await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error: unknown) => {
       ctx.logger.warn('supermesh: memory injection failed for %s: %s', role, error instanceof Error ? error.message : String(error))
     })
@@ -136,5 +139,10 @@ export async function handleAgentCreated(ctx: Context, agent: Agent, source?: Se
     if (status === 'idle')
       void inbox.notify(agent).catch(error => ctx.logger.error(error))
   }), 'supermesh:mailbox-notice')
-  await inbox.notify(agent)
+  if (!options.restore)
+    await inbox.notify(agent)
+}
+
+export async function handleAgentCreated(ctx: Context, agent: Agent, source?: SessionStartSource): Promise<undefined> {
+  await restoreAgentRuntime(ctx, agent, { source })
 }

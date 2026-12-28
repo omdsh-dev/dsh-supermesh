@@ -24,7 +24,7 @@ async function runCase(name: string): Promise<string> {
       cwd: directory,
       env: {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|PASSWORD|SECRET|TOKEN/i.test(key) && !key.toUpperCase().startsWith('GIT_') && key.toUpperCase() !== 'PATH')),
-        PATH: [process.env.SUPERMESH_TEST_GLAB_DIR, ...(process.env.PATH ?? '').split(delimiter).filter(path => !/[\\/]\.supermesh[\\/]cli[\\/]bin[\\/]?$/i.test(path) && !/[\\/]worker-bin[\\/]?$/i.test(path))].filter(Boolean).join(delimiter),
+        PATH: [process.env.SUPERMESH_TEST_GLAB_DIR, ...(process.env.PATH ?? '').split(delimiter).filter(path => !/[\\/]\.supermesh[\\/](?:cli|role-cli)[\\/]bin[\\/]?$/i.test(path) && !/[\\/]worker-bin[\\/]?$/i.test(path))].filter(Boolean).join(delimiter),
         ELECTRON_RUN_AS_NODE: '1',
         DSH_INSTALL_DIR: installation,
         DSH_HOME: join(directory, 'home'),
@@ -166,6 +166,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['trustedHostOrigin', 'authorize delegates Host/Origin trust and owner authentication to connection.admit so configured trustedHosts succeed'],
     ['pluginStartup', 'the full plugin restricts channel discovery, invocation and slash expansion to verified sessions across restarts'],
     ['workerSkillAccess', 'new, resumed and already live workers can discover and load create-pr with the official skill tool'],
+    ['workerRoleReload', 'unloading and reapplying the plugin restores an existing Worker prompt, tools, pre-step, skills, chat environment and role identity, and blocks publishing when the binding is missing'],
     ['roleSkills', 'manager loads only triage/review/simplify, worker loads create-pr with references, and orchestrator loads none of them'],
     ['inboxListReadOnly', 'inbox_list returns summaries without marking mail read or done'],
     ['managerLinkTicket', 'manager link_ticket records depends and relates in the declared direction'],

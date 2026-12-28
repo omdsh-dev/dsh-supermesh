@@ -22558,7 +22558,11 @@ const shell = defineService({
 		};
 		try {
 			disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
-				if (!SHELL_TOOL_NAMES.has(name) || !agent || !session.roleOf(agent)) return;
+				if (!SHELL_TOOL_NAMES.has(name) || !agent) return;
+				if (!session.roleOf(agent)) {
+					if (session.isWorkerHint(agent)) return "Supermesh Worker 身份或角色环境尚未恢复；已拒绝执行 Shell 及发布/账号操作，请重新加载插件或重启宿主。";
+					return;
+				}
 				if (host) return "Supermesh 机器人身份只在本机 Shell 可用。";
 				if (name === "run_code") return;
 				const command = args && typeof args === "object" && "command" in args && typeof args.command === "string" ? args.command : void 0;
@@ -25568,24 +25572,39 @@ const chatEnvironment = defineService({
 		await syncLoaded(agent, identity, await refreshFull(), revision, options.forceFull);
 	},
 	async attach(agent, identity) {
+		let dispose = () => void 0;
 		if (identity.role === "worker" && agent.ctx) {
-			const binding = { text: "" };
-			workerContexts.set(agent.session.id, binding);
-			agent.ctx.effect(() => {
-				const dispose = agent.ctx.systemPrompt.context({
+			workerContexts.get(agent.session.id)?.dispose?.();
+			const active = { text: "" };
+			workerContexts.set(agent.session.id, active);
+			try {
+				const remove = agent.ctx.systemPrompt.context({
 					name: "supermesh:chat-environment",
 					order: 9e3,
 					required: true,
 					interpolate: false,
-					text: () => binding.text
+					text: () => active.text
 				});
-				return () => {
-					dispose();
-					if (workerContexts.get(agent.session.id) === binding) workerContexts.delete(agent.session.id);
+				let disposed = false;
+				dispose = () => {
+					if (disposed) return;
+					disposed = true;
+					remove();
+					if (workerContexts.get(agent.session.id) === active) workerContexts.delete(agent.session.id);
 				};
-			}, "supermesh:chat-environment");
+				active.dispose = dispose;
+			} catch (error) {
+				if (workerContexts.get(agent.session.id) === active) workerContexts.delete(agent.session.id);
+				throw error;
+			}
 		}
-		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+		try {
+			await syncLoaded(agent, identity, await refreshFull(), revision, true);
+			return dispose;
+		} catch (error) {
+			dispose();
+			throw error;
+		}
 	},
 	async reconcile(agents) {
 		const full = await refreshFull();
@@ -29435,7 +29454,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-BjpYbhCR.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CHrcvnh2.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29483,7 +29502,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-f5TT2-bM.js");
+					const { chat } = await import("./chat-Dp3zF6cz.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29503,10 +29522,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-f5TT2-bM.js");
+			const { chat } = await import("./chat-Dp3zF6cz.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-BjpYbhCR.js");
+			const { bot } = await import("./bot-CHrcvnh2.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -36077,7 +36096,9 @@ const presets = [
 const presetIds = new Set(presets);
 const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis", "worker"]);
 const registered = /* @__PURE__ */ new Set();
-const activeWorkers = /* @__PURE__ */ new Set();
+const workers = /* @__PURE__ */ new Set();
+const hintStore = globalThis;
+const workerHints = hintStore[Symbol.for("dsh-supermesh.worker-session-hints")] ??= /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
 const PERSISTED_META_TTL_MS = 15e3;
 let controller = new AbortController();
@@ -36088,6 +36109,14 @@ function detached(ctx, sid, snapshot) {
 		mode: "restore",
 		projections: ctx.sessions.messageProjections
 	});
+}
+function markWorker(agent) {
+	workers.add(agent.session.id);
+	workerHints.add(agent.session.id);
+}
+function isWorkerAncestor(agent, ids) {
+	const parent = agent.session.header.parentSession;
+	return Boolean(parent && ids.has(parent));
 }
 const session = defineService({
 	register(id) {
@@ -36102,23 +36131,27 @@ const session = defineService({
 	isWorkerPresetAllowed(id) {
 		return !session.isOwnPreset(id) && !workerExcludedPresets.has(id);
 	},
-	/** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠活跃集合，其余按预设判断。 */
+	/** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠持久绑定缓存及父会话，其余按预设判断。 */
 	roleOf(agent) {
-		if (activeWorkers.has(agent.session.id)) return "worker";
-		if (agent.session.header.parentSession && activeWorkers.has(agent.session.header.parentSession)) return "worker";
+		if (workers.has(agent.session.id) || isWorkerAncestor(agent, workers)) return "worker";
 		const preset = getServerContext(server).agentPresets.composedPreset(agent.ctx);
 		if (!preset || !registered.has(preset)) return null;
 		return presets.find((role) => role === preset) ?? null;
+	},
+	isWorkerHint(agent) {
+		return workerHints.has(agent.session.id) || isWorkerAncestor(agent, workerHints);
+	},
+	async syncWorkers() {
+		const ids = await db.worker.listSessionIds();
+		workers.clear();
+		for (const id of ids) workers.add(id);
 	},
 	async attach(agent) {
 		const ctx = getServerContext(server);
 		if (agent.session.header.origin === "subagent" || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id)) return null;
 		const worker = await db.worker.findById(agent.session.id);
 		if (worker) {
-			activeWorkers.add(agent.session.id);
-			agent.ctx.effect(() => () => {
-				activeWorkers.delete(agent.session.id);
-			}, "supermesh:worker-role");
+			markWorker(agent);
 			await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd);
 			return "worker";
 		}
@@ -36200,6 +36233,8 @@ const session = defineService({
 			boundMain
 		].filter(Boolean).length > 1) throw new Error("session_binding_conflict");
 		if (worker) {
+			workers.add(worker.id);
+			workerHints.add(worker.id);
 			const ticket = await db.ticket.findById(worker.ticketId);
 			return ticket ? {
 				role: "worker",
@@ -36344,8 +36379,10 @@ const session = defineService({
 		if (role === "reception" && mainAgentRow) await db.mainAgent.setReceptionSession(mainAgentRow.id, id);
 		if (project && role === "manager") await db.project.setManager(project.id, id, (/* @__PURE__ */ new Date()).toISOString());
 		if (role === "worker") {
+			workers.add(id);
 			const agent = ctx.agents.get(SessionId(id));
 			if (!agent) throw new Error("worker_agent_missing");
+			markWorker(agent);
 			pinWorkerTitle(agent, workerTicketTitle ?? "");
 		} else {
 			const title = role === "orchestrator" ? mainAgentRow?.isDefault ? "[路由] 主编排" : `[路由] ${mainAgentRow.name}` : role === "reception" ? mainAgentRow?.isDefault ? "[前台] 前台接待" : `[前台] ${mainAgentRow.name}` : `[路由] ${project.name}`;
@@ -36505,7 +36542,7 @@ const session = defineService({
 		const activities = await ctx.waterfall("workspace/session-activity", { sessionId: SessionId(id) }, () => Promise.resolve([]));
 		const state = await ctx.sessionController.state({ sessionId: SessionId(id) }, controller.signal);
 		const agent = ctx.agents.get(SessionId(id));
-		const goal = agent && activeWorkers.has(agent.id) ? ctx.get("goals")?.get(agent) : void 0;
+		const goal = agent && session.roleOf(agent) === "worker" ? ctx.get("goals")?.get(agent) : void 0;
 		const continuing = goal?.phase === "active" && goal.activation === "armed" && goal.roundsStarted < goal.maxGoalRounds;
 		return {
 			running: state.running || continuing,
@@ -37750,12 +37787,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-BjpYbhCR.js");
+			const { bot } = await import("./bot-CHrcvnh2.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-f5TT2-bM.js");
+			const { chat } = await import("./chat-Dp3zF6cz.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37814,7 +37851,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-f5TT2-bM.js");
+	const { chat } = await import("./chat-Dp3zF6cz.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39520,7 +39557,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-f5TT2-bM.js");
+	const { chat } = await import("./chat-Dp3zF6cz.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39615,7 +39652,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-f5TT2-bM.js");
+		const { chat } = await import("./chat-Dp3zF6cz.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

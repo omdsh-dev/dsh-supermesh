@@ -24,13 +24,14 @@ export const clientAlwaysBundle = [/^@reause\//, /^react-if-lite$/, 'react-compi
 const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { name: string }
 const id = JSON.stringify(pkg.name)
 const srcDirectory = fileURLToPath(new URL('./src', import.meta.url)).replaceAll('\\', '/')
+const outDir = process.env.SUPERMESH_BUILD_OUT_DIR ?? 'dist'
 
 const common: UserConfig = {
   alias: { '@': srcDirectory },
-  outDir: 'dist',
+  outDir,
   format: 'esm',
   outExtensions: () => ({ js: '.js' }),
-  publint: true,
+  publint: false,
   deps: { neverBundle },
 }
 
@@ -40,7 +41,7 @@ export default defineConfig([
     entry: { index: 'src/index.ts' },
     dts: true,
     sourcemap: false,
-    clean: true,
+    clean: false,
   },
   {
     ...common,

@@ -74,6 +74,7 @@ async function activate(): Promise<() => Promise<void>> {
     await scheduler.ready()
     await setting.load().catch(() => undefined)
     await session.workspace()
+    await session.syncWorkers()
     if (await session.findOrchestrator())
       await session.create('orchestrator', {})
     await project.sync()

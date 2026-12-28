@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { playwright } from '@vitest/browser-playwright'
 import { defineConfig } from 'vitest/config'
-import { closeDsh, getDshErrors, launchDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionMenu, openSupermeshOrchestratorSession, processingBarMetrics, recoveryDbState, reenableWithForge, restartDsh, seedOverviewLoad, seedRecoveryFixture, supermeshAnonymousRequest, supermeshRequest, ticketDetailLayoutMetrics, uiClickButton, uiClickRowButton, uiOpen, uiReload, uiSetViewport, uiStopwatch, uiWaitForText } from './test/__setup__/commands'
+import { closeDsh, exerciseOfflineRecovery, getDshErrors, launchDsh, launchMutableDsh, openDshPage, openSupermeshAgentsSettings, openSupermeshAgentsSettingsAfterSessionExpiry, openSupermeshManagerSessionMenu, openSupermeshOrchestratorSession, processingBarMetrics, rebuildMutableDsh, recoveryDbState, reenableWithForge, restartDsh, seedOverviewLoad, seedRecoveryFixture, supermeshAnonymousRequest, supermeshRequest, ticketDetailLayoutMetrics, uiClickButton, uiClickRowButton, uiOpen, uiReload, uiSetViewport, uiStopwatch, uiWaitForText } from './test/__setup__/commands'
 
 const srcDirectory = fileURLToPath(new URL('./src', import.meta.url)).replaceAll('\\', '/')
 
@@ -26,6 +26,9 @@ export default defineConfig({
       instances: [{ browser: 'chromium' }],
       commands: {
         launchDsh,
+        launchMutableDsh,
+        rebuildMutableDsh,
+        exerciseOfflineRecovery,
         restartDsh,
         reenableWithForge,
         openDshPage,

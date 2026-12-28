@@ -1,4 +1,4 @@
-import { $ as channelResource, A as askWait, At as now, B as courier, C as authorization, Ct as listChatChannelIds, D as references, Dt as DSH_PLUGIN_HOME, E as inbox, Et as isOpenAsk, F as isGitChannelId, Ft as ChannelError, G as triggerStrength, H as latestTriggerStrength, I as githubResource, J as setting, K as chat, L as project, M as shell, Mt as record, N as getGitProvider, Nt as text, O as chatEnvironment, Ot as isForbiddenRepoPath, P as hasGitCapability, Pt as timestamp, Q as assertRoleCanReadThread, R as repository, S as triggerRouting, St as isChatChannelId, T as bot, Tt as summarizeTicketPullRequests, U as registerMissingThreads, V as isChannelAdministrator, W as resolveChatTriggerAuthority, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as requireObserved, d as server, dt as processing, et as filterContextThreadsForRole, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as markThread, j as git, jt as number, k as askScopeKeyOf, kt as digest, l as result, lt as shortKind, m as channel, mt as deliverable, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as singlet, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as authorizationDenialMessage, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as worktree } from "./room-CUWWEgWh.js";
+import { $ as channelResource, A as askWait, At as now, B as courier, C as authorization, Ct as listChatChannelIds, D as references, Dt as DSH_PLUGIN_HOME, E as inbox, Et as isOpenAsk, F as isGitChannelId, Ft as ChannelError, G as triggerStrength, H as latestTriggerStrength, I as githubResource, J as setting, K as chat, L as project, M as shell, Mt as record, N as getGitProvider, Nt as text, O as chatEnvironment, Ot as isForbiddenRepoPath, P as hasGitCapability, Pt as timestamp, Q as assertRoleCanReadThread, R as repository, S as triggerRouting, St as isChatChannelId, T as bot, Tt as summarizeTicketPullRequests, U as registerMissingThreads, V as isChannelAdministrator, W as resolveChatTriggerAuthority, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as requireObserved, d as server, dt as processing, et as filterContextThreadsForRole, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as markThread, j as git, jt as number, k as askScopeKeyOf, kt as digest, l as result, lt as shortKind, m as channel, mt as deliverable, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as singlet, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as authorizationDenialMessage, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as worktree } from "./room-D8oWoRsh.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6138,7 +6138,7 @@ async function injectMainAgentMemory(agent, mainAgentId) {
 		}
 	}));
 }
-async function handleAgentCreated(ctx, agent, source) {
+async function restoreAgentRuntime(ctx, agent, options = {}) {
 	const role = await session.attach(agent);
 	if (role === "worker") ctx.effect(() => agent.ctx.effect(() => {
 		const disposers = [
@@ -6172,19 +6172,24 @@ async function handleAgentCreated(ctx, agent, source) {
 	if (!role) return;
 	await attachAgentSkills(ctx, agent, role);
 	const identity = await session.resolve(agent.id);
-	if (identity) await chatEnvironment.attach(agent, identity);
+	if (identity) await ctx.effect(async function* () {
+		yield await agent.ctx.effect(() => chatEnvironment.attach(agent, identity), "supermesh:agent-chat-environment");
+	}, "supermesh:agent-chat-environment");
 	const configured = await roleModel.resolveEffective(role, { mainAgentId: identity?.mainAgentId });
 	if (configured) await roleModel.initialize(agent, configured).catch((error) => {
 		ctx.logger.warn("supermesh: role model init failed for %s: %s", role, error instanceof Error ? error.message : String(error));
 	});
 	if (role === "worker") return;
-	if ((role === "orchestrator" || role === "reception") && (!source || source === "startup" || source === "clear" || source === "compact")) await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error) => {
+	if (!options.restore && (role === "orchestrator" || role === "reception") && (!options.source || options.source === "startup" || options.source === "clear" || options.source === "compact")) await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error) => {
 		ctx.logger.warn("supermesh: memory injection failed for %s: %s", role, error instanceof Error ? error.message : String(error));
 	});
 	ctx.effect(() => agent.ctx.on("agent/status", ({ status }) => {
 		if (status === "idle") inbox.notify(agent).catch((error) => ctx.logger.error(error));
 	}), "supermesh:mailbox-notice");
-	await inbox.notify(agent);
+	if (!options.restore) await inbox.notify(agent);
+}
+async function handleAgentCreated(ctx, agent, source) {
+	await restoreAgentRuntime(ctx, agent, { source });
 }
 // src/events/session-event.ts
 async function handleSessionEvent(source, event) {
@@ -6545,6 +6550,7 @@ async function activate() {
 		await scheduler.ready();
 		await setting.load().catch(() => void 0);
 		await session.workspace();
+		await session.syncWorkers();
 		if (await session.findOrchestrator()) await session.create("orchestrator", {});
 		await project.sync();
 		restoreShell = await shell.start();
@@ -6669,15 +6675,8 @@ async function apply(ctx) {
 	await ctx.effect(async function* () {
 		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
 		yield await skill.install(ctx);
-		for (const agent of existing) {
-			const identity = await session.resolve(agent.id);
-			if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
-		}
+		for (const agent of existing) if (ctx.agents.get(agent.id) === agent) await restoreAgentRuntime(ctx, agent, { restore: true });
 		yield await runtime.start();
 	}, "supermesh:runtime");
-	for (const agent of existing) {
-		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);
-	}
 }
 export { apply, inject };

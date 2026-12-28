@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { Case, Switch } from 'react-if-lite'
 import { getApiSupermeshMainAgent, getApiSupermeshProcessing, getApiSupermeshProject, getApiSupermeshSetting, patchApiSupermeshSetting, putApiSupermeshProjectIdSession, putApiSupermeshSessionOrchestrator } from '@/client/apis'
+import { isTransientApiError } from '@/client/client'
 import { keys } from '@/client/config/query-keys'
 import { useDshContext } from '@/client/hooks/use-dsh-context'
 import { useActions, useStore } from '@/client/hooks/use-store'
@@ -100,6 +101,12 @@ export function Panel(): ReactNode {
     queryFn: ({ signal }) => getApiSupermeshProcessing({ signal }),
     refetchInterval: 15_000,
   })
+  const reconnectQuery = [settings, mainAgents, projects].find(query => isTransientApiError(query.error))
+  const retryQueries = () => {
+    void settings.refetch()
+    void mainAgents.refetch()
+    void projects.refetch()
+  }
   const togglePush = useMutation({
     mutationFn: (inboxPush: boolean) => patchApiSupermeshSetting({ inboxPush }),
     onSettled: () => client.invalidateQueries({ queryKey: keys.setting }),
@@ -212,10 +219,16 @@ export function Panel(): ReactNode {
           </div>
           <div className="w-full min-w-0 overflow-x-auto"><SegmentedTabs size="sm" items={items} value={tab} onChange={navigate} label={t('tabsLabel')} className="w-fit" /></div>
         </header>
+        {reconnectQuery && (
+          <div role="status" className="mt-4 flex w-full max-w-300 items-center justify-between gap-3 rounded-lg border border-(--dsw-alias-border-primary) bg-(--dsw-alias-bg-secondary) px-4 py-2.5 text-[13px] text-(--dsw-alias-label-secondary)">
+            <span>{t('serviceReloading')}</span>
+            <Button variant="outline" size="sm" onClick={retryQueries}>{t('serviceRetry')}</Button>
+          </div>
+        )}
         <div id={`${tabsId}-${tab}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} className={`mt-6 flex w-full min-w-0 max-w-300 flex-col gap-6 ${fillBoard ? 'min-h-80 flex-1' : 'flex-none'}`}>
           {opening.error && <p role="alert">{opening.error.message}</p>}
           {openingManager.error && <p role="alert">{openingManager.error.message}</p>}
-          {settings.error && <p role="alert">{settings.error.message}</p>}
+          {settings.error && !reconnectQuery && <p role="alert">{settings.error.message}</p>}
           {togglePush.error && <p role="alert">{t('inboxPushFailed')}</p>}
           <div key={page} className={`min-w-0 ${workspaceFullscreen ? '' : 'supermesh-view-enter'} ${fillBoard ? 'flex min-h-0 flex-1 flex-col' : ''}`}>
             <Switch value={page}>
