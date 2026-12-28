@@ -4,11 +4,12 @@ import { responseFormat, toon, wantsDetailed } from '@/ai/_shared/tools/output'
 import { shortJson } from '@/ai/_shared/tools/rows'
 import { db } from '@/database'
 import { references } from '@/service/references'
+import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 
 export const list_repositories = defineTool({
   name: 'list_repositories',
-  description: '列出当前项目绑定的全部 Git 仓库（含本地路径、slug、远端地址、默认分支、来源类型与启停状态），供多仓核对与 dispatch_worker 选择参与仓库。',
+  description: '列出当前项目绑定的全部目录与仓库（含本地路径、slug、远端地址、默认分支、来源类型、启停状态与是否为 Git 仓库 gitAvailable），供多仓核对与 dispatch_worker 选择参与仓库。',
   parameters: {
     enabledOnly: {
       type: 'boolean',
@@ -30,7 +31,7 @@ export const list_repositories = defineTool({
     const repos = args.enabledOnly
       ? await db.repository.listEnabledByProject(identity.projectId)
       : await db.repository.listByProject(identity.projectId)
-    const rows = repos.map(repo => ({
+    const rows = await Promise.all(repos.map(async repo => ({
       id: repo.id,
       name: repo.name,
       slug: repo.slug,
@@ -39,7 +40,8 @@ export const list_repositories = defineTool({
       defaultBranch: repo.defaultBranch,
       sourceKind: repo.sourceKind,
       enabled: Boolean(repo.enabled),
-    }))
+      gitAvailable: await repositoryService.gitAvailable(repo.id),
+    })))
     const refs = await references.load(identity)
     if (wantsDetailed(args.response_format as ResponseFormat | undefined))
       return shortJson(refs, { projectId: identity.projectId, repositories: rows })

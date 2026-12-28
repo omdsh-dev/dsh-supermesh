@@ -95,16 +95,20 @@ export function EditRepositoryModal({
           <Input id={`${id}-name`} value={name} disabled={saveMutation.isPending} onChange={event => setName(event.currentTarget.value)} />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${id}-branch`} className="text-xs font-medium">{t('projectAddRepoDefaultBranch')}</label>
-          <Input
-            id={`${id}-branch`}
-            value={defaultBranch}
-            disabled={saveMutation.isPending}
-            placeholder={t('projectAddRepoDefaultBranchPlaceholder')}
-            onChange={event => setDefaultBranch(event.currentTarget.value)}
-          />
-        </div>
+        {repository && !repository.gitAvailable
+          ? <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('projectRepoPlainEditHint')}</p>
+          : (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${id}-branch`} className="text-xs font-medium">{t('projectAddRepoDefaultBranch')}</label>
+                <Input
+                  id={`${id}-branch`}
+                  value={defaultBranch}
+                  disabled={saveMutation.isPending}
+                  placeholder={t('projectAddRepoDefaultBranchPlaceholder')}
+                  onChange={event => setDefaultBranch(event.currentTarget.value)}
+                />
+              </div>
+            )}
 
         {project && (
           <div className="flex flex-col gap-1.5">

@@ -53,7 +53,10 @@ export function RepoDeliveryCard({
 
   const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null
   const isNoChanges = isNoChangeRepo(repo)
-  const canMerge = !isTask && !isNoChanges && !ticketClosed && repo.status !== 'merged' && repo.status !== 'closed'
+  const canMerge = repo.gitAvailable && !isTask && !isNoChanges && !ticketClosed && repo.status !== 'merged' && repo.status !== 'closed'
+  const statusLabel = t(repo.gitAvailable
+    ? (isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])
+    : (repo.status === 'ready' ? 'resultPageRepoPlainReady' : REPO_STATUS_LABELS[repo.status]))
   const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes('pr'))
   const conflictFiles = conflictState?.conflictFiles ?? []
   const errorText = conflictState?.error ?? repo.mergeError
@@ -66,10 +69,12 @@ export function RepoDeliveryCard({
           <div className="flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)">
             <GitBranchIcon width={15} height={15} className="shrink-0" />
             <span className="text-[13px] font-semibold text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
-            {!prUrl && <span>{t(isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal')}</span>}
+            {!repo.gitAvailable
+              ? <span>{t('resultPageRepoKindPlain')}</span>
+              : !prUrl && <span>{t(isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal')}</span>}
             <RepositoryChecks checks={repo} />
             <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4">
-              {t(isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])}
+              {statusLabel}
             </span>
           </div>
           {(repo.branch || repo.baseBranch) && (
@@ -77,6 +82,7 @@ export function RepoDeliveryCard({
               {[repo.branch, repo.baseBranch].filter(Boolean).join(' → ')}
             </span>
           )}
+          {!repo.gitAvailable && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('resultPagePlainDirectoryHint')}</p>}
         </div>
 
         {canMerge && (

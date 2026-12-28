@@ -286,6 +286,7 @@ export function ProjectCard({
                         )}
                         <span className="font-mono text-[11px] text-(--dsw-alias-label-tertiary)">{repo.slug}</span>
                         <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t(SOURCE_LABELS[repo.sourceKind])}</Tag>
+                        {repo.available !== false && !repo.gitAvailable && <Tag tone="outline" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoPlainDirectory')}</Tag>}
                         {repo.defaultBranch && <Tag tone="outline" className="px-1.5! py-0! font-mono text-[10px]! leading-4!">{repo.defaultBranch}</Tag>}
                         {!repo.remoteUrl && <Tag tone="quiet" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoLocalOnly')}</Tag>}
                         {repo.available === false && <Tag tone="danger" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoUnavailable')}</Tag>}
@@ -311,6 +312,9 @@ export function ProjectCard({
                             ? <span className="truncate font-mono text-[11px]">{repo.remoteUrl}</span>
                             : null}
                       </div>
+                      {repo.available !== false && !repo.gitAvailable && (
+                        <p className="m-0 mt-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('projectRepoPlainHint')}</p>
+                      )}
                     </div>
 
                     {repository && collectionStatus && (

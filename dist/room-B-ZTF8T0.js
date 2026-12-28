@@ -21162,44 +21162,34 @@ const worktree = defineService({
 			while (singlet.busy() || repoQueues.size) await Promise.allSettled([singlet.drain(), ...repoQueues.values()]);
 		};
 	},
-	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, async (directory) => {
-		const root = await realpath(directory);
-		let gitEntry;
+	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, (directory) => peekGitFacts(directory)),
+	identify: singlet((directory) => `worktree:identify:${process.platform === "win32" ? resolve(directory).toLowerCase() : resolve(directory)}`, async (directory) => {
+		let root;
 		try {
-			gitEntry = await lstat(join(root, ".git"));
+			root = await realpath(directory);
 		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+			if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
 			throw error;
 		}
-		const isWorktree = gitEntry.isFile();
-		if (gitEntry.isDirectory()) {
-			const parsed = await readOriginFromConfig(join(root, ".git", "config"));
-			if (parsed !== void 0) return {
-				directory: root,
-				remoteUrl: parsed,
-				defaultBranch: await detectBranchFast(root),
-				isWorktree: false
-			};
-		}
-		let gitRoot;
-		try {
-			gitRoot = await git$2(root, ["rev-parse", "--show-toplevel"]);
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === 128 && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("not a git repository")) return null;
+		if (!(await lstat(root).catch(() => void 0))?.isDirectory()) return null;
+		const facts = await peekGitFacts(root).catch((error) => {
+			if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === 128)) return null;
 			throw error;
-		}
-		if (!samePath$3(gitRoot, root)) return null;
-		return {
+		});
+		return facts ? {
+			...facts,
+			isGit: true
+		} : {
 			directory: root,
-			remoteUrl: (await git$2(root, ["remote"])).split("\n").filter(Boolean).includes("origin") ? await git$2(root, [
-				"config",
-				"--get",
-				"remote.origin.url"
-			]).catch(() => null) : null,
-			defaultBranch: await detectDefaultBranch(root),
-			isWorktree
+			remoteUrl: null,
+			defaultBranch: null,
+			isWorktree: false,
+			isGit: false
 		};
 	}),
+	async isGitRepository(directory) {
+		return Boolean(await peekGitFacts(directory).catch(() => null));
+	},
 	async detectDefaultBranch(directory) {
 		return detectDefaultBranch(directory);
 	},
@@ -21284,6 +21274,7 @@ const worktree = defineService({
 	async assertPreparable(ticketId, repos, options) {
 		for (const repo of repos) {
 			const root = await realpath(repo.directory);
+			await requireGitWorktreeRoot(root);
 			const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
 			if (!isSafeWorktreeName(options?.branch?.trim() || repo.branch?.trim() || worktreeBranch(options?.title ?? "", ticketId))) throw new Error("invalid_worktree_name");
 			await git$2(root, [
@@ -21440,6 +21431,7 @@ const worktree = defineService({
 });
 async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "", agent, enterReused = false) {
 	const root = await realpath(repo.directory);
+	await requireGitWorktreeRoot(root);
 	const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
 	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId);
 	if (!isSafeWorktreeName(desiredBranch)) throw new Error("invalid_worktree_name");
@@ -21786,6 +21778,48 @@ async function resolveBaseRef$1(root, baseBranch) {
 	]).then(() => true, () => false)) throw new Error("repository_has_no_commits");
 	return "HEAD";
 }
+async function peekGitFacts(directory) {
+	const root = await realpath(directory);
+	let gitEntry;
+	try {
+		gitEntry = await lstat(join(root, ".git"));
+	} catch (error) {
+		if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+		throw error;
+	}
+	const isWorktree = gitEntry.isFile();
+	if (gitEntry.isDirectory()) {
+		const parsed = await readOriginFromConfig(join(root, ".git", "config"));
+		if (parsed !== void 0) return {
+			directory: root,
+			remoteUrl: parsed,
+			defaultBranch: await detectBranchFast(root),
+			isWorktree: false
+		};
+	}
+	let gitRoot;
+	try {
+		gitRoot = await git$2(root, ["rev-parse", "--show-toplevel"]);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === 128 && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("not a git repository")) return null;
+		throw error;
+	}
+	if (!samePath$3(gitRoot, root)) return null;
+	return {
+		directory: root,
+		remoteUrl: (await git$2(root, ["remote"])).split("\n").filter(Boolean).includes("origin") ? await git$2(root, [
+			"config",
+			"--get",
+			"remote.origin.url"
+		]).catch(() => null) : null,
+		defaultBranch: await detectDefaultBranch(root),
+		isWorktree
+	};
+}
+async function requireGitWorktreeRoot(root) {
+	if (await peekGitFacts(root).then(Boolean, () => false)) return;
+	throw new Error(`git_required: 目录 ${root} 不是 Git 仓库，不能创建 Git worktree；普通目录项目请改用原目录直接执行（worktree: false），或在目录中自行执行 git init 后再使用独立工作树。`);
+}
 async function detectBranchFast(root) {
 	const headText = await readFile(join(root, ".git", "HEAD"), "utf8").catch(() => "");
 	return /^ref:\s*refs\/heads\/(.+)$/.exec(headText.trim())?.[1]?.trim() || null;
@@ -22114,12 +22148,16 @@ const repository = defineService({
 	async get(id) {
 		return db.repository.findById(id);
 	},
+	async gitAvailable(id) {
+		const row = await db.repository.findById(id);
+		return row ? worktree.isGitRepository(row.directory) : false;
+	},
 	async addLocal(input) {
 		const rawDir = input.directory?.trim();
 		if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir)) throw new Error("forbidden_repository_path");
 		if (isInside$1(DSH_TICKET_WORKSPACES_HOME, rawDir)) throw new Error("forbidden_repository_path");
-		const facts = await worktree.peek(rawDir).catch(() => null);
-		if (!facts) throw new Error("not_a_git_repository");
+		const facts = await worktree.identify(rawDir);
+		if (!facts) throw new Error("invalid_repository_directory");
 		if (facts.isWorktree && isInside$1(DSH_TICKET_WORKSPACES_HOME, facts.directory)) throw new Error("forbidden_repository_path");
 		const existing = await db.repository.findByDirectory(facts.directory);
 		if (existing) {
@@ -22132,14 +22170,14 @@ const repository = defineService({
 			};
 		}
 		const gitlabHost = await gitlabChannelHost$1();
-		const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
+		const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null;
 		if (!input.projectId?.trim() && remoteUrl) {
 			if (await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)) throw new Error("repository_remote_already_registered");
 		}
 		const repoName = validateDisplayName(input.name, basename(facts.directory));
 		const project = await resolveOrCreateProject(input, repoName);
 		const slug = await allocateSlug(project.id, input.slug || repoName);
-		const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
+		const defaultBranch = facts.isGit ? input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory) : null;
 		return {
 			project,
 			repository: await persistCreatedRepository({
@@ -22242,7 +22280,9 @@ const repository = defineService({
 			const enabledAgain = await db.repository.listEnabledByProject(projectId);
 			if (enabledAgain.length) return enabledAgain[0];
 			if (!await db.project.findById(projectId)) throw new Error("project_not_found");
-			const existingWorkspace = (await db.repository.listByProject(projectId)).find((repo) => repo.slug === "workspace" && repo.sourceKind === "init");
+			const allRepos = await db.repository.listByProject(projectId);
+			for (const repo of allRepos) if (!await worktree.isGitRepository(repo.directory)) throw new Error("no_enabled_repositories: 当前项目只有已停用的普通目录，系统不会自动初始化 Git；请先启用已有目录，或显式添加一个 Git 仓库。");
+			const existingWorkspace = allRepos.find((repo) => repo.slug === "workspace" && repo.sourceKind === "init");
 			if (existingWorkspace) {
 				await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || "main", signal);
 				return await db.repository.save(existingWorkspace.id, { enabled: 1 }) ?? existingWorkspace;
@@ -23763,17 +23803,27 @@ const project = defineService({
 		const reposByProject = /* @__PURE__ */ new Map();
 		const availability = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
-			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => Boolean(facts && samePath$1(facts.directory, repo.directory))).catch(() => false));
+			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => ({
+				available: Boolean(facts && samePath$1(facts.directory, repo.directory)),
+				gitAvailable: Boolean(facts?.isGit)
+			})).catch(() => ({
+				available: false,
+				gitAvailable: false
+			})));
 			const list = reposByProject.get(repo.projectId);
 			if (list) list.push(repo);
 			else reposByProject.set(repo.projectId, [repo]);
 		}
 		return Promise.all(rows.map(async (current) => {
 			const projectRepos = reposByProject.get(current.id) ?? [];
-			const repositories = await Promise.all(projectRepos.map(async (repo) => ({
-				...repo,
-				available: await availability.get(repo.id)
-			})));
+			const repositories = await Promise.all(projectRepos.map(async (repo) => {
+				const state = await availability.get(repo.id);
+				return {
+					...repo,
+					available: state.available,
+					gitAvailable: state.gitAvailable
+				};
+			}));
 			const available = repositories.length === 0 || repositories.some((repo) => repo.available);
 			return {
 				...current,
@@ -23902,13 +23952,7 @@ async function repositoryFacts(directory, gitlabHost) {
 	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
 	const cached = factsCache.get(key);
 	if (cached && cached.expiresAt > Date.now()) return cached.value;
-	let facts;
-	try {
-		facts = await worktree.peek(directory);
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-		throw error;
-	}
+	const facts = await worktree.identify(directory);
 	let resolved;
 	if (!facts) resolved = null;
 	else {
@@ -23917,7 +23961,8 @@ async function repositoryFacts(directory, gitlabHost) {
 			directory: facts.directory,
 			remoteUrl: normalizedRemote,
 			defaultBranch: facts.defaultBranch,
-			isWorktree: facts.isWorktree
+			isWorktree: facts.isWorktree,
+			isGit: facts.isGit
 		};
 	}
 	factsCache.set(key, {
@@ -28734,7 +28779,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Cfe0ddB6.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Df0KhlKU.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28782,7 +28827,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-_LM6IVXT.js");
+					const { chat } = await import("./chat-O-bGleQr.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28802,10 +28847,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-_LM6IVXT.js");
+			const { chat } = await import("./chat-O-bGleQr.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Cfe0ddB6.js");
+			const { bot } = await import("./bot-Df0KhlKU.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -33713,6 +33758,7 @@ var repository_post_default = defineHandler(async (event) => {
 			"invalid_repository_source_kind",
 			"forbidden_repository_path",
 			"not_a_git_repository",
+			"invalid_repository_directory",
 			"repository_directory_required",
 			"repository_url_required",
 			"repository_name_required"
@@ -35878,6 +35924,7 @@ async function inspectRepositoryDiff(repo) {
 	const cwd = worktreeExists ? repo.worktreePath : repoDirExists ? repo.directory : null;
 	const headBranch = repo.branch;
 	if (!cwd) return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch, repo.status === "merged" || repo.status === "closed" ? null : "repository_directory_missing");
+	if (!await worktree.isGitRepository(cwd)) return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch);
 	const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null);
 	const baseRef = await resolveBaseRef(cwd, baseBranch);
 	if (!baseRef) return emptyDiff(baseBranch, headBranch, "base_branch_not_found");
@@ -36021,8 +36068,8 @@ function normalizeRenamePath(raw) {
 	if (arrowIndex >= 0) return raw.slice(arrowIndex + 4);
 	return raw;
 }
-function availableMergeMethodsOf(repo, deliveryMode, diff) {
-	if (deliveryMode === "task" || repo.status === "merged" || repo.status === "closed") return [];
+function availableMergeMethodsOf(repo, deliveryMode, diff, gitAvailable) {
+	if (!gitAvailable || deliveryMode === "task" || repo.status === "merged" || repo.status === "closed") return [];
 	if (repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed") return [
 		"pr",
 		"merge",
@@ -36135,7 +36182,7 @@ const result = defineService({
 			}
 		}
 		const repositories = await Promise.all(repoRows.map(async (row) => {
-			const diff = await inspectRepositoryDiff(row);
+			const [diff, gitAvailable] = await Promise.all([inspectRepositoryDiff(row), worktree.isGitRepository(row.directory)]);
 			return {
 				repositoryId: row.repositoryId,
 				repositoryName: row.repositoryName,
@@ -36143,6 +36190,7 @@ const result = defineService({
 				directory: row.directory,
 				remoteUrl: row.remoteUrl,
 				sourceKind: row.sourceKind,
+				gitAvailable,
 				worktreePath: row.worktreePath,
 				branch: row.branch,
 				baseBranch: row.baseBranch ?? diff.baseBranch,
@@ -36153,7 +36201,7 @@ const result = defineService({
 				mergeMethod: row.mergeMethod,
 				mergedAt: row.mergedAt,
 				mergeError: row.mergeError,
-				availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff),
+				availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff, gitAvailable),
 				diff
 			};
 		}));
@@ -36211,6 +36259,17 @@ const result = defineService({
 		const repo = (await db.ticketRepository.listWithRepositoryByTicket(ticketId)).find((item) => item.repositoryId === repositoryId);
 		if (!repo) throw new Error("ticket_repository_not_found");
 		const method = options.method ?? (repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed" ? "pr" : "merge");
+		if (!await worktree.isGitRepository(repo.directory)) return {
+			ok: false,
+			repositoryId: repo.repositoryId,
+			repositoryName: repo.repositoryName,
+			method,
+			conflict: false,
+			conflictFiles: [],
+			error: "git_required: 普通目录不是 Git 仓库，不支持 Git 合并；无需合入，请直接接受/结单完成验收。",
+			mergedAt: null,
+			ticketDone: false
+		};
 		if (repo.status === "merged") return {
 			ok: true,
 			repositoryId: repo.repositoryId,
@@ -36868,12 +36927,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Cfe0ddB6.js");
+			const { bot } = await import("./bot-Df0KhlKU.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-_LM6IVXT.js");
+			const { chat } = await import("./chat-O-bGleQr.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36932,7 +36991,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-_LM6IVXT.js");
+	const { chat } = await import("./chat-O-bGleQr.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38638,7 +38697,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-_LM6IVXT.js");
+	const { chat } = await import("./chat-O-bGleQr.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38733,7 +38792,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-_LM6IVXT.js");
+		const { chat } = await import("./chat-O-bGleQr.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -39066,7 +39125,7 @@ function formatWorkerSourceLines(sources, refs, context = "") {
 	return lines;
 }
 function formatWorkerDispatchPrompt(input, refs) {
-	const checkout = input.worktree === false ? "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
+	const checkout = input.worktree === false ? input.plainDirectory ? "工作目录：原目录直推模式（worktree: false）。参与目录中含普通非 Git 目录：普通目录不要执行 git init、分支、提交或 PR/MR，直接在该目录内完成工作并验证；Git 仓库仍按既有分支/交付流程处理。需要 Git 的独立 worktree、分支与 PR/MR 对普通目录不可用。" : "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
 	const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length ? [
 		`工作目录：${input.ticket.workspaceDir ?? "."}`,
 		"参与仓库（各自为独立的 Git worktree，位于仓库根目录 .agents/worktrees 下；多仓时按下列路径访问）：",
@@ -39728,6 +39787,7 @@ const worker = defineService({
 							workspaceDir: targetDir
 						},
 						worktree: !direct,
+						plainDirectory: direct && (await Promise.all(latestRepos.map((repo) => repository.gitAvailable(repo.repositoryId)))).some((available) => !available),
 						settings: {
 							...settings,
 							uiVideoDemo

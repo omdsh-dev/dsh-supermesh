@@ -206,15 +206,19 @@ export const repository = defineService({
   async get(id: string): Promise<RepositoryRow | undefined> {
     return db.repository.findById(id)
   },
+  async gitAvailable(id: string): Promise<boolean> {
+    const row = await db.repository.findById(id)
+    return row ? worktree.isGitRepository(row.directory) : false
+  },
   async addLocal(input: AddLocalRepositoryInput): Promise<RepositoryMutationResult> {
     const rawDir = input.directory?.trim()
     if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir))
       throw new Error('forbidden_repository_path')
     if (isInside(DSH_TICKET_WORKSPACES_HOME, rawDir))
       throw new Error('forbidden_repository_path')
-    const facts = await worktree.peek(rawDir).catch(() => null)
+    const facts = await worktree.identify(rawDir)
     if (!facts)
-      throw new Error('not_a_git_repository')
+      throw new Error('invalid_repository_directory')
     if (facts.isWorktree && isInside(DSH_TICKET_WORKSPACES_HOME, facts.directory))
       throw new Error('forbidden_repository_path')
 
@@ -229,7 +233,7 @@ export const repository = defineService({
     }
 
     const gitlabHost = await gitlabChannelHost()
-    const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
+    const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null
     if (!input.projectId?.trim() && remoteUrl) {
       const duplicate = await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)
       if (duplicate)
@@ -238,7 +242,9 @@ export const repository = defineService({
     const repoName = validateDisplayName(input.name, basename(facts.directory))
     const project = await resolveOrCreateProject(input, repoName)
     const slug = await allocateSlug(project.id, input.slug || repoName)
-    const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
+    const defaultBranch = facts.isGit
+      ? input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
+      : null
     const created = await persistCreatedRepository({
       projectId: project.id,
       name: repoName,
@@ -360,6 +366,10 @@ export const repository = defineService({
       if (!owner)
         throw new Error('project_not_found')
       const allRepos = await db.repository.listByProject(projectId)
+      for (const repo of allRepos) {
+        if (!(await worktree.isGitRepository(repo.directory)))
+          throw new Error('no_enabled_repositories: 当前项目只有已停用的普通目录，系统不会自动初始化 Git；请先启用已有目录，或显式添加一个 Git 仓库。')
+      }
       const existingWorkspace = allRepos.find(repo => repo.slug === 'workspace' && repo.sourceKind === 'init')
       if (existingWorkspace) {
         await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || 'main', signal)
