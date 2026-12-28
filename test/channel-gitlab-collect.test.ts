@@ -2,6 +2,7 @@ import type { CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordE
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { GitRequest } from '@/channel/git'
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, rmSync } from 'node:fs'
@@ -11,6 +12,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { recordThread } from '@/channel/_shared/thread'
 import { createGitChannel, FetchGitLabRunner, gitlabProvider } from '@/channel/git'
 import { db } from '@/database'
 import { server } from '@/server'
@@ -82,6 +84,7 @@ interface LoggedRequest {
   query: Record<string, string>
   headers: IncomingHttpHeaders
   status: number
+  body?: unknown
 }
 
 const requests: LoggedRequest[] = []
@@ -92,6 +95,8 @@ const fixture = {
   pullNotesVersion: 1,
   issueUpdatedAt: at,
   pullUpdatedAt: at,
+  pullNotesOverride: null as unknown[] | null,
+  discussions: [] as unknown[],
 }
 
 const issueTag = () => `W/"issues-${fixture.issueVersion}"`
@@ -188,7 +193,7 @@ function conditional(entry: LoggedRequest, request: IncomingMessage, response: S
   json(entry, response, 200, payload(), { etag: tag })
 }
 
-function handle(request: IncomingMessage, response: ServerResponse): void {
+async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? '/', site || 'http://127.0.0.1')
   const entry: LoggedRequest = {
     method: request.method ?? 'GET',
@@ -232,8 +237,35 @@ function handle(request: IncomingMessage, response: ServerResponse): void {
     conditional(entry, request, response, issueNotesTag(), () => [issueNoteRow()])
     return
   }
+  if (request.method === 'GET' && url.pathname === `${base}/merge_requests/2/notes` && fixture.pullNotesOverride) {
+    json(entry, response, 200, fixture.pullNotesOverride)
+    return
+  }
   if (request.method === 'GET' && url.pathname === `${base}/merge_requests/2/notes`) {
     conditional(entry, request, response, pullNotesTag(), () => [pullNoteRow()])
+    return
+  }
+  if (request.method === 'GET' && url.pathname === `${base}/merge_requests/2/discussions`) {
+    json(entry, response, 200, fixture.discussions)
+    return
+  }
+  if (request.method === 'POST' && url.pathname === `${base}/merge_requests/2/discussions/discussion-abc/notes`) {
+    const chunks: Buffer[] = []
+    for await (const chunk of request)
+      chunks.push(Buffer.from(chunk))
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { body?: string }
+    entry.body = parsed
+    const id = 2001
+    json(entry, response, 201, {
+      id,
+      body: parsed.body ?? '',
+      author: { id: 77, username: bot },
+      created_at: at,
+      updated_at: at,
+      noteable_iid: 2,
+      noteable_type: 'MergeRequest',
+      web_url: `${site}/${repository}/-/merge_requests/2#note_${id}`,
+    })
     return
   }
   if (request.method === 'GET' && url.pathname === `${base}/pipelines`) {
@@ -316,6 +348,8 @@ beforeEach(() => {
     pullNotesVersion: 1,
     issueUpdatedAt: at,
     pullUpdatedAt: at,
+    pullNotesOverride: null,
+    discussions: [],
   })
   requests.length = 0
 })
@@ -521,5 +555,55 @@ describe('gitLab 真实 FetchGitLabRunner 采集联动', () => {
       issueNotes: await cursor('notes:issue:1'),
       pullNotes: await cursor('notes:pull:2'),
     }).toEqual(advanced)
+  }, 30_000)
+
+  it('diff discussion 回复通过真实 runner 发到原 discussion', async () => {
+    const thread = await recordThread({
+      channel: 'gitlab',
+      refId: `${site}/${repository}:pull:2`,
+      kind: 'pull',
+      title: 'GitLab merge request',
+      url: `${site}/${repository}/-/merge_requests/2`,
+      createdAt: at,
+      updatedAt: at,
+      projectId,
+    })
+    const note = {
+      id: 501,
+      type: 'DiffNote',
+      body: '这里需要修改',
+      author: { id: 5, username: 'alice', name: 'Alice' },
+      created_at: at,
+      updated_at: at,
+      noteable_iid: 2,
+      noteable_type: 'MergeRequest',
+      web_url: `${site}/${repository}/-/merge_requests/2#note_501`,
+      position: { new_path: 'src/a.ts', new_line: 12 },
+    }
+    fixture.pullNotesOverride = [note]
+    fixture.discussions = [{ id: 'discussion-abc', individual_note: false, notes: [note] }]
+    const triggerId = `${thread.id}:note:501`
+    await db.trigger.ingest({ id: triggerId, channelId: 'gitlab', threadId: thread.id, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: '请修改', url: `${site}/${repository}/-/merge_requests/2#note_501`, at, ref: null })
+    const inboxId = `gitlab-inline-reply-${suffix}`
+    await db.inbox.enqueueReply({
+      id: inboxId,
+      type: 'user',
+      origin: 'orchestrator',
+      kind: 'notice',
+      replyPurpose: 'answer',
+      dedupeKey: `answer:${inboxId}`,
+      projectId,
+      triggerId,
+      threadId: thread.id,
+      message: '已按讨论修改',
+    })
+
+    const result = await channel.publish(inboxId)
+    expect(result).toMatchObject({ ok: true })
+    const posts = requests.filter(request => request.method === 'POST')
+    expect(posts.map(request => request.pathname)).toEqual([`${basePath()}/merge_requests/2/discussions/discussion-abc/notes`])
+    expect(posts[0]!.body).toMatchObject({ body: expect.stringContaining('已按讨论修改') })
+    expect((posts[0]!.body as { body: string }).body).toContain(`<!-- supermesh:${inboxId} -->`)
+    expect(requests.some(request => request.pathname === `${basePath()}/merge_requests/2/discussions` && request.method === 'GET')).toBe(true)
   }, 30_000)
 })
