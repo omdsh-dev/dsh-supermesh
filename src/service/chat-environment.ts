@@ -77,7 +77,7 @@ interface SessionState {
 }
 
 const sessionStates = new Map<string, SessionState>()
-const workerContexts = new Map<string, { text: string }>()
+const workerContexts = new Map<string, { text: string, dispose?: () => void }>()
 let fullEnvironment: FullEnvironment | undefined
 let fullSignature = ''
 let revision = 0
@@ -789,27 +789,47 @@ export const chatEnvironment = defineService({
     const full = await refreshFull()
     await syncLoaded(agent, identity, full, revision, options.forceFull)
   },
-  async attach(agent: Pick<Agent, 'session' | 'inject'> & { ctx?: Agent['ctx'] }, identity: ChatEnvironmentIdentity): Promise<void> {
+  async attach(agent: Pick<Agent, 'session' | 'inject'> & { ctx?: Agent['ctx'] }, identity: ChatEnvironmentIdentity): Promise<() => void> {
+    let dispose: () => void = () => undefined
     if (identity.role === 'worker' && agent.ctx) {
-      const binding = { text: '' }
-      workerContexts.set(agent.session.id, binding)
-      agent.ctx.effect(() => {
-        const dispose = agent.ctx!.systemPrompt.context({
+      const previous = workerContexts.get(agent.session.id)
+      previous?.dispose?.()
+      const active: { text: string, dispose?: () => void } = { text: '' }
+      workerContexts.set(agent.session.id, active)
+      try {
+        const remove = agent.ctx.systemPrompt.context({
           name: 'supermesh:chat-environment',
           order: 9000,
           required: true,
           interpolate: false,
-          text: () => binding.text,
+          text: () => active.text,
         })
-        return () => {
-          dispose()
-          if (workerContexts.get(agent.session.id) === binding)
+        let disposed = false
+        dispose = () => {
+          if (disposed)
+            return
+          disposed = true
+          remove()
+          if (workerContexts.get(agent.session.id) === active)
             workerContexts.delete(agent.session.id)
         }
-      }, 'supermesh:chat-environment')
+        active.dispose = dispose
+      }
+      catch (error) {
+        if (workerContexts.get(agent.session.id) === active)
+          workerContexts.delete(agent.session.id)
+        throw error
+      }
     }
-    const full = await refreshFull()
-    await syncLoaded(agent, identity, full, revision, true)
+    try {
+      const full = await refreshFull()
+      await syncLoaded(agent, identity, full, revision, true)
+      return dispose
+    }
+    catch (error) {
+      dispose()
+      throw error
+    }
   },
   async reconcile(agents: readonly { agent: Pick<Agent, 'session' | 'inject'>, identity: ChatEnvironmentIdentity }[]): Promise<void> {
     const full = await refreshFull()

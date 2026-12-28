@@ -10,10 +10,9 @@ import type { } from '@deepseek-ai/dsh-workspace'
 
 import { presets } from '@/ai/presets'
 import { registerDsBot } from '@/channel/bot/ds-bot/driver'
-import { attachAgentSkills, handleAgentCreated } from '@/events/agent-created'
+import { handleAgentCreated, restoreAgentRuntime } from '@/events/agent-created'
 import { handleSessionEvent } from '@/events/session-event'
 import { server } from '@/server'
-import { chatEnvironment } from '@/service/chat-environment'
 import { runtime } from '@/service/runtime'
 import { session } from '@/service/session'
 import { skill } from '@/service/skill'
@@ -40,17 +39,11 @@ export async function apply(ctx: Context): Promise<void> {
       admit: event => ctx.connection.admit({ headers: event.req.headers }),
     })
     yield await skill.install(ctx)
-    // 宿主可能先恢复会话，agent/created 不会向后来启动的插件重播。
+    // 宿主恢复的会话不会重播 agent/created；插件重载后同样需要恢复完整角色运行时。
     for (const agent of existing) {
-      const identity = await session.resolve(agent.id)
-      if (identity && ctx.agents.get(agent.id) === agent)
-        await attachAgentSkills(ctx, agent, identity.role)
+      if (ctx.agents.get(agent.id) === agent)
+        await restoreAgentRuntime(ctx, agent, { restore: true })
     }
     yield await runtime.start()
   }, 'supermesh:runtime')
-  for (const agent of existing) {
-    const identity = await session.resolve(agent.id)
-    if (identity && ctx.agents.get(agent.id) === agent)
-      await chatEnvironment.attach(agent, identity)
-  }
 }
