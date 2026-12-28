@@ -1,4 +1,4 @@
-import { $ as assertRoleCanReadThread, A as askScopeKeyOf, At as digest, B as worktree, C as authorization, Ct as isChatChannelId, D as references, Dt as isOpenAsk, E as inbox, Et as summarizeTicketPullRequests, F as hasGitCapability, Ft as timestamp, G as resolveChatTriggerAuthority, H as isChannelAdministrator, I as isGitChannelId, It as ChannelError, J as roleModel, K as triggerStrength, L as githubResource, M as git, Mt as number, N as shell, Nt as record, O as chatEnvironment, Ot as DSH_PLUGIN_HOME, P as getGitProvider, Pt as text, Q as ticketAuthorizationRequired, R as project, S as triggerRouting, St as resolveGroupPolicy, T as bot, Tt as db, U as latestTriggerStrength, V as courier, W as registerMissingThreads, X as addressedToBot, Y as setting, Z as ticketAllowed, _ as hasTicketApprovalGrant, _t as defineService, a as worker$1, at as markThread, b as resolveEffectiveTicketPolicy, bt as isGroupListened, c as notifyTicketReady, ct as replyKey, d as server, dt as questionParameters, et as channelResource, f as isMemorySection, ft as processing, g as findTicketApprovalGrant, gt as ticketMedia, h as consumeTicketApprovalGrant, ht as deliverable, i as extractBotScopeAndId, it as looksLikeUncardedQuestion, j as askWait, jt as now, k as internalRoleOf, kt as isForbiddenRepoPath, l as result, lt as requireObserved, m as channel, mt as singlet, n as formatRoundContext, nt as filterTicketThreadsForRole, o as notifyFeishuTicketCreated, ot as relayChatAskToReception, p as memory, pt as readChatArchive, q as chat, r as enqueueQuestion, rt as isThreadSubscribedForTrigger, s as syncRunningFeishuProgressCards, st as relayChatReplyToReception, t as registerDsBot, tt as filterContextThreadsForRole, u as session, ut as shortKind, v as normalizeAndValidateTicketApproval, vt as CHAT_SCENARIO_PRESET_LABELS, w as authorizationDenialMessage, wt as listChatChannelIds, x as isBotChannelId, xt as resolveEffectivePersona, y as registerTicketApproval, yt as extractChatScopeAndId, z as repository } from "./room-BwswhcaB.js";
+import { $ as ticketAuthorizationRequired, A as askScopeKeyOf, At as Thread, B as worktree, Bt as ChannelError, C as authorization, Ct as resolveGroupPolicy, D as references, Dt as Ticket, E as inbox, Et as db, F as hasGitCapability, Ft as now, G as resolveChatTriggerAuthority, H as isChannelAdministrator, I as isGitChannelId, It as number, J as roleModel, K as triggerStrength, L as githubResource, Lt as record, M as git, Mt as DSH_PLUGIN_HOME, N as shell, Nt as isForbiddenRepoPath, O as chatEnvironment, Ot as summarizeTicketPullRequests, P as getGitProvider, Pt as digest, Q as ticketAllowed, R as project, Rt as text, S as triggerRouting, St as resolveEffectivePersona, T as bot, Tt as listChatChannelIds, U as latestTriggerStrength, V as courier, W as registerMissingThreads, X as auxiliary, Y as setting, Z as addressedToBot, _ as hasTicketApprovalGrant, _t as ticketMedia, a as worker$1, at as looksLikeUncardedQuestion, b as resolveEffectiveTicketPolicy, bt as extractChatScopeAndId, c as notifyTicketReady, ct as relayChatReplyToReception, d as server, dt as shortKind, et as assertRoleCanReadThread, f as isMemorySection, ft as questionParameters, g as findTicketApprovalGrant, gt as deliverable, h as consumeTicketApprovalGrant, ht as singlet, i as extractBotScopeAndId, it as isThreadSubscribedForTrigger, j as askWait, jt as isOpenAsk, k as internalRoleOf, kt as TicketRepository, l as result, lt as replyKey, m as channel, mt as readChatArchive, n as formatRoundContext, nt as filterContextThreadsForRole, o as notifyFeishuTicketCreated, ot as markThread, p as memory, pt as processing, q as chat, r as enqueueQuestion, rt as filterTicketThreadsForRole, s as syncRunningFeishuProgressCards, st as relayChatAskToReception, t as registerDsBot, tt as channelResource, u as session, ut as requireObserved, v as normalizeAndValidateTicketApproval, vt as defineService, w as authorizationDenialMessage, wt as isChatChannelId, x as isBotChannelId, xt as isGroupListened, y as registerTicketApproval, yt as CHAT_SCENARIO_PRESET_LABELS, z as repository, zt as timestamp } from "./room-BlRv_0gb.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { getServerContext } from "dsh-h3/utils";
 import { defineTool as defineTool$1 } from "@deepseek-ai/dsh-tools";
+import { CordisError } from "@deepseek-ai/cordis";
 import { Cron } from "croner";
 // src/utils/package-root.ts
 let cached;
@@ -182,6 +183,10 @@ const compaction = {
 			}
 		}
 	]
+};
+const progressUpdates = {
+	id: "progress-updates",
+	name: "@deepseek-ai/dsh-progress-updates"
 };
 const toolTodo = {
 	id: "tool-todo",
@@ -3235,6 +3240,7 @@ const manager = definePreset({
 		agentInstructions,
 		compaction,
 		commandGoal,
+		progressUpdates,
 		{
 			...skillFilesystem,
 			config: { customSkillDirs: skill.roots("manager") }
@@ -5329,6 +5335,7 @@ const orchestrator = definePreset({
 		agentInstructions,
 		compaction,
 		commandGoal,
+		progressUpdates,
 		skillFilesystem,
 		timeContext,
 		toolFsRead,
@@ -5641,6 +5648,14 @@ function codeOf(raw) {
 // src/service/forge.ts
 const reconciled = /* @__PURE__ */ new Set();
 const outsiders = /* @__PURE__ */ new Set();
+const CLOSED_TICKET_STATUS = /* @__PURE__ */ new Set(["done", "cancelled"]);
+var BindAbort = class extends Error {
+	result;
+	constructor(result) {
+		super("bind_aborted");
+		this.result = result;
+	}
+};
 const forge = defineService({
 	async observe(source, event) {
 		if (event.type !== "tool/result" && event.type !== "turn/end") return;
@@ -5661,7 +5676,10 @@ const forge = defineService({
 			for (const item of remoteRepos) {
 				const urls = await evidenceOf(source, item.repo, item.branch ?? null, settled, true);
 				if (!urls.length) continue;
-				const bound = await attachToRepository(ticket, item.repo, urls);
+				const bound = await bindChangeRequests(ticket.id, urls.map((url) => ({
+					url,
+					repositoryId: item.repo.id
+				})), { allowTakeover: false });
 				if (!bound.ok && bound.reason === "owned") getServerContext(server).logger.warn("supermesh: forge binding for %s refused: change request already owned by %s", ticket.id, bound.owner);
 			}
 		} catch (error) {
@@ -5683,7 +5701,10 @@ const forge = defineService({
 			try {
 				for (const item of repos) {
 					const urls = await evidenceOf(source, item.repo, item.branch ?? null, true, false);
-					if (urls.length) await attachToRepository(ticket, item.repo, urls);
+					if (urls.length) await bindChangeRequests(ticket.id, urls.map((url) => ({
+						url,
+						repositoryId: item.repo.id
+					})), { allowTakeover: false });
 				}
 			} catch (error) {
 				getServerContext(server).logger.warn("supermesh: forge backfill failed for %s: %s", ticket.id, error instanceof Error ? error.message : String(error));
@@ -5691,29 +5712,13 @@ const forge = defineService({
 		}
 	},
 	async bind(ticketId, url, repositoryId) {
-		const target = url.trim();
-		if (!target) return {
-			ok: false,
-			reason: "repository"
-		};
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || ["done", "cancelled"].includes(ticket.status)) return {
-			ok: false,
-			reason: "closed"
-		};
-		if (!(await db.project.findById(ticket.projectId))?.enabled) return {
-			ok: false,
-			reason: "repository"
-		};
-		const candidates = await candidateRepositories(ticket, repositoryId);
-		for (const repo of candidates) {
-			if (!await changeRequestOf(repo, target)) continue;
-			return attachToRepository(ticket, repo, [target]);
-		}
-		return {
-			ok: false,
-			reason: "repository"
-		};
+		return bindChangeRequests(ticketId, [{
+			url,
+			repositoryId
+		}], { allowTakeover: true });
+	},
+	async bindMany(ticketId, entries) {
+		return bindChangeRequests(ticketId, entries, { allowTakeover: true });
 	}
 });
 function ownedChangeRequestUrls(entries, repository) {
@@ -5805,95 +5810,140 @@ function changeRequestScopeOf(provider, url, site) {
 		return null;
 	}
 }
-async function changeRequestOf(repo, url) {
-	const resolved = await git.resolveForRemote(repo.remoteUrl);
-	if (!resolved) return false;
-	return changeRequestScopeOf(resolved.provider, url, resolved.target.site) === resolved.provider.source(resolved.target);
-}
-async function attachToRepository(ticket, repo, urls) {
-	if (!urls.length) return {
-		ok: false,
-		reason: "repository"
-	};
-	const owned = new Set(await db.ticket.ownedPullRequestUrls(ticket.id));
-	const pending = urls.filter((url) => !owned.has(url));
-	if (!pending.length) return { ok: true };
-	let refusal;
-	for (const url of pending) {
-		const current = await db.ticket.findById(ticket.id);
-		if (!current || ["done", "cancelled"].includes(current.status)) return {
-			ok: false,
-			reason: "closed"
-		};
-		if (!await changeRequestOf(repo, url)) {
-			refusal = {
-				ok: false,
-				reason: "repository"
-			};
-			continue;
-		}
-		const existingOwners = await db.ticketRepository.listByPullRequest(url);
-		let ownedByOther;
-		for (const ownerRow of existingOwners) {
-			if (ownerRow.ticketId === current.id) continue;
-			const ownerTicket = await db.ticket.findById(ownerRow.ticketId);
-			if (ownerTicket && ownerTicket.status !== "cancelled") {
-				ownedByOther = ownerTicket.id;
-				break;
-			}
-		}
-		if (ownedByOther) {
-			refusal = {
-				ok: false,
-				reason: "owned",
-				owner: ownedByOther
-			};
-			continue;
-		}
-		const threadId = await ensureThread(current, repo, url);
-		if (!threadId) {
-			refusal = {
-				ok: false,
-				reason: "repository"
-			};
-			continue;
-		}
-		const at = now();
-		const claim = await db.ticket.claimPullRequest(current.id, threadId, url, at);
-		if (!claim.ok) {
-			refusal = claim;
-			continue;
-		}
-		const existingRepoRow = await db.ticketRepository.find(current.id, repo.id);
-		if (!existingRepoRow) await db.ticketRepository.attachMany(current.id, [repo.id], at);
-		const nextPrState = existingRepoRow?.prState === "merged" || existingRepoRow?.prState === "closed" ? "open" : existingRepoRow?.prState ?? "open";
-		await db.ticketRepository.setPullRequest(current.id, repo.id, url, nextPrState, null, at);
-	}
-	return refusal ?? { ok: true };
-}
-async function ensureThread(ticket, repo, url) {
+async function resolveChangeRequest(repo, url) {
 	const resolved = await git.resolveForRemote(repo.remoteUrl);
 	if (!resolved) return null;
 	const { provider, target: remoteTarget } = resolved;
-	const parsed = provider.parse(url, remoteTarget.site);
+	let parsed;
+	try {
+		parsed = provider.parse(url, remoteTarget.site);
+	} catch {
+		return null;
+	}
 	if (parsed.kind !== "pull" || provider.source(parsed) !== provider.source(remoteTarget)) return null;
 	const refId = provider.threadRefId(parsed);
-	const existing = await db.thread.findByRef(provider.id, refId);
-	if (existing) return existing.id;
-	const at = now();
-	return (await db.thread.record({
-		id: `${provider.id}:${refId}`,
-		channelId: provider.id,
+	return {
+		url,
+		repo,
+		providerId: provider.id,
 		refId,
-		kind: "pull",
-		title: `${provider.changeRequestLabel} ${provider.changeRequestSymbol}${parsed.number}`,
-		url: provider.url(parsed),
-		createdAt: at,
-		updatedAt: at,
-		projectId: ticket.projectId,
-		triage: "claimed",
-		triagedAt: at
-	})).id;
+		threadTitle: `${provider.changeRequestLabel} ${provider.changeRequestSymbol}${parsed.number}`,
+		threadUrl: provider.url(parsed)
+	};
+}
+async function bindChangeRequests(ticketId, entries, options) {
+	const ticket = await db.ticket.findById(ticketId);
+	if (!ticket || CLOSED_TICKET_STATUS.has(ticket.status)) return {
+		ok: false,
+		reason: "closed"
+	};
+	if (!(await db.project.findById(ticket.projectId))?.enabled) return {
+		ok: false,
+		reason: "repository"
+	};
+	const resolvedEntries = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const entry of entries) {
+		const target = entry.url.trim();
+		if (!target) return {
+			ok: false,
+			reason: "repository"
+		};
+		const candidates = await candidateRepositories(ticket, entry.repositoryId);
+		let resolved = null;
+		for (const repo of candidates) {
+			resolved = await resolveChangeRequest(repo, target);
+			if (resolved) break;
+		}
+		if (!resolved) return {
+			ok: false,
+			reason: "repository"
+		};
+		const key = `${resolved.repo.id}|${target}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		resolvedEntries.push(resolved);
+	}
+	if (!resolvedEntries.length) return { ok: true };
+	try {
+		await db.transaction().execute(async (trx) => {
+			const current = await new Ticket(trx).findById(ticketId);
+			if (!current || CLOSED_TICKET_STATUS.has(current.status)) throw new BindAbort({
+				ok: false,
+				reason: "closed"
+			});
+			const owned = new Set(await new Ticket(trx).ownedPullRequestUrls(ticketId));
+			const at = now();
+			for (const entry of resolvedEntries) {
+				if (owned.has(entry.url)) continue;
+				const ticketModel = new Ticket(trx);
+				const repoModel = new TicketRepository(trx);
+				const threadModel = new Thread(trx);
+				const thread = await threadModel.findByRef(entry.providerId, entry.refId) ?? await threadModel.record({
+					id: `${entry.providerId}:${entry.refId}`,
+					channelId: entry.providerId,
+					refId: entry.refId,
+					kind: "pull",
+					title: entry.threadTitle,
+					url: entry.threadUrl,
+					createdAt: at,
+					updatedAt: at,
+					projectId: current.projectId,
+					triage: "claimed",
+					triagedAt: at
+				});
+				const claim = await ticketModel.claimPullRequest(ticketId, thread.id, entry.url, at, { allowEndedOwner: options.allowTakeover });
+				if (!claim.ok) throw new BindAbort(claim);
+				let repoRow = await repoModel.find(ticketId, entry.repo.id);
+				if (!repoRow) {
+					await repoModel.attachMany(ticketId, [entry.repo.id], at);
+					repoRow = await repoModel.find(ticketId, entry.repo.id);
+				}
+				const facts = await changeRequestFacts(trx, thread, entry.url);
+				const sameRequest = repoRow?.prUrl === entry.url;
+				const nextPrState = facts.state ?? (sameRequest ? repoRow?.prState : null) ?? "open";
+				const nextCiState = facts.ciState ?? (sameRequest ? repoRow?.ciState : null) ?? null;
+				await repoModel.setPullRequest(ticketId, entry.repo.id, entry.url, nextPrState, nextCiState, at);
+				if (facts.state === "merged" || facts.state === "closed") await repoModel.setStatus(ticketId, entry.repo.id, facts.state, at, {
+					mergeMethod: facts.mergeMethod ?? repoRow?.mergeMethod ?? null,
+					mergedAt: facts.state === "merged" ? facts.mergedAt ?? at : null,
+					mergeError: null
+				});
+				owned.add(entry.url);
+			}
+		});
+	} catch (error) {
+		if (error instanceof BindAbort) return error.result;
+		throw error;
+	}
+	return { ok: true };
+}
+async function changeRequestFacts(trx, thread, url) {
+	const [closedRow, links] = await Promise.all([trx.selectFrom("source_state").select("value").where("channelId", "=", thread.channelId).where("name", "=", `thread_closed:${thread.id}`).executeTakeFirst(), trx.selectFrom("ticket_repository").selectAll().where("prUrl", "=", url).orderBy("updatedAt", "desc").execute()]);
+	const closed = parseClosedState(closedRow?.value);
+	const settled = links.find((row) => settledStateOf(row) !== null);
+	const state = closed?.outcome ?? (settled ? settledStateOf(settled) : null) ?? links.find((row) => row.prState)?.prState ?? null;
+	return {
+		state,
+		ciState: links.find((row) => row.ciState !== null)?.ciState ?? null,
+		mergedAt: state === "merged" ? closed?.outcome === "merged" ? closed.at : settled?.mergedAt ?? links.find((row) => row.mergedAt)?.mergedAt ?? null : null,
+		mergeMethod: settled?.mergeMethod ?? links.find((row) => row.mergeMethod)?.mergeMethod ?? null
+	};
+}
+function parseClosedState(value) {
+	if (!value) return void 0;
+	try {
+		const parsed = JSON.parse(value);
+		if ((parsed.outcome === "merged" || parsed.outcome === "closed") && typeof parsed.at === "string") return {
+			at: parsed.at,
+			outcome: parsed.outcome
+		};
+	} catch {}
+}
+function settledStateOf(row) {
+	if (row.prState === "merged" || row.status === "merged") return "merged";
+	if (row.prState === "closed" || row.status === "closed") return "closed";
+	return null;
 }
 // src/ai/worker/tools/index.ts
 const report = defineTool({
@@ -5977,6 +6027,7 @@ const report = defineTool({
 			const repoById = new Map(projectRepos.map((repo) => [repo.id, repo.id]));
 			const repoBySlug = new Map(projectRepos.map((repo) => [repo.slug, repo.id]));
 			const seen = /* @__PURE__ */ new Set();
+			const requests = [];
 			for (const entry of prEntries) {
 				let resolvedRepoId;
 				if (entry.repositoryId) {
@@ -5986,17 +6037,22 @@ const report = defineTool({
 				const dedupeKey = `${resolvedRepoId ?? ""}|${entry.url}`;
 				if (seen.has(dedupeKey)) continue;
 				seen.add(dedupeKey);
-				const bound = await forge.bind(identity.ticketId, entry.url, resolvedRepoId);
-				if (!bound.ok) {
-					const latest = await db.ticket.findById(identity.ticketId);
-					if (!latest || ["done", "cancelled"].includes(latest.status)) throw new Error("工单已结束");
-					if (bound.reason === "owned") throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
-					throw new Error("changeRequest 不是这个项目仓库的 PR/MR 地址");
-				}
+				requests.push({
+					url: entry.url,
+					repositoryId: resolvedRepoId
+				});
+			}
+			const bound = await forge.bindMany(identity.ticketId, requests);
+			if (!bound.ok) {
+				const latest = await db.ticket.findById(identity.ticketId);
+				if (!latest || ["done", "cancelled"].includes(latest.status)) throw new Error("工单已结束");
+				if (bound.reason === "owned") throw new Error(`这个变更请求已经绑定在 ${bound.owner} 上：一个 PR 只能属于一张票，不能同时挂到两张。`);
+				throw new Error("changeRequest 不是这个项目仓库的 PR/MR 地址");
 			}
 		}
+		if (args.state === "ready") await db.ticket.setResultSummary(identity.ticketId, summary);
+		await db.worker.reportProgress(worker.id, args.state, summary);
 		if (args.state === "ready") {
-			await db.ticket.setResultSummary(identity.ticketId, summary);
 			const project = await db.project.findById(ticket.projectId);
 			const rawDeliverables = args.deliverables && typeof args.deliverables === "object" ? args.deliverables : void 0;
 			if (rawDeliverables) await deliverable.save(identity.ticketId, summary, rawDeliverables, {
@@ -6005,7 +6061,6 @@ const report = defineTool({
 				projectName: project?.name
 			}).catch(() => void 0);
 		}
-		await db.worker.reportProgress(worker.id, args.state, summary);
 		return `recorded ${identity.ticketId} · ${args.state}`;
 	}
 });
@@ -6536,7 +6591,9 @@ const runtime = defineService({ start() {
 	return starting;
 } });
 async function activate() {
+	const fiber = getServerContext(server).fiber;
 	const controller = new AbortController();
+	const signal = fiber?.signal ? AbortSignal.any([controller.signal, fiber.signal]) : controller.signal;
 	const pending = /* @__PURE__ */ new Set();
 	const unregister = [];
 	const stops = [];
@@ -6555,8 +6612,16 @@ async function activate() {
 		return closing;
 	};
 	function track(action) {
-		if (controller.signal.aborted) return Promise.resolve();
-		const task = Promise.resolve().then(action).finally(() => pending.delete(task));
+		if (signal.aborted) return Promise.resolve();
+		let started;
+		if (typeof fiber?.task === "function") try {
+			started = fiber.task(action);
+		} catch (error) {
+			if (error instanceof CordisError && error.code === "INACTIVE_EFFECT") return Promise.resolve();
+			return Promise.reject(error);
+		}
+		else started = Promise.resolve().then(action);
+		const task = started.finally(() => pending.delete(task));
 		pending.add(task);
 		return task;
 	}
@@ -6578,8 +6643,8 @@ async function activate() {
 		if (await session.findOrchestrator()) await session.create("orchestrator", {});
 		await project.sync();
 		restoreShell = await shell.start();
-		stops.push(await chat.start(controller.signal));
-		await bot.start(controller.signal);
+		stops.push(await chat.start(signal));
+		await bot.start(signal);
 		stops.push(() => bot.stop());
 		await worker$1.recover();
 		await triggerRouting.reconcileClosed();
@@ -6624,7 +6689,7 @@ async function activate() {
 		}, () => track(async () => {
 			const configured = (await setting.load()).collectIntervalSeconds;
 			let synced = false;
-			const failures = (await git.harvestDue(configured, controller.signal, { beforeHarvest: async () => {
+			const failures = (await git.harvestDue(configured, signal, { beforeHarvest: async () => {
 				if (synced) return;
 				synced = true;
 				await project.sync();
@@ -6635,7 +6700,7 @@ async function activate() {
 			id: "supermesh:git:flush",
 			cron: "*/10 * * * * *"
 		}, () => track(async () => {
-			const failures = (await git.flushAll(controller.signal)).filter((result) => !result.ok);
+			const failures = (await git.flushAll(signal)).filter((result) => !result.ok);
 			if (failures.length) throw new Error(failures.map((result) => result.reason ?? "channel_operation_failed").join(", "));
 		})));
 		unregister.push(scheduler.use({
@@ -6644,7 +6709,7 @@ async function activate() {
 		}, () => track(async () => {
 			await chat.tickPassiveAll();
 			await syncRunningFeishuProgressCards().catch(() => void 0);
-			const flushed = [...await chat.flushAll(controller.signal), ...await bot.flushAll(controller.signal)];
+			const flushed = [...await chat.flushAll(signal), ...await bot.flushAll(signal)];
 			const seen = /* @__PURE__ */ new Set();
 			for (const outcome of flushed) {
 				const key = `${outcome.channelId}:${outcome.id}`;
@@ -6678,7 +6743,7 @@ const inject = [
 	"sessions",
 	"credentials",
 	"connection",
-	"connection.authentication",
+	"connection:authentication",
 	"webServer",
 	"workingDirectory",
 	"worktrees",
@@ -6700,6 +6765,7 @@ async function apply(ctx) {
 	ctx.inject(["dsBotPlugins", "llm"], registerDsBot);
 	await ctx.effect(async function* () {
 		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
+		yield auxiliary.install(ctx);
 		yield await skill.install(ctx);
 		for (const agent of existing) if (ctx.agents.get(agent.id) === agent) await restoreAgentRuntime(ctx, agent, { restore: true });
 		yield await runtime.start();

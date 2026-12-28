@@ -78914,6 +78914,30 @@ function TicketHeader({ ticketId, ticket, pr, sessionId, badges, children, actio
 		]
 	});
 }
+// src/client/pages/result/components/code-preview.tsx
+function CodePreview({ code, path, wrap = true, className, fallbackClassName }) {
+	const { renderFactorySlot } = (0, react.useContext)(PluginContext);
+	const currentKey = `${path ?? ""}\0${code}`;
+	const [failedKey, setFailedKey] = (0, react.useState)(null);
+	const failed = failedKey === currentKey;
+	const handleLoadFailure = (0, react.useCallback)(() => {
+		setFailedKey(currentKey);
+	}, [currentKey]);
+	const fallback = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
+		className: fallbackClassName ?? "m-0 max-h-96 overflow-auto p-3.5 font-mono text-xs leading-5 text-(--dsw-alias-label-primary)",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: code })
+	});
+	if (failed || !renderFactorySlot) return fallback;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		className: className ?? "flex max-h-96 min-h-0 flex-col overflow-hidden",
+		children: renderFactorySlot("code.viewer", {
+			code,
+			path,
+			wrap,
+			onLoadFailure: handleLoadFailure
+		}, { fallback })
+	});
+}
 // src/client/pages/ticket/detail/components/section.tsx
 function Section(t0) {
 	const $ = (0, import_dist.c)(7);
@@ -78962,6 +78986,42 @@ const ARTIFACT_LABELS = {
 	url: null
 };
 const VIDEO_FILE_RE = /\.(?:mp4|webm|mov|m4v)(?:[?#].*)?$/i;
+const CODE_FILE_RE = /\.(?:diff|patch|json|yaml|yml|ts|tsx|js|jsx|mjs|cjs|py|go|rs|sql|sh|bash|zsh|css|scss|less|html|htm|xml|svg|csv|tsv|toml|ini|env|conf|cfg|log|mmd|c|cc|cpp|h|hpp|java|kt|rb|php|swift|vue|svelte|graphql|gql|prisma)$/i;
+const DOT_ENV_FILE_RE = /(?:^|[/\\])\.env(?:\.[^/?#\\]+)?$/i;
+const CODE_MIME_TYPES = /* @__PURE__ */ new Set([
+	"text/csv",
+	"text/tab-separated-values",
+	"text/css",
+	"text/html",
+	"text/xml",
+	"text/javascript",
+	"text/typescript",
+	"text/yaml",
+	"text/x-yaml",
+	"text/x-diff",
+	"text/x-patch",
+	"text/x-python",
+	"text/x-shellscript",
+	"text/x-sh",
+	"text/x-sql",
+	"application/json",
+	"application/xml",
+	"application/yaml",
+	"application/x-yaml",
+	"application/toml",
+	"application/javascript",
+	"application/typescript",
+	"application/sql",
+	"application/x-sh"
+]);
+function isCodePreviewArtifact(artifact) {
+	if (String(artifact.kind) === "code" || artifact.kind === "html") return true;
+	const fileName = (artifact.fileName ?? "").trim().replace(/[?#].*$/, "");
+	if (fileName && (CODE_FILE_RE.test(fileName) || DOT_ENV_FILE_RE.test(fileName))) return true;
+	const mimeType = artifact.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+	if (!mimeType || mimeType === "text/markdown" || mimeType === "text/x-markdown") return false;
+	return CODE_MIME_TYPES.has(mimeType) || mimeType.endsWith("+json") || mimeType.endsWith("+xml");
+}
 function isVideoArtifact(artifact) {
 	if (artifact.kind === "video") return true;
 	if (artifact.mimeType?.toLowerCase().startsWith("video/")) return true;
@@ -79725,9 +79785,12 @@ function MermaidVisualCard(t0) {
 				loading: "lazy",
 				className: "block max-h-104 w-full object-contain"
 			})
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
-			className: "m-0 max-h-96 overflow-auto bg-(--dsw-alias-bg-layer-2)/30 p-3.5 font-mono text-xs leading-5 text-(--dsw-alias-label-primary)",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("code", { children: visual.diagram })
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodePreview, {
+			code: visual.diagram,
+			path: "diagram.mmd",
+			wrap: true,
+			className: "flex max-h-96 min-h-0 flex-col overflow-hidden bg-(--dsw-alias-bg-layer-2)/30",
+			fallbackClassName: "m-0 max-h-96 overflow-auto bg-(--dsw-alias-bg-layer-2)/30 p-3.5 font-mono text-xs leading-5 text-(--dsw-alias-label-primary)"
 		});
 		$[32] = onZoom;
 		$[33] = renderedUrl;
@@ -79768,7 +79831,7 @@ function _temp$30(current) {
 	return !current;
 }
 function ArtifactCard(t0) {
-	const $ = (0, import_dist.c)(51);
+	const $ = (0, import_dist.c)(50);
 	const { artifact, markdownLabels } = t0;
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = (0, react.useState)(false);
@@ -79925,26 +79988,28 @@ function ArtifactCard(t0) {
 		$[40] = t12;
 	} else t12 = $[40];
 	let t13;
-	if ($[41] !== artifact.fileName || $[42] !== artifact.mimeType || $[43] !== expanded || $[44] !== markdownLabels || $[45] !== previewText) {
-		t13 = expanded && previewText && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+	if ($[41] !== artifact || $[42] !== expanded || $[43] !== markdownLabels || $[44] !== previewText) {
+		t13 = expanded && previewText && (isCodePreviewArtifact(artifact) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodePreview, {
+			code: previewText,
+			path: artifact.fileName,
+			wrap: true,
+			className: "flex max-h-120 min-h-0 flex-col overflow-hidden rounded-lg bg-(--dsw-alias-card-fill)",
+			fallbackClassName: "m-0 max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 font-mono text-xs leading-5 whitespace-pre-wrap text-(--dsw-alias-label-primary)"
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 			className: "max-h-120 overflow-auto rounded-lg bg-(--dsw-alias-card-fill) p-3 text-[13px] leading-6 text-(--dsw-alias-label-primary) [overflow-wrap:anywhere]",
-			children: artifact.mimeType?.startsWith("text/csv") || artifact.fileName?.toLowerCase().endsWith(".csv") ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
-				className: "m-0 font-mono text-xs leading-5 whitespace-pre-wrap",
-				children: previewText
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.MarkdownText, {
 				text: previewText,
 				labels: markdownLabels
 			})
-		});
-		$[41] = artifact.fileName;
-		$[42] = artifact.mimeType;
-		$[43] = expanded;
-		$[44] = markdownLabels;
-		$[45] = previewText;
-		$[46] = t13;
-	} else t13 = $[46];
+		}));
+		$[41] = artifact;
+		$[42] = expanded;
+		$[43] = markdownLabels;
+		$[44] = previewText;
+		$[45] = t13;
+	} else t13 = $[45];
 	let t14;
-	if ($[47] !== t11 || $[48] !== t12 || $[49] !== t13) {
+	if ($[46] !== t11 || $[47] !== t12 || $[48] !== t13) {
 		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 			className: "flex min-w-0 flex-col gap-3 py-3 first:pt-0 last:pb-0",
 			children: [
@@ -79953,11 +80018,11 @@ function ArtifactCard(t0) {
 				t13
 			]
 		});
-		$[47] = t11;
-		$[48] = t12;
-		$[49] = t13;
-		$[50] = t14;
-	} else t14 = $[50];
+		$[46] = t11;
+		$[47] = t12;
+		$[48] = t13;
+		$[49] = t14;
+	} else t14 = $[49];
 	return t14;
 }
 function _temp2$22(current) {
@@ -97686,7 +97751,7 @@ const inject = [
 	"uiConversation",
 	"configForms",
 	"remote",
-	"remote.agentPresets"
+	"remote:agentPresets"
 ];
 function apply(ctx) {
 	ctx.effect(() => ctx.locale.register(NS, dicts), `${NS}: dictionaries`);
@@ -97726,7 +97791,8 @@ function apply(ctx) {
 				ctx,
 				t: props.t,
 				useStore: props.useStore,
-				actions: props.actions
+				actions: props.actions,
+				renderFactorySlot: props.renderFactorySlot
 			},
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TicketSessionsProvider, {
 				useSessions: props.useSessions,

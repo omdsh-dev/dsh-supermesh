@@ -1,4 +1,5 @@
 import type { PropsStore } from '@deepseek-ai/dsh-client-store'
+import type { RenderFactorySlot } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { T } from '@/client/locale'
 import type { store } from '@/client/store'
 import type { ClientContext } from '@/client/types/context'
@@ -11,6 +12,7 @@ export type AppStoreState = Parameters<Parameters<AppStore['useStore']>[0]>[0]
 export interface PluginContextValue extends Partial<AppStore> {
   ctx: ClientContext
   t: T
+  renderFactorySlot?: RenderFactorySlot
 }
 
 export const PluginContext = createContext<PluginContextValue>({

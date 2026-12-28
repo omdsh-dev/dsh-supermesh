@@ -44,7 +44,7 @@
     "src/main.css"
   ],
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.4.0"
+    "dsh": ">=0.4.0-rc.1 <0.5.0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -98,7 +98,7 @@
     "prepare": "Set up git hooks and skills"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <0.4.0"
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1 <0.5.0"
   },
   "dependencies": {
     "@deepseek-ai/dsh-http-proxy": "catalog:dsh",
@@ -131,10 +131,12 @@
     "@deepseek-ai/dsh-agent-preset-registry": "catalog:dsh",
     "@deepseek-ai/dsh-api-gateway": "catalog:dsh",
     "@deepseek-ai/dsh-api-session-controller": "catalog:dsh",
+    "@deepseek-ai/dsh-auxiliary-model": "catalog:dsh",
     "@deepseek-ai/dsh-client-connection": "catalog:dsh",
     "@deepseek-ai/dsh-client-locale": "catalog:dsh",
     "@deepseek-ai/dsh-client-store": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-chat": "catalog:dsh",
+    "@deepseek-ai/dsh-client-ui-code-viewer": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-conversation": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-layout": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-primitives": "catalog:dsh",
@@ -148,6 +150,7 @@
     "@deepseek-ai/dsh-experimental-forge-session": "catalog:dsh",
     "@deepseek-ai/dsh-host-webserver": "catalog:dsh",
     "@deepseek-ai/dsh-llm": "catalog:dsh",
+    "@deepseek-ai/dsh-progress-updates": "catalog:dsh",
     "@deepseek-ai/dsh-session": "catalog:dsh",
     "@deepseek-ai/dsh-session-data": "catalog:dsh",
     "@deepseek-ai/dsh-session-persistence": "catalog:dsh",

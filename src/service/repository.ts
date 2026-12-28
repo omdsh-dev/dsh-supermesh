@@ -21,6 +21,7 @@ import { server } from '@/server'
 import { worktree } from '@/service/worktree'
 import { parseCloneRemote, tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
+import { workspaceDirectory } from '@/utils/workspace'
 
 const ensuringDefaultWorkspace = new Map<string, Promise<RepositoryRow>>()
 
@@ -76,7 +77,10 @@ async function registerWorkspaceIfAvailable(directory: string, title: string): P
     const registry = ctx.workspaceRegistry
     if (!registry)
       return null
-    const existing = registry.list().find(item => samePath(item.path, directory))
+    const existing = registry.list().find((item) => {
+      const itemDir = workspaceDirectory(registry, item)
+      return itemDir !== undefined && samePath(itemDir, directory)
+    })
     if (existing)
       return existing.id
     const created = await registry.create(directory, title)

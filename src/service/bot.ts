@@ -71,6 +71,7 @@ import { mainAgent } from '@/service/main-agent'
 import { storage } from '@/storage'
 import { formatChannelName, isOpaqueIdentifier, isSyntheticChatTitle, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 import { defineService } from '@/utils/service'
+import { workspaceDirectory } from '@/utils/workspace'
 
 interface MeshBotState {
   configured: boolean
@@ -260,7 +261,10 @@ function validateMeshBotName(raw: unknown): string {
 
 function listWorkspaceDirectories(): string[] {
   try {
-    return getServerContext<Context>(server).workspaceRegistry.list().map(item => item.path)
+    const registry = getServerContext<Context>(server).workspaceRegistry
+    return registry.list()
+      .map(item => workspaceDirectory(registry, item))
+      .filter((dir): dir is string => dir !== undefined)
   }
   catch {
     return []

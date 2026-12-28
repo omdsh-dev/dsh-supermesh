@@ -4,7 +4,7 @@ import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, S
 import type {} from '@deepseek-ai/dsh-tools'
 import type { GitProvider } from '@/channel/git'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, rename, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
@@ -19,7 +19,6 @@ import { defineService } from '@/utils/service'
 
 const directory = join(DSH_PLUGIN_HOME, 'role-cli')
 const bin = join(directory, 'bin')
-const pctBin = join(directory, 'pct-bin')
 const gitconfig = join(directory, 'gitconfig')
 const tokens = [
   'GH_TOKEN',
@@ -55,6 +54,7 @@ const ROLE_MARKER = 'DSH_SUPERMESH_ROLE'
 const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.'
 const ROLE_ENV_REJECT = 'Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.'
 const SHELL_TOOL_NAMES = new Set(['pwsh', 'bash', 'run_code'])
+const RUN_CODE_SPAWN = /\b(?:node:)?child_process\b|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|execa)\s*\(/
 const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i
 const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i
 const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i
@@ -106,8 +106,12 @@ export const shell = defineService({
         }
         if (host)
           return 'Supermesh 机器人身份只在本机 Shell 可用。'
-        if (name === 'run_code')
+        if (name === 'run_code') {
+          const code = args && typeof args === 'object' && 'code' in args && typeof args.code === 'string' ? args.code : undefined
+          if (code && spawnsRoleCliInRunCode(code))
+            return '角色会话的 run_code 中禁止直接通过子进程调用 git / gh / glab（PTC 隔离环境会清空环境变量导致绕过机器人身份）；请改用 tools.bash / tools.pwsh 执行。'
           return
+        }
         const command = args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' ? args.command : undefined
         if (command === undefined)
           return '缺少 Shell 命令。'
@@ -185,10 +189,10 @@ export const shell = defineService({
   },
 })
 
-function roleEnvironment(role: NonNullable<ReturnType<typeof session.roleOf>>, currentPath = basePath, includePctBin = false): Record<string, string> {
+function roleEnvironment(role: NonNullable<ReturnType<typeof session.roleOf>>, currentPath = basePath): Record<string, string> {
   return {
     [ROLE_MARKER]: role,
-    PATH: rolePath(currentPath, includePctBin),
+    PATH: rolePath(currentPath),
     GIT_CONFIG_GLOBAL: gitconfig,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_ASKPASS: '',
@@ -197,10 +201,9 @@ function roleEnvironment(role: NonNullable<ReturnType<typeof session.roleOf>>, c
   }
 }
 
-function rolePath(currentPath: string, includePctBin = false): string {
-  const prefixes = includePctBin ? [pctBin, bin] : [bin]
-  const generated = new Set(prefixes.map(path => resolve(path).toLowerCase()))
-  return [...prefixes, ...currentPath.split(delimiter).filter(path => path && !generated.has(resolve(path).toLowerCase()))].join(delimiter)
+function rolePath(currentPath: string): string {
+  const generated = resolve(bin).toLowerCase()
+  return [bin, ...currentPath.split(delimiter).filter(path => path && resolve(path).toLowerCase() !== generated)].join(delimiter)
 }
 
 function patchSubprocess(active: AsyncLocalStorage<ActiveRole>): (() => void) | undefined {
@@ -251,7 +254,7 @@ function patchSubprocess(active: AsyncLocalStorage<ActiveRole>): (() => void) | 
 function applyRoleSpawnEnvironment(spec: SubprocessSpawnSpec, current: ActiveRole): SubprocessSpawnSpec {
   const env = spec.env ?? {}
   const currentPath = readEnvironment(env, 'PATH') ?? basePath
-  const overrides: NodeJS.ProcessEnv = { ...roleEnvironment(current.role, currentPath, current.tool === 'run_code') }
+  const overrides: NodeJS.ProcessEnv = { ...roleEnvironment(current.role, currentPath) }
   for (const key of tokens)
     overrides[key] = undefined
   for (const key of cleared)
@@ -264,7 +267,7 @@ function applyRoleTerminalEnvironment(spec: SubprocessTerminalSpawnSpec, current
   const currentPath = readEnvironment(env, 'PATH') ?? basePath
   return {
     ...spec,
-    env: mergeEnvironment(env, roleEnvironment(current.role, currentPath, current.tool === 'run_code')) as Record<string, string>,
+    env: mergeEnvironment(env, roleEnvironment(current.role, currentPath)) as Record<string, string>,
   }
 }
 
@@ -314,6 +317,13 @@ function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash', role: N
       return Reflect.get(target, property)
     },
   })
+}
+
+function spawnsRoleCliInRunCode(code: string): boolean {
+  if (!RUN_CODE_SPAWN.test(code))
+    return false
+  const cliPattern = new RegExp(`(?:^|[\\s'"\`(/\\\\;|&])(?:git|(?:${cliNamesPattern()})(?:-default)?)(?:\\.exe|\\.cmd)?(?=$|[\\s'"\`),;|&])`, 'i')
+  return cliPattern.test(code)
 }
 
 function writesAuthentication(command: string): boolean {
@@ -420,40 +430,9 @@ async function refresh(): Promise<void> {
     const site = provider.normalizeSite(connection.host ?? provider.defaultHost)
     return { provider, connection, view, site, host: new URL(site).host }
   }))
-  await Promise.all([bin, pctBin, ...providers.map(provider => join(directory, provider.cliName))].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
+  await Promise.all([bin, ...providers.map(provider => join(directory, provider.cliName))].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
   const shellPath = shellPathOf(basePath)
   const cmd = (value: string) => value.replaceAll('%', '%%')
-  const nativeGit = await nativeCli('git')
-  if (process.platform === 'win32') {
-    await rm(join(pctBin, 'git'), { force: true })
-    await own(join(pctBin, 'git.cmd'), [
-      '@echo off',
-      'setlocal',
-      ...[...tokens, ...cleared].map(key => `set "${key}="`),
-      `set "${ROLE_MARKER}=worker"`,
-      `set "GIT_CONFIG_GLOBAL=${cmd(gitconfig)}"`,
-      'set "GIT_CONFIG_NOSYSTEM=1"',
-      'set "GIT_ASKPASS="',
-      'set "GIT_TERMINAL_PROMPT=0"',
-      nativeGit ? `"${cmd(nativeGit)}" %*` : 'echo git is not installed 1>&2 & exit /b 127',
-      'exit /b %errorlevel%',
-      '',
-    ].join('\r\n'), 0o700)
-  }
-  else {
-    await rm(join(pctBin, 'git.cmd'), { force: true })
-    await own(join(pctBin, 'git'), [
-      '#!/bin/sh',
-      ...[...tokens, ...cleared].map(key => `unset ${key}`),
-      `export ${ROLE_MARKER}=worker`,
-      `export GIT_CONFIG_GLOBAL=${quote(gitconfig)}`,
-      'export GIT_CONFIG_NOSYSTEM=1',
-      'export GIT_ASKPASS=',
-      'export GIT_TERMINAL_PROMPT=0',
-      nativeGit ? `exec ${quote(nativeGit)} "$@"` : 'echo git is not installed >&2; exit 127',
-      '',
-    ].join('\n'), 0o700)
-  }
   providerReady = Object.fromEntries(entries.map(entry => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]))
   roleProviderEnvironment = {}
   for (const { provider, host } of entries) {
@@ -625,20 +604,13 @@ function quote(value: string): string {
 }
 
 function wrapperRoleGuardSh(): string[] {
-  const candidates = [...new Set([pctBin.replaceAll('\\', '/'), shellPathOf(pctBin)])]
-  const patterns = candidates.map(value => `*"${value.replaceAll('"', '\\"')}"*`).join('|')
   return [
-    'supermesh_role_path=',
-    `case "$PATH" in ${patterns}) supermesh_role_path=1 ;; esac`,
-    `if [ -z "$${ROLE_MARKER}" ] && [ -z "$supermesh_role_path" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`,
+    `if [ -z "$${ROLE_MARKER}" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`,
   ]
 }
 
 function wrapperRoleGuardCmd(): string[] {
-  const value = pctBin.replaceAll('%', '%%')
   return [
-    'set "SM_ROLE_PATH="',
-    `if /I not "%PATH:${value}=%"=="%PATH%" set "SM_ROLE_PATH=1"`,
-    `if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`,
+    `if not defined ${ROLE_MARKER} goto missing`,
   ]
 }

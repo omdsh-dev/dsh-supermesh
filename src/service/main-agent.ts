@@ -13,11 +13,13 @@ import type {
 } from '@/service/main-agent.types'
 import type { RoleModel } from '@/service/role-model.types'
 import { randomBytes } from 'node:crypto'
+import { AuxiliaryModelError } from '@deepseek-ai/dsh-auxiliary-model'
 import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { getServerContext } from 'dsh-h3/utils'
 import { db } from '@/database'
 import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { server } from '@/server'
+import { auxiliary } from '@/service/auxiliary'
 import { roleModel } from '@/service/role-model'
 import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
@@ -306,33 +308,41 @@ export const mainAgent = defineService({
       }
     }
 
+    let route: { provider: string, model: string }
+    let configure: ConfigureCall
     const pickedModel = await roleModel.resolveEffective('observer').catch(() => null)
-    const defaultModelSvc = ctx.get('agentDefaultModel') as Context['agentDefaultModel'] | undefined
-    const fallbackSel = defaultModelSvc?.currentSelection()
-    const route = pickedModel?.provider && pickedModel.model
-      ? { provider: pickedModel.provider, model: pickedModel.model, effort: pickedModel.reasoningEffort }
-      : fallbackSel?.provider && fallbackSel.model
-        ? { provider: fallbackSel.provider, model: fallbackSel.model }
-        : null
-
-    if (!route) {
-      return {
-        mainAgentId: defaultRow.id,
-        source: 'fallback',
-        reason: '未配置分类模型，回退默认主代理',
+    if (pickedModel?.provider && pickedModel.model) {
+      route = { provider: pickedModel.provider, model: pickedModel.model }
+      const desiredEffort = pickedModel.reasoningEffort
+      configure = (controls, modelInfo) => {
+        const efforts = modelInfo.reasoning?.efforts
+        const explicit = desiredEffort ? ReasoningEffortId(desiredEffort) : undefined
+        const selectedEffort = explicit && efforts?.some(item => item.id === explicit)
+          ? explicit
+          : efforts?.[0]?.id
+        return {
+          ...controls,
+          ...(selectedEffort === undefined ? {} : { reasoningEffort: selectedEffort }),
+          maxTokens: CLASSIFIER_MAX_TOKENS,
+        }
       }
     }
-
-    const configure: ConfigureCall = (controls, modelInfo) => {
-      const efforts = modelInfo.reasoning?.efforts
-      const explicit = route.effort ? ReasoningEffortId(route.effort) : undefined
-      const selectedEffort = explicit && efforts?.some(item => item.id === explicit)
-        ? explicit
-        : efforts?.[0]?.id
-      return {
-        ...controls,
-        ...(selectedEffort === undefined ? {} : { reasoningEffort: selectedEffort }),
-        maxTokens: CLASSIFIER_MAX_TOKENS,
+    else {
+      try {
+        const selection = await auxiliary.resolve('supermesh-git-classifier', input.signal)
+        route = selection.route
+        configure = (controls, modelInfo) => ({
+          ...selection.configure(controls, modelInfo),
+          maxTokens: CLASSIFIER_MAX_TOKENS,
+        })
+      }
+      catch (error) {
+        const unavailable = error instanceof AuxiliaryModelError && error.code === 'AUXILIARY_MODEL_UNAVAILABLE'
+        return {
+          mainAgentId: defaultRow.id,
+          source: 'fallback',
+          reason: unavailable ? '未配置分类模型，回退默认主代理' : '分类模型解析失败，回退默认主代理',
+        }
       }
     }
 

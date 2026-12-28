@@ -1,0 +1,21 @@
+{
+  "label": "before",
+  "commit": "9b4e5960af807245b7d8aa8c6ff1a68cb5451d86",
+  "dshHost": "0.3.0-rc.4",
+  "ticket": "T-UI-161",
+  "title": "DeepSeek Harness",
+  "viewport": {
+    "width": 1440,
+    "height": 1200
+  },
+  "locale": "zh-CN",
+  "colorScheme": "light",
+  "state": "artifact expanded inline; attachments tab for Mermaid source",
+  "pageErrors": [],
+  "screenshots": {
+    "artifact-json.png": "9133a95237f1f33e55e93c4156615797108d07d0fbbdb4804c0bb225063c18be",
+    "mermaid-source.png": "09e3d9e0d67b9ef05b47255e9ed8ee58f0380c577be63f563ee12ca86a4da9ba"
+  },
+  "artifactHasCodeViewerLineNumbers": false,
+  "mermaidTextSample": "Mermaid\n辅助模型与派单链路\n复制源码\nflowchart LR\n  A[聊天消息 / Git 触发] --> B{路由分类}\n  B -->|管理员指令| C[主编排]\n  B -->|群聊旁听| D[辅助模型过滤]\n  C --> E[项目编排派单]\n  E --> F[Worker 独立 worktree]\nMermaid 源码视图"
+}

@@ -688,9 +688,18 @@ export const reenableWithForge: BrowserCommand<[], void> = async (context) => {
   const mesh = /Supermesh/iu
   const forge = /变更请求与工作树|Change requests & worktrees/iu
   const button = page.getByRole('button', { name: 'Supermesh', exact: true })
+  const list = page.locator('[data-plugin-scroll-list]')
+  await list.locator('[data-mine-group]').first().waitFor({ state: 'visible' })
   for (const [name, checked] of [[mesh, false], [forge, true], [mesh, true]] as const) {
-    await page.getByRole('switch', { name, checked: !checked }).click()
-    await page.getByRole('switch', { name, checked, disabled: false }).waitFor()
+    const entry = list.getByRole('button', { name })
+    if (!await entry.isVisible()) {
+      for (const expand of await list.locator('button[aria-expanded="false"]').all())
+        await expand.click()
+    }
+    await entry.click()
+    const toggle = new RegExp(`^(?:启用\\s+|Enable\\s+)(?:${name.source})`, 'iu')
+    await page.getByRole('switch', { name: toggle, checked: !checked }).click()
+    await page.getByRole('switch', { name: toggle, checked, disabled: false }).waitFor()
     if (name === mesh)
       await button.waitFor({ state: checked ? 'visible' : 'hidden' })
     if (await page.getByText(/entries did not activate|missed the module table/u).count())

@@ -9,12 +9,14 @@ import type {
 } from '@/channel/chat/types'
 import type { RoleModel } from '@/service/role-model.types'
 import type { ChatChannelId, ChatObserverBudgetSnapshot } from '@/types/chat'
+import { AuxiliaryModelError } from '@deepseek-ai/dsh-auxiliary-model'
 import { LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { getServerContext } from 'dsh-h3/utils'
 import { now } from '@/channel/_shared/primitives'
 import { formatAttachmentLines } from '@/channel/chat/media'
 import { db } from '@/database'
 import { server } from '@/server'
+import { auxiliary } from '@/service/auxiliary'
 import { roleModel } from '@/service/role-model'
 import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
@@ -315,41 +317,57 @@ export function formatObserverProposalCard(
 
 export type ObserverModelResolver = () => Promise<RoleModel | null | undefined> | RoleModel | null | undefined
 
-async function resolveObserverRoute(
-  ctx: Context,
-  resolveModel?: ObserverModelResolver,
-): Promise<{ provider: string, model: string, explicitObserverEffort?: string }> {
-  if (resolveModel) {
-    const selected = await resolveModel()
-    if (selected?.provider && selected.model) {
-      return {
-        provider: selected.provider,
-        model: selected.model,
-        ...(selected.reasoningEffort ? { explicitObserverEffort: selected.reasoningEffort } : {}),
-      }
-    }
-  }
-  else {
-    const resolved = await roleModel.resolveEffective('observer').catch(() => null)
-    if (resolved?.provider && resolved.model) {
-      return {
-        provider: resolved.provider,
-        model: resolved.model,
-        ...(resolved.reasoningEffort ? { explicitObserverEffort: resolved.reasoningEffort } : {}),
-      }
-    }
-  }
+interface ResolvedObserverCall {
+  route: { provider: string, model: string }
+  configure: ConfigureCall
+}
 
-  const defaultModelSvc = ctx.get('agentDefaultModel') as Context['agentDefaultModel'] | undefined
-  const defaultSel = defaultModelSvc?.currentSelection()
-  if (defaultSel?.provider && defaultSel.model) {
+function explicitObserverConfigure(desiredEffort?: string): ConfigureCall {
+  return (controls, modelInfo) => {
+    const efforts = modelInfo.reasoning?.efforts
+    const explicitEffort = desiredEffort
+      ? ReasoningEffortId(desiredEffort)
+      : undefined
+    const selectedEffort = explicitEffort && efforts?.some(item => item.id === explicitEffort)
+      ? explicitEffort
+      : efforts?.[0]?.id
     return {
-      provider: defaultSel.provider,
-      model: defaultSel.model,
+      ...controls,
+      ...(selectedEffort === undefined ? {} : { reasoningEffort: selectedEffort }),
+      maxTokens: OBSERVER_MAX_TOKENS,
+    }
+  }
+}
+
+async function resolveObserverRoute(
+  resolveModel?: ObserverModelResolver,
+  signal?: AbortSignal,
+): Promise<ResolvedObserverCall> {
+  const selected = resolveModel
+    ? await resolveModel()
+    : await roleModel.resolveEffective('observer').catch(() => null)
+  if (selected?.provider && selected.model) {
+    return {
+      route: { provider: selected.provider, model: selected.model },
+      configure: explicitObserverConfigure(selected.reasoningEffort),
     }
   }
 
-  throw new Error('observer_model_unconfigured')
+  try {
+    const selection = await auxiliary.resolve('supermesh-observer', signal)
+    return {
+      route: selection.route,
+      configure: (controls, modelInfo) => ({
+        ...selection.configure(controls, modelInfo),
+        maxTokens: OBSERVER_MAX_TOKENS,
+      }),
+    }
+  }
+  catch (error) {
+    if (error instanceof AuxiliaryModelError && error.code === 'AUXILIARY_MODEL_UNAVAILABLE')
+      throw new Error('observer_model_unconfigured')
+    throw error
+  }
 }
 
 export function createDshLlmObserverEvaluator(resolveModel?: ObserverModelResolver): ChatObserverEvaluator {
@@ -359,24 +377,10 @@ export function createDshLlmObserverEvaluator(resolveModel?: ObserverModelResolv
     if (!llm)
       throw new Error('llm_unavailable')
 
-    const route = await resolveObserverRoute(ctx, resolveModel)
-    const configure: ConfigureCall = (controls, modelInfo) => {
-      const efforts = modelInfo.reasoning?.efforts
-      const explicitEffort = route.explicitObserverEffort
-        ? ReasoningEffortId(route.explicitObserverEffort)
-        : undefined
-      const selectedEffort = explicitEffort && efforts?.some(item => item.id === explicitEffort)
-        ? explicitEffort
-        : efforts?.[0]?.id
-      return {
-        ...controls,
-        ...(selectedEffort === undefined ? {} : { reasoningEffort: selectedEffort }),
-        maxTokens: OBSERVER_MAX_TOKENS,
-      }
-    }
+    const { route, configure } = await resolveObserverRoute(resolveModel, signal)
 
     const prepared = await llm.prepareCall(
-      { provider: route.provider, model: route.model },
+      route,
       signal,
       configure,
     )

@@ -29,6 +29,7 @@ import { parseRefIndices } from "@tencent-connect/qqbot-nodejs/protocol";
 import { startQrConnect } from "@tencent-connect/qqbot-connector";
 import { toString } from "qrcode";
 import { ApiError as ApiError$1, MediaDownloader, MediaType, MemoryStorage, MessageItemType, MessageType, NoContextError, WeChatBot, createLogger } from "@wechatbot/wechatbot";
+import { AuxiliaryModel, AuxiliaryModelError } from "@deepseek-ai/dsh-auxiliary-model";
 import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
 import { StringDecoder } from "node:string_decoder";
 import { fetch as fetch$1 } from "undici";
@@ -4519,7 +4520,7 @@ var Ticket = class Ticket extends Model {
 		}).where("id", "=", id).execute();
 	}
 	async finish(id, status, endedAt, updatedAt, reason) {
-		await this.db.transaction().execute(async (trx) => {
+		const run = async (trx) => {
 			await trx.updateTable("ticket").set({
 				status,
 				endedAt,
@@ -4536,7 +4537,8 @@ var Ticket = class Ticket extends Model {
 				doneAt: endedAt
 			}).where("ticketId", "=", id).where("kind", "=", "ask").where("status", "=", "pending").execute();
 			await new TriggerRoute(trx).releaseTicket(id, status, endedAt);
-		});
+		};
+		await (this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run));
 	}
 	async listByPullRequest(projectId, prUrl) {
 		return this.db.selectFrom("ticket").selectAll().where("ticket.projectId", "=", projectId).where((eb) => eb.or([eb.exists(eb.selectFrom("ticket_repository").select("ticket_repository.ticketId").whereRef("ticket_repository.ticketId", "=", "ticket.id").where("ticket_repository.prUrl", "=", prUrl)), eb.exists(eb.selectFrom("ticket_thread").innerJoin("thread", "thread.id", "ticket_thread.threadId").select("ticket_thread.threadId").whereRef("ticket_thread.ticketId", "=", "ticket.id").where("ticket_thread.ownsPullRequest", "=", 1).where("thread.kind", "=", "pull").where("thread.url", "=", prUrl))])).execute();
@@ -4560,7 +4562,7 @@ var Ticket = class Ticket extends Model {
 		const repoPr = await this.db.selectFrom("ticket_repository").select("repositoryId").where("ticketId", "=", id).where("prUrl", "is not", null).where("prUrl", "!=", "").executeTakeFirst();
 		return Boolean(repoPr) || (await this.ownPullThreads(ticket)).length > 0;
 	}
-	async claimPullRequest(ticketId, threadId, prUrl, at) {
+	async claimPullRequest(ticketId, threadId, prUrl, at, options = {}) {
 		const claim = async (trx) => {
 			const ticket = await trx.selectFrom("ticket").selectAll().where("id", "=", ticketId).executeTakeFirst();
 			if (!ticket || CLOSED_STATUS$3.includes(ticket.status)) return {
@@ -4568,13 +4570,15 @@ var Ticket = class Ticket extends Model {
 				reason: "closed"
 			};
 			const owners = /* @__PURE__ */ new Set();
-			const byRepo = await trx.selectFrom("ticket_repository").innerJoin("ticket", "ticket.id", "ticket_repository.ticketId").select("ticket_repository.ticketId").where("ticket_repository.ticketId", "!=", ticketId).where("ticket_repository.prUrl", "=", prUrl).where("ticket.status", "!=", "cancelled").execute();
+			const byRepoQuery = trx.selectFrom("ticket_repository").innerJoin("ticket", "ticket.id", "ticket_repository.ticketId").select("ticket_repository.ticketId").where("ticket_repository.ticketId", "!=", ticketId).where("ticket_repository.prUrl", "=", prUrl);
+			const byRepo = await (options.allowEndedOwner === false ? byRepoQuery : byRepoQuery.where("ticket.status", "not in", [...CLOSED_STATUS$3])).execute();
 			for (const row of byRepo) owners.add(row.ticketId);
-			const links = await trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select([
+			const linksQuery = trx.selectFrom("ticket_thread").innerJoin("ticket", "ticket.id", "ticket_thread.ticketId").select([
 				"ticket_thread.ticketId",
 				"ticket_thread.ownsPullRequest",
 				"ticket_thread.createdAt"
-			]).where("ticket_thread.threadId", "=", threadId).where("ticket_thread.ticketId", "!=", ticketId).where("ticket.status", "!=", "cancelled").execute();
+			]).where("ticket_thread.threadId", "=", threadId).where("ticket_thread.ticketId", "!=", ticketId);
+			const links = await (options.allowEndedOwner === false ? linksQuery : linksQuery.where("ticket.status", "not in", [...CLOSED_STATUS$3])).execute();
 			for (const link of links) {
 				if (link.ownsPullRequest) {
 					owners.add(link.ticketId);
@@ -5906,7 +5910,7 @@ function createMigrator(db, database, migrations) {
 // src/database/index.ts
 const worker$1 = process.env.VITEST_POOL_ID ?? process.env.VITEST_WORKER_ID;
 const name = worker$1 ? `data.worker-${worker$1}.db` : "data.db";
-const file = worker$1 ? name : join(DSH_PLUGIN_HOME, name);
+const file = worker$1 ? process.env.SUPERMESH_TEST_DB_FILE ?? name : join(DSH_PLUGIN_HOME, name);
 if (!worker$1) {
 	mkdirSync(DSH_PLUGIN_HOME, { recursive: true });
 	const legacy = join(process.cwd(), name);
@@ -5943,6 +5947,7 @@ const db = Object.assign(connection, {
 });
 const { error } = await createMigrator(connection, database, migrations).migrateToLatest();
 if (error) throw error;
+if (worker$1 && process.env.SUPERMESH_TEST_DB_FILE) Reflect.set(globalThis, Symbol.for("supermesh.unit-database-close"), () => connection.destroy().catch(() => void 0));
 // src/channel/chat/capabilities.ts
 function isPrivateOnly(driver) {
 	return !driver.facets.group?.supported;
@@ -16007,6 +16012,62 @@ function createWechatDriver(options) {
 	};
 }
 const wechatDriver = createWechatDriver();
+// src/service/auxiliary.ts
+const slots = /* @__PURE__ */ new WeakMap();
+function readPrimaryModel(ctx) {
+	const selection = ctx.get("agentDefaultModel")?.currentSelection();
+	return selection?.provider && selection.model ? {
+		provider: selection.provider,
+		model: selection.model
+	} : void 0;
+}
+const auxiliary = defineService({
+	install(ctx) {
+		const bound = {
+			"supermesh-observer": AuxiliaryModel.bindSlot(ctx, {
+				id: "supermesh-observer",
+				label: {
+					en: "Chat observer",
+					zh: "群聊旁听过滤"
+				},
+				defaultModel: "auxiliary",
+				defaultEffort: "lowest"
+			}, "bundle"),
+			"supermesh-git-classifier": AuxiliaryModel.bindSlot(ctx, {
+				id: "supermesh-git-classifier",
+				label: {
+					en: "Git trigger classifier",
+					zh: "Git 触发器路由分类"
+				},
+				defaultModel: "auxiliary",
+				defaultEffort: "lowest"
+			}, "bundle")
+		};
+		slots.set(ctx, bound);
+		return () => {
+			if (slots.get(ctx) === bound) slots.delete(ctx);
+		};
+	},
+	async resolve(taskId, signal) {
+		signal?.throwIfAborted();
+		const ctx = getServerContext(server);
+		const primaryReader = async () => readPrimaryModel(ctx);
+		const slot = slots.get(ctx)?.[taskId];
+		if (slot) return slot.resolve(primaryReader, signal);
+		const primary = await primaryReader();
+		if (!primary) throw new AuxiliaryModelError("Select a primary model or set an auxiliary model.", "AUXILIARY_MODEL_UNAVAILABLE");
+		return {
+			route: primary,
+			configure(controls, info) {
+				const lowest = info.reasoning?.efforts?.[0];
+				return lowest ? {
+					...controls,
+					reasoningEffort: lowest.id
+				} : controls;
+			}
+		};
+	}
+});
 // src/service/model-catalog.ts
 const modelCatalog = defineService({ async list() {
 	const ctx = getServerContext(server);
@@ -16826,31 +16887,40 @@ const mainAgent = defineService({
 			source: "fallback",
 			reason: "LLM 服务不可用，回退默认主代理"
 		};
+		let route;
+		let configure;
 		const pickedModel = await roleModel.resolveEffective("observer").catch(() => null);
-		const fallbackSel = ctx.get("agentDefaultModel")?.currentSelection();
-		const route = pickedModel?.provider && pickedModel.model ? {
-			provider: pickedModel.provider,
-			model: pickedModel.model,
-			effort: pickedModel.reasoningEffort
-		} : fallbackSel?.provider && fallbackSel.model ? {
-			provider: fallbackSel.provider,
-			model: fallbackSel.model
-		} : null;
-		if (!route) return {
-			mainAgentId: defaultRow.id,
-			source: "fallback",
-			reason: "未配置分类模型，回退默认主代理"
-		};
-		const configure = (controls, modelInfo) => {
-			const efforts = modelInfo.reasoning?.efforts;
-			const explicit = route.effort ? ReasoningEffortId(route.effort) : void 0;
-			const selectedEffort = explicit && efforts?.some((item) => item.id === explicit) ? explicit : efforts?.[0]?.id;
-			return {
-				...controls,
-				...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
-				maxTokens: CLASSIFIER_MAX_TOKENS
+		if (pickedModel?.provider && pickedModel.model) {
+			route = {
+				provider: pickedModel.provider,
+				model: pickedModel.model
 			};
-		};
+			const desiredEffort = pickedModel.reasoningEffort;
+			configure = (controls, modelInfo) => {
+				const efforts = modelInfo.reasoning?.efforts;
+				const explicit = desiredEffort ? ReasoningEffortId(desiredEffort) : void 0;
+				const selectedEffort = explicit && efforts?.some((item) => item.id === explicit) ? explicit : efforts?.[0]?.id;
+				return {
+					...controls,
+					...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
+					maxTokens: CLASSIFIER_MAX_TOKENS
+				};
+			};
+		} else try {
+			const selection = await auxiliary.resolve("supermesh-git-classifier", input.signal);
+			route = selection.route;
+			configure = (controls, modelInfo) => ({
+				...selection.configure(controls, modelInfo),
+				maxTokens: CLASSIFIER_MAX_TOKENS
+			});
+		} catch (error) {
+			const unavailable = error instanceof AuxiliaryModelError && error.code === "AUXILIARY_MODEL_UNAVAILABLE";
+			return {
+				mainAgentId: defaultRow.id,
+				source: "fallback",
+				reason: unavailable ? "未配置分类模型，回退默认主代理" : "分类模型解析失败，回退默认主代理"
+			};
+		}
 		const system = [
 			"你是 Supermesh 的无状态业务主代理路由器。",
 			"根据候选主代理的职责说明与当前 Git 事件内容，选择最匹配的一位主代理负责该话题。",
@@ -20775,6 +20845,16 @@ async function readOriginFromConfig(configPath) {
 	}
 	return originUrl;
 }
+// src/utils/workspace.ts
+function workspaceDirectory(registry, workspace) {
+	if (!registry.environments.get(workspace.defaultEnvironmentId)) return void 0;
+	return registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+}
+async function isWorkspaceAvailable(registry, workspace) {
+	const env = registry.environments.get(workspace.defaultEnvironmentId);
+	if (!env) return false;
+	return (await registry.environments.unavailable(env.resources)).length === 0;
+}
 // src/service/repository.ts
 const ensuringDefaultWorkspace = /* @__PURE__ */ new Map();
 function validateDisplayName(value, fallback) {
@@ -20820,7 +20900,10 @@ async function registerWorkspaceIfAvailable(directory, title) {
 	try {
 		const registry = getServerContext(server).workspaceRegistry;
 		if (!registry) return null;
-		const existing = registry.list().find((item) => samePath$2(item.path, directory));
+		const existing = registry.list().find((item) => {
+			const itemDir = workspaceDirectory(registry, item);
+			return itemDir !== void 0 && samePath$2(itemDir, directory);
+		});
 		if (existing) return existing.id;
 		return (await registry.create(directory, title)).id;
 	} catch {
@@ -21269,9 +21352,10 @@ async function synchronize() {
 	const available = [];
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	for (const workspace of registry.list()) {
-		if (await workspace.status() !== "ok") continue;
-		if (isIgnoredWorkspacePath(workspace.path)) continue;
-		const facts = await repositoryFacts(workspace.path, gitlabHost);
+		if (!await isWorkspaceAvailable(registry, workspace)) continue;
+		const directory = workspaceDirectory(registry, workspace);
+		if (!directory || isIgnoredWorkspacePath(directory)) continue;
+		const facts = await repositoryFacts(directory, gitlabHost);
 		if (!facts || facts.isWorktree) continue;
 		available.push(workspace.id);
 		const existingRepo = await db.repository.findByWorkspace(workspace.id) ?? await db.repository.findByDirectory(facts.directory);
@@ -21307,7 +21391,11 @@ async function synchronize() {
 async function registerMeshWorkspaces(directories, registry, gitlabHost) {
 	const registered = registry.list();
 	for (const directory of directories) {
-		if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some((item) => samePath$1(item.path, directory))) continue;
+		const alreadyRegistered = registered.some((item) => {
+			const registeredDir = workspaceDirectory(registry, item);
+			return registeredDir !== void 0 && samePath$1(registeredDir, directory);
+		});
+		if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || alreadyRegistered) continue;
 		try {
 			const facts = await repositoryFacts(directory, gitlabHost);
 			if (facts && !facts.isWorktree && samePath$1(facts.directory, directory) && !stopped$3) await registry.create(facts.directory, basename(facts.directory));
@@ -22493,7 +22581,6 @@ async function resolveGitProviderForResource(value, host) {
 // src/service/shell.ts
 const directory = join(DSH_PLUGIN_HOME, "role-cli");
 const bin = join(directory, "bin");
-const pctBin = join(directory, "pct-bin");
 const gitconfig = join(directory, "gitconfig");
 const tokens = [
 	"GH_TOKEN",
@@ -22537,6 +22624,7 @@ const SHELL_TOOL_NAMES = /* @__PURE__ */ new Set([
 	"bash",
 	"run_code"
 ]);
+const RUN_CODE_SPAWN = /\b(?:node:)?child_process\b|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|execa)\s*\(/;
 const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i;
 const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i;
 const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i;
@@ -22579,7 +22667,11 @@ const shell = defineService({
 					return;
 				}
 				if (host) return "Supermesh 机器人身份只在本机 Shell 可用。";
-				if (name === "run_code") return;
+				if (name === "run_code") {
+					const code = args && typeof args === "object" && "code" in args && typeof args.code === "string" ? args.code : void 0;
+					if (code && spawnsRoleCliInRunCode(code)) return "角色会话的 run_code 中禁止直接通过子进程调用 git / gh / glab（PTC 隔离环境会清空环境变量导致绕过机器人身份）；请改用 tools.bash / tools.pwsh 执行。";
+					return;
+				}
 				const command = args && typeof args === "object" && "command" in args && typeof args.command === "string" ? args.command : void 0;
 				if (command === void 0) return "缺少 Shell 命令。";
 				if (writesAuthentication(command)) return "禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。";
@@ -22648,10 +22740,10 @@ const shell = defineService({
 		return next;
 	}
 });
-function roleEnvironment(role, currentPath = basePath, includePctBin = false) {
+function roleEnvironment(role, currentPath = basePath) {
 	return {
 		[ROLE_MARKER]: role,
-		PATH: rolePath(currentPath, includePctBin),
+		PATH: rolePath(currentPath),
 		GIT_CONFIG_GLOBAL: gitconfig,
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_ASKPASS: "",
@@ -22659,10 +22751,9 @@ function roleEnvironment(role, currentPath = basePath, includePctBin = false) {
 		...roleProviderEnvironment
 	};
 }
-function rolePath(currentPath, includePctBin = false) {
-	const prefixes = includePctBin ? [pctBin, bin] : [bin];
-	const generated = new Set(prefixes.map((path) => resolve(path).toLowerCase()));
-	return [...prefixes, ...currentPath.split(delimiter).filter((path) => path && !generated.has(resolve(path).toLowerCase()))].join(delimiter);
+function rolePath(currentPath) {
+	const generated = resolve(bin).toLowerCase();
+	return [bin, ...currentPath.split(delimiter).filter((path) => path && resolve(path).toLowerCase() !== generated)].join(delimiter);
 }
 function patchSubprocess(active) {
 	const service = getServerContext(server).get("subprocess");
@@ -22701,7 +22792,7 @@ function patchSubprocess(active) {
 function applyRoleSpawnEnvironment(spec, current) {
 	const env = spec.env ?? {};
 	const currentPath = readEnvironment(env, "PATH") ?? basePath;
-	const overrides = { ...roleEnvironment(current.role, currentPath, current.tool === "run_code") };
+	const overrides = { ...roleEnvironment(current.role, currentPath) };
 	for (const key of tokens) overrides[key] = void 0;
 	for (const key of cleared) overrides[key] = void 0;
 	return {
@@ -22714,7 +22805,7 @@ function applyRoleTerminalEnvironment(spec, current) {
 	const currentPath = readEnvironment(env, "PATH") ?? basePath;
 	return {
 		...spec,
-		env: mergeEnvironment(env, roleEnvironment(current.role, currentPath, current.tool === "run_code"))
+		env: mergeEnvironment(env, roleEnvironment(current.role, currentPath))
 	};
 }
 function readEnvironment(env, name) {
@@ -22751,6 +22842,10 @@ function roleShell(executor, dialect, role) {
 		if (property === "execute") return target.execute.bind(target);
 		return Reflect.get(target, property);
 	} });
+}
+function spawnsRoleCliInRunCode(code) {
+	if (!RUN_CODE_SPAWN.test(code)) return false;
+	return new RegExp(`(?:^|[\\s'"\`(/\\\\;|&])(?:git|(?:${cliNamesPattern()})(?:-default)?)(?:\\.exe|\\.cmd)?(?=$|[\\s'"\`),;|&])`, "i").test(code);
 }
 function writesAuthentication(command) {
 	const cliAuthPattern = new RegExp(`\\b(?:${cliNamesPattern()})(?:\\.exe|\\.cmd)?\\s+auth\\s+(?:setup-git|login|logout|switch|refresh)\\b`, "i");
@@ -22863,46 +22958,12 @@ async function refresh() {
 			host: new URL(site).host
 		};
 	}));
-	await Promise.all([
-		bin,
-		pctBin,
-		...providers.map((provider) => join(directory, provider.cliName))
-	].map((path) => mkdir(path, {
+	await Promise.all([bin, ...providers.map((provider) => join(directory, provider.cliName))].map((path) => mkdir(path, {
 		recursive: true,
 		mode: 448
 	})));
 	const shellPath = shellPathOf(basePath);
 	const cmd = (value) => value.replaceAll("%", "%%");
-	const nativeGit = await nativeCli("git");
-	if (process.platform === "win32") {
-		await rm(join(pctBin, "git"), { force: true });
-		await own(join(pctBin, "git.cmd"), [
-			"@echo off",
-			"setlocal",
-			...[...tokens, ...cleared].map((key) => `set "${key}="`),
-			`set "${ROLE_MARKER}=worker"`,
-			`set "GIT_CONFIG_GLOBAL=${cmd(gitconfig)}"`,
-			"set \"GIT_CONFIG_NOSYSTEM=1\"",
-			"set \"GIT_ASKPASS=\"",
-			"set \"GIT_TERMINAL_PROMPT=0\"",
-			nativeGit ? `"${cmd(nativeGit)}" %*` : "echo git is not installed 1>&2 & exit /b 127",
-			"exit /b %errorlevel%",
-			""
-		].join("\r\n"), 448);
-	} else {
-		await rm(join(pctBin, "git.cmd"), { force: true });
-		await own(join(pctBin, "git"), [
-			"#!/bin/sh",
-			...[...tokens, ...cleared].map((key) => `unset ${key}`),
-			`export ${ROLE_MARKER}=worker`,
-			`export GIT_CONFIG_GLOBAL=${quote(gitconfig)}`,
-			"export GIT_CONFIG_NOSYSTEM=1",
-			"export GIT_ASKPASS=",
-			"export GIT_TERMINAL_PROMPT=0",
-			nativeGit ? `exec ${quote(nativeGit)} "$@"` : "echo git is not installed >&2; exit 127",
-			""
-		].join("\n"), 448);
-	}
 	providerReady = Object.fromEntries(entries.map((entry) => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]));
 	roleProviderEnvironment = {};
 	for (const { provider, host } of entries) {
@@ -23053,18 +23114,10 @@ function quote(value) {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 function wrapperRoleGuardSh() {
-	return [
-		"supermesh_role_path=",
-		`case "$PATH" in ${[.../* @__PURE__ */ new Set([pctBin.replaceAll("\\", "/"), shellPathOf(pctBin)])].map((value) => `*"${value.replaceAll("\"", "\\\"")}"*`).join("|")}) supermesh_role_path=1 ;; esac`,
-		`if [ -z "$${ROLE_MARKER}" ] && [ -z "$supermesh_role_path" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`
-	];
+	return [`if [ -z "$${ROLE_MARKER}" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`];
 }
 function wrapperRoleGuardCmd() {
-	return [
-		"set \"SM_ROLE_PATH=\"",
-		`if /I not "%PATH:${pctBin.replaceAll("%", "%%")}=%"=="%PATH%" set "SM_ROLE_PATH=1"`,
-		`if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`
-	];
+	return [`if not defined ${ROLE_MARKER} goto missing`];
 }
 // src/utils/remove-tree.ts
 function isMissing(error) {
@@ -26697,7 +26750,8 @@ function validateMeshBotName(raw) {
 }
 function listWorkspaceDirectories() {
 	try {
-		return getServerContext(server).workspaceRegistry.list().map((item) => item.path);
+		const registry = getServerContext(server).workspaceRegistry;
+		return registry.list().map((item) => workspaceDirectory(registry, item)).filter((dir) => dir !== void 0);
 	} catch {
 		return [];
 	}
@@ -29555,7 +29609,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D1pjohaw.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-CGrZjO99.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29603,7 +29657,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-ZWKPTcGe.js");
+					const { chat } = await import("./chat-h_rQUaT9.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29623,10 +29677,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-ZWKPTcGe.js");
+			const { chat } = await import("./chat-h_rQUaT9.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-D1pjohaw.js");
+			const { bot } = await import("./bot-CGrZjO99.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -31311,49 +31365,47 @@ function formatObserverProposalCard(state, decision) {
 	}
 	return lines.join("\n");
 }
-async function resolveObserverRoute(ctx, resolveModel) {
-	if (resolveModel) {
-		const selected = await resolveModel();
-		if (selected?.provider && selected.model) return {
-			provider: selected.provider,
-			model: selected.model,
-			...selected.reasoningEffort ? { explicitObserverEffort: selected.reasoningEffort } : {}
+function explicitObserverConfigure(desiredEffort) {
+	return (controls, modelInfo) => {
+		const efforts = modelInfo.reasoning?.efforts;
+		const explicitEffort = desiredEffort ? ReasoningEffortId(desiredEffort) : void 0;
+		const selectedEffort = explicitEffort && efforts?.some((item) => item.id === explicitEffort) ? explicitEffort : efforts?.[0]?.id;
+		return {
+			...controls,
+			...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
+			maxTokens: OBSERVER_MAX_TOKENS
 		};
-	} else {
-		const resolved = await roleModel.resolveEffective("observer").catch(() => null);
-		if (resolved?.provider && resolved.model) return {
-			provider: resolved.provider,
-			model: resolved.model,
-			...resolved.reasoningEffort ? { explicitObserverEffort: resolved.reasoningEffort } : {}
-		};
-	}
-	const defaultSel = ctx.get("agentDefaultModel")?.currentSelection();
-	if (defaultSel?.provider && defaultSel.model) return {
-		provider: defaultSel.provider,
-		model: defaultSel.model
 	};
-	throw new Error("observer_model_unconfigured");
+}
+async function resolveObserverRoute(resolveModel, signal) {
+	const selected = resolveModel ? await resolveModel() : await roleModel.resolveEffective("observer").catch(() => null);
+	if (selected?.provider && selected.model) return {
+		route: {
+			provider: selected.provider,
+			model: selected.model
+		},
+		configure: explicitObserverConfigure(selected.reasoningEffort)
+	};
+	try {
+		const selection = await auxiliary.resolve("supermesh-observer", signal);
+		return {
+			route: selection.route,
+			configure: (controls, modelInfo) => ({
+				...selection.configure(controls, modelInfo),
+				maxTokens: OBSERVER_MAX_TOKENS
+			})
+		};
+	} catch (error) {
+		if (error instanceof AuxiliaryModelError && error.code === "AUXILIARY_MODEL_UNAVAILABLE") throw new Error("observer_model_unconfigured");
+		throw error;
+	}
 }
 function createDshLlmObserverEvaluator(resolveModel) {
 	return async (input, signal) => {
-		const ctx = getServerContext(server);
-		const llm = ctx.get("llm");
+		const llm = getServerContext(server).get("llm");
 		if (!llm) throw new Error("llm_unavailable");
-		const route = await resolveObserverRoute(ctx, resolveModel);
-		const configure = (controls, modelInfo) => {
-			const efforts = modelInfo.reasoning?.efforts;
-			const explicitEffort = route.explicitObserverEffort ? ReasoningEffortId(route.explicitObserverEffort) : void 0;
-			const selectedEffort = explicitEffort && efforts?.some((item) => item.id === explicitEffort) ? explicitEffort : efforts?.[0]?.id;
-			return {
-				...controls,
-				...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
-				maxTokens: OBSERVER_MAX_TOKENS
-			};
-		};
-		const prepared = await llm.prepareCall({
-			provider: route.provider,
-			model: route.model
-		}, signal, configure);
+		const { route, configure } = await resolveObserverRoute(resolveModel, signal);
+		const prepared = await llm.prepareCall(route, signal, configure);
 		const { system, user } = buildObserverPrompt(input);
 		let rawText = "";
 		for await (const chunk of prepared.stream({
@@ -36406,10 +36458,13 @@ const session = defineService({
 		return identity?.role === "reception" && (identity.mainAgentId ?? "default") === targetId ? id : null;
 	},
 	async resolveWorkerWorkspace(ticketId, projectId) {
+		const ctx = getServerContext(server);
 		const workspace = await workerWorkspace(ticketId, projectId);
+		const path = workspaceDirectory(ctx.workspaceRegistry, workspace);
+		if (!path) throw new Error("project_workspace_missing");
 		return {
 			id: workspace.id,
-			path: workspace.path
+			path
 		};
 	},
 	create: singlet((role, options) => `session:create:${role}:${role === "worker" ? options.sessionId : role === "manager" ? options.projectId : options.mainAgentId ?? "default"}`, async (role, options) => {
@@ -36661,7 +36716,7 @@ const session = defineService({
 	},
 	async stop(id) {
 		const ctx = getServerContext(server);
-		await ctx.parallel("workspace/session-stop", { sessionId: SessionId(id) });
+		await ctx.parallel("workspace/session-stop", { sessionIds: [SessionId(id)] });
 		const agent = ctx.agents.get(SessionId(id));
 		if (agent) {
 			agent.cancel({
@@ -36680,7 +36735,7 @@ const session = defineService({
 async function retireLegacyWorkspace(ctx) {
 	const legacy = await realpathNormalize(DSH_PLUGIN_HOME).catch(() => void 0);
 	if (!legacy) return;
-	for (const workspace of ctx.workspaceRegistry.list()) if (workspace.path === legacy) await ctx.workspaceRegistry.delete(workspace.id).catch(() => void 0);
+	for (const workspace of ctx.workspaceRegistry.list()) if (workspaceDirectory(ctx.workspaceRegistry, workspace) === legacy) await ctx.workspaceRegistry.delete(workspace.id).catch(() => void 0);
 }
 async function bindWorkspace(id, cwd) {
 	const ctx = getServerContext(server);
@@ -36692,7 +36747,7 @@ async function bindWorkspace(id, cwd) {
 	if (actual === await realpathNormalize(DSH_PLUGIN_HOME).catch(() => void 0)) return;
 	for (const workspace of [await session.workspace(), ...ctx.workspaceRegistry.list()]) {
 		if (workspace.sessionIds.includes(sid)) return;
-		if (workspace.path !== actual) continue;
+		if (workspaceDirectory(ctx.workspaceRegistry, workspace) !== actual) continue;
 		await workspace.attachSession(sid).catch(() => void 0);
 		return;
 	}
@@ -36705,8 +36760,8 @@ async function ensureRepositoryWorkspace(repo) {
 	if (!(await lstat(directory).catch(() => void 0))?.isDirectory()) return void 0;
 	const registry = ctx.workspaceRegistry;
 	let workspace = repo.workspaceId ? registry.get(WorkspaceId(repo.workspaceId)) : void 0;
-	if (!workspace || workspace.path !== directory || await workspace.status() !== "ok") {
-		workspace = registry.list().find((item) => item.path === directory);
+	if (!workspace || workspaceDirectory(registry, workspace) !== directory || !await isWorkspaceAvailable(registry, workspace)) {
+		workspace = registry.list().find((item) => workspaceDirectory(registry, item) === directory);
 		if (!workspace) workspace = await registry.create(directory, repo.name);
 	}
 	if (workspace && repo.workspaceId !== workspace.id) await db.repository.save(repo.id, {
@@ -36738,7 +36793,7 @@ async function bindWorkerWorkspace(id, ticketId, headerCwd) {
 	const cwd = await realpathNormalize(storedCwd).catch(() => void 0);
 	if (!cwd) return;
 	const workspace = await workspaceForRepositoryCwd(ticketId, cwd);
-	if (!workspace || workspace.path !== cwd) return;
+	if (!workspace || workspaceDirectory(ctx.workspaceRegistry, workspace) !== cwd) return;
 	await workspace.attachSession(sid).catch((error) => {
 		ctx.logger.warn("supermesh: worker workspace attach failed for %s: %s", id, error instanceof Error ? error.message : String(error));
 	});
@@ -37936,12 +37991,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-D1pjohaw.js");
+			const { bot } = await import("./bot-CGrZjO99.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-ZWKPTcGe.js");
+			const { chat } = await import("./chat-h_rQUaT9.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -38000,7 +38055,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-ZWKPTcGe.js");
+	const { chat } = await import("./chat-h_rQUaT9.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39706,7 +39761,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-ZWKPTcGe.js");
+	const { chat } = await import("./chat-h_rQUaT9.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39801,7 +39856,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-ZWKPTcGe.js");
+		const { chat } = await import("./chat-h_rQUaT9.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40203,6 +40258,14 @@ const TERMINAL_CODES = /* @__PURE__ */ new Set([
 ]);
 const HTTP_TRANSIENT_CODE = /^HTTP_(?:408|429|5\d{2})$/;
 const NETWORK_FAILURE_MESSAGE = /\b(?:ECONNABORTED|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_[A-Z_]+)\b|socket hang up|fetch failed|connection (?:refused|reset|closed|timed out)/i;
+function formatFailureDiagnostic(failure) {
+	const parts = [failure.code];
+	if (typeof failure.status === "number") parts.push(`status=${failure.status}`);
+	if (failure.requestId) parts.push(`requestId=${failure.requestId}`);
+	if (failure.traceId) parts.push(`traceId=${failure.traceId}`);
+	const detail = failure.message.trim();
+	return detail ? `${parts.join(" ")}: ${detail}` : parts.join(" ");
+}
 function isTransientFailure(failure) {
 	if (TERMINAL_CODES.has(failure.code)) return false;
 	if (typeof failure.status === "number") return failure.status === 408 || failure.status === 429 || failure.status >= 500 && failure.status <= 599;
@@ -40438,6 +40501,11 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	await archiveEndedWorkers(workerRow.ticketId);
 	await notifyRouter(workerRow, reason);
 });
+function logWorkerFailure(workerRow, failure, outcome) {
+	try {
+		getServerContext(server).logger.warn("supermesh: worker %s (ticket=%s) LLM failure (%s): %s", workerRow.id, workerRow.ticketId, outcome, formatFailureDiagnostic(failure));
+	} catch {}
+}
 async function retryOrFail(current, failure) {
 	const worker = await db.worker.findById(current.id);
 	if (!worker || worker.status !== "running") return;
@@ -40445,6 +40513,7 @@ async function retryOrFail(current, failure) {
 	if (activity && (activity.running || activity.queued)) return;
 	const ticket = await db.ticket.findById(worker.ticketId);
 	if (!ticket || closed(ticket) || ticket.paused || await allPullRequestsSettled(ticket.id)) {
+		logWorkerFailure(worker, failure, "fail");
 		await finish(worker, "failed");
 		return;
 	}
@@ -40454,9 +40523,11 @@ async function retryOrFail(current, failure) {
 		now: Date.now()
 	});
 	if (decision.kind === "fail") {
+		logWorkerFailure(worker, failure, "fail");
 		await finish(worker, "failed");
 		return;
 	}
+	logWorkerFailure(worker, failure, `retry#${decision.attempt}`);
 	await db.worker.scheduleRetry(worker.id, decision.attempt, decision.retryAt);
 }
 async function dispatchRetry(worker, ticket, project, now) {
@@ -45018,4 +45089,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { assertRoleCanReadThread as $, askScopeKeyOf as A, digest as At, worktree as B, authorization as C, isChatChannelId as Ct, references as D, isOpenAsk as Dt, inbox as E, summarizeTicketPullRequests as Et, hasGitCapability as F, timestamp as Ft, resolveChatTriggerAuthority as G, isChannelAdministrator as H, isGitChannelId as I, ChannelError as It, roleModel as J, triggerStrength as K, githubResource as L, git$1 as M, number as Mt, shell as N, record$2 as Nt, chatEnvironment as O, DSH_PLUGIN_HOME as Ot, getGitProvider as P, text as Pt, ticketAuthorizationRequired as Q, project as R, triggerRouting as S, resolveGroupPolicy as St, bot as T, db as Tt, latestTriggerStrength as U, courier as V, registerMissingThreads as W, addressedToBot as X, setting as Y, ticketAllowed as Z, hasTicketApprovalGrant as _, defineService as _t, worker as a, markThread as at, resolveEffectiveTicketPolicy as b, isGroupListened as bt, notifyTicketReady as c, replyKey as ct, server as d, questionParameters as dt, channelResource as et, isMemorySection as f, processing as ft, findTicketApprovalGrant as g, ticketMedia as gt, consumeTicketApprovalGrant as h, deliverable as ht, extractBotScopeAndId as i, looksLikeUncardedQuestion as it, askWait as j, now as jt, internalRoleOf as k, isForbiddenRepoPath as kt, result as l, requireObserved as lt, channel as m, singlet as mt, formatRoundContext as n, filterTicketThreadsForRole as nt, notifyFeishuTicketCreated as o, relayChatAskToReception as ot, memory as p, readChatArchive as pt, chat as q, enqueueQuestion as r, isThreadSubscribedForTrigger as rt, syncRunningFeishuProgressCards as s, relayChatReplyToReception as st, registerDsBot as t, filterContextThreadsForRole as tt, session as u, shortKind as ut, normalizeAndValidateTicketApproval as v, CHAT_SCENARIO_PRESET_LABELS as vt, authorizationDenialMessage as w, listChatChannelIds as wt, isBotChannelId as x, resolveEffectivePersona as xt, registerTicketApproval as y, extractChatScopeAndId as yt, repository as z };
+export { ticketAuthorizationRequired as $, askScopeKeyOf as A, Thread as At, worktree as B, ChannelError as Bt, authorization as C, resolveGroupPolicy as Ct, references as D, Ticket as Dt, inbox as E, db as Et, hasGitCapability as F, now as Ft, resolveChatTriggerAuthority as G, isChannelAdministrator as H, isGitChannelId as I, number as It, roleModel as J, triggerStrength as K, githubResource as L, record$2 as Lt, git$1 as M, DSH_PLUGIN_HOME as Mt, shell as N, isForbiddenRepoPath as Nt, chatEnvironment as O, summarizeTicketPullRequests as Ot, getGitProvider as P, digest as Pt, ticketAllowed as Q, project as R, text as Rt, triggerRouting as S, resolveEffectivePersona as St, bot as T, listChatChannelIds as Tt, latestTriggerStrength as U, courier as V, registerMissingThreads as W, auxiliary as X, setting as Y, addressedToBot as Z, hasTicketApprovalGrant as _, ticketMedia as _t, worker as a, looksLikeUncardedQuestion as at, resolveEffectiveTicketPolicy as b, extractChatScopeAndId as bt, notifyTicketReady as c, relayChatReplyToReception as ct, server as d, shortKind as dt, assertRoleCanReadThread as et, isMemorySection as f, questionParameters as ft, findTicketApprovalGrant as g, deliverable as gt, consumeTicketApprovalGrant as h, singlet as ht, extractBotScopeAndId as i, isThreadSubscribedForTrigger as it, askWait as j, isOpenAsk as jt, internalRoleOf as k, TicketRepository as kt, result as l, replyKey as lt, channel as m, readChatArchive as mt, formatRoundContext as n, filterContextThreadsForRole as nt, notifyFeishuTicketCreated as o, markThread as ot, memory as p, processing as pt, chat as q, enqueueQuestion as r, filterTicketThreadsForRole as rt, syncRunningFeishuProgressCards as s, relayChatAskToReception as st, registerDsBot as t, channelResource as tt, session as u, requireObserved as ut, normalizeAndValidateTicketApproval as v, defineService as vt, authorizationDenialMessage as w, isChatChannelId as wt, isBotChannelId as x, isGroupListened as xt, registerTicketApproval as y, CHAT_SCENARIO_PRESET_LABELS as yt, repository as z, timestamp as zt };

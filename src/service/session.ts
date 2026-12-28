@@ -28,6 +28,7 @@ import { storage } from '@/storage'
 import { orchestratorId } from '@/storage/orchestrator'
 import { defineService } from '@/utils/service'
 import { isSessionContentionError, sessionErrorMessage } from '@/utils/session-errors'
+import { isWorkspaceAvailable, workspaceDirectory } from '@/utils/workspace'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -270,8 +271,12 @@ export const session = defineService({
     return identity?.role === 'reception' && (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID) === targetId ? id : null
   },
   async resolveWorkerWorkspace(ticketId: string, projectId?: string): Promise<{ id: string, path: string }> {
+    const ctx = getServerContext<Context>(server)
     const workspace = await workerWorkspace(ticketId, projectId)
-    return { id: workspace.id, path: workspace.path }
+    const path = workspaceDirectory(ctx.workspaceRegistry, workspace)
+    if (!path)
+      throw new Error('project_workspace_missing')
+    return { id: workspace.id, path }
   },
   create: singlet(
     (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
@@ -586,7 +591,7 @@ export const session = defineService({
   },
   async stop(id: string): Promise<void> {
     const ctx = getServerContext<Context>(server)
-    await ctx.parallel('workspace/session-stop', { sessionId: SessionId(id) })
+    await ctx.parallel('workspace/session-stop', { sessionIds: [SessionId(id)] })
     const agent = ctx.agents.get(SessionId(id))
     if (agent) {
       agent.cancel({ kind: 'hook', reason: 'supermesh_stop' }, { keepInbox: true })
@@ -606,7 +611,7 @@ async function retireLegacyWorkspace(ctx: Context): Promise<void> {
   if (!legacy)
     return
   for (const workspace of ctx.workspaceRegistry.list()) {
-    if (workspace.path === legacy)
+    if (workspaceDirectory(ctx.workspaceRegistry, workspace) === legacy)
       await ctx.workspaceRegistry.delete(workspace.id).catch(() => undefined)
   }
 }
@@ -627,7 +632,7 @@ async function bindWorkspace(id: string, cwd?: string): Promise<void> {
   for (const workspace of [await session.workspace(), ...ctx.workspaceRegistry.list()]) {
     if (workspace.sessionIds.includes(sid))
       return
-    if (workspace.path !== actual)
+    if (workspaceDirectory(ctx.workspaceRegistry, workspace) !== actual)
       continue
     await workspace.attachSession(sid).catch(() => undefined)
     return
@@ -646,8 +651,8 @@ async function ensureRepositoryWorkspace(repo: { id: string, name: string, direc
     return undefined
   const registry = ctx.workspaceRegistry
   let workspace = repo.workspaceId ? registry.get(WorkspaceId(repo.workspaceId)) : undefined
-  if (!workspace || workspace.path !== directory || await workspace.status() !== 'ok') {
-    workspace = registry.list().find(item => item.path === directory)
+  if (!workspace || workspaceDirectory(registry, workspace) !== directory || !(await isWorkspaceAvailable(registry, workspace))) {
+    workspace = registry.list().find(item => workspaceDirectory(registry, item) === directory)
     if (!workspace)
       workspace = await registry.create(directory, repo.name)
   }
@@ -688,7 +693,7 @@ async function bindWorkerWorkspace(id: string, ticketId: string, headerCwd?: str
   if (!cwd)
     return
   const workspace = await workspaceForRepositoryCwd(ticketId, cwd)
-  if (!workspace || workspace.path !== cwd)
+  if (!workspace || workspaceDirectory(ctx.workspaceRegistry, workspace) !== cwd)
     return
   await workspace.attachSession(sid).catch((error: unknown) => {
     ctx.logger.warn('supermesh: worker workspace attach failed for %s: %s', id, error instanceof Error ? error.message : String(error))

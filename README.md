@@ -102,7 +102,7 @@ pnpm run test:e2e
 可选 DS Bot 集成脚本（独立目录运行真实宿主，不需要模型密钥）：
 
 ```sh
-npm install --prefix .temp/dsh-cli --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.1 @deepseek-ai/dsh-workflow@0.3.0-rc.1 ds-bot@0.4.12
+npm install --prefix .temp/dsh-cli --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.4.0-rc.1 ds-bot@0.4.12
 node test/fixtures/mesh-bot.mjs
 node test/fixtures/mesh-bot.mjs --slow-reply
 ```
