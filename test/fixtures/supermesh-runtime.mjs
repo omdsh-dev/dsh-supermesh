@@ -1064,8 +1064,8 @@ const cases = {
         return batch.results[0].result
       }
       const logsOf = result => (result.value?.logs ?? []).join('\n')
-      const lookGh = process.platform === 'win32' ? 'where gh' : 'command -v gh'
-      const lookDefault = process.platform === 'win32' ? 'where gh-default' : 'command -v gh-default'
+      const lookGh = dialect === 'pwsh' ? 'where.exe gh' : 'command -v gh'
+      const lookDefault = dialect === 'pwsh' ? 'where.exe gh-default' : 'command -v gh-default'
       for (const blocked of [
         `const { execSync } = await import('node:child_process')\nexecSync('git credential fill', { cwd: ${JSON.stringify(fixture.linked)} })`,
         `const { execSync } = await import('node:child_process')\nexecSync('gh auth status', { cwd: ${JSON.stringify(fixture.linked)} })`,
@@ -1078,13 +1078,13 @@ const cases = {
       const envProbe = await callRunCode(`inspect('ENV_KEYS:' + JSON.stringify(Object.keys(process.env)))`)
       assert.equal(envProbe.isError, false, JSON.stringify(envProbe.error ?? envProbe))
       assert.equal(logsOf(envProbe).includes('ENV_KEYS:[]'), true, logsOf(envProbe))
-      const credentialCommand = process.platform === 'win32'
-        ? `'protocol=https\`nhost=github.com\`n\`n' | git credential fill`
+      const credentialCommand = dialect === 'pwsh'
+        ? `"protocol=https\`nhost=github.com\`n" | git credential fill`
         : `printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill`
       const nestedProbe = await callRunCode([
-        `const cwd = ${JSON.stringify(fixture.linked)}`,
+        `const workdir = ${JSON.stringify(fixture.linked)}`,
         `const run = async (command) => {`,
-        `  const res = await tools.${dialect}({ description: 'Check nested role shell', command, cwd })`,
+        `  const res = await tools.${dialect}({ description: 'Check nested role shell', command, workdir })`,
         `  return String(res.stdout?.text ?? res.stdout ?? '').trim()`,
         `}`,
         `let authStatus = ''`,
@@ -1108,9 +1108,9 @@ const cases = {
       assert.equal(String(probe.authStatus).includes('supermesh-isolated-bot'), true, JSON.stringify(probe))
       assert.equal(String(probe.authStatus).includes('ambient-account'), false, JSON.stringify(probe))
       const commitResult = await callRunCode([
-        `const cwd = ${JSON.stringify(fixture.linked)}`,
-        `await tools.${dialect}({ description: 'Create role commit', cwd, command: ${JSON.stringify('git -c commit.gpgSign=false commit --allow-empty -m "run_code role commit" -m "Co-authored-by: Human Contributor <human@example.invalid>"')} })`,
-        `const log = await tools.${dialect}({ description: 'Inspect role commit', cwd, command: ${JSON.stringify('git log -1 --format="%an|%ae|%cn|%ce|%B"')} })`,
+        `const workdir = ${JSON.stringify(fixture.linked)}`,
+        `await tools.${dialect}({ description: 'Create role commit', workdir, command: ${JSON.stringify('git -c commit.gpgSign=false commit --allow-empty -m "run_code role commit" -m "Co-authored-by: Human Contributor <human@example.invalid>"')} })`,
+        `const log = await tools.${dialect}({ description: 'Inspect role commit', workdir, command: ${JSON.stringify('git log -1 --format="%an|%ae|%cn|%ce|%B"')} })`,
         `inspect('COMMIT_LOG:' + String(log.stdout?.text ?? log.stdout ?? ''))`,
       ].join('\n'))
       assert.equal(commitResult.isError, false, JSON.stringify(commitResult.error ?? commitResult))
@@ -1123,7 +1123,7 @@ const cases = {
       await shell.refresh()
       const disabledRunCode = await callRunCode([
         `let errorMessage = ''`,
-        `try { await tools.${dialect}({ description: 'Attempt publish while disabled', cwd: ${JSON.stringify(fixture.linked)}, command: 'gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test' }) } catch (error) { errorMessage = String(error?.message ?? error) }`,
+        `try { await tools.${dialect}({ description: 'Attempt publish while disabled', workdir: ${JSON.stringify(fixture.linked)}, command: 'gh pr create --repo example/supermesh-shell --base main --head dsh/shell-test' }) } catch (error) { errorMessage = String(error?.message ?? error) }`,
         `inspect('DISABLED_GH:' + errorMessage)`,
       ].join('\n'))
       assert.equal(disabledRunCode.isError, false, JSON.stringify(disabledRunCode.error ?? disabledRunCode))
