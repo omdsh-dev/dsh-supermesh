@@ -279,7 +279,8 @@ async function start({ pluginStartup = ['pluginStartup', 'workerSkillAccess', 'w
       }
     }
     const { skill } = await import('@/service/skill.ts')
-    for (const id of ['standard', 'ptc', ...roles]) {
+    const activeRoles = caseName === 'chiefOrchestratorRouting' ? [...roles, 'reception'] : roles
+    for (const id of ['standard', 'ptc', ...activeRoles]) {
       const plugins = skillCases.has(caseName) && id === 'manager'
         ? [{ id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: { customSkillDirs: skill.roots('manager') } }]
         : []
@@ -287,7 +288,7 @@ async function start({ pluginStartup = ['pluginStartup', 'workerSkillAccess', 'w
     }
     const disposeSkills = skillCases.has(caseName) ? await skill.install(ctx) : () => undefined
     await loader.await()
-    const unregister = roles.map(id => session.register(id))
+    const unregister = activeRoles.map(id => session.register(id))
     const release = server(ctx, { admit: event => ctx.connection.admit({ headers: event.req.headers }) })
     const stopSession = session.start()
     const stopInbox = inbox.start()
@@ -6212,6 +6213,129 @@ const cases = {
     assert.ok(input.includes('首次决策输入检查'))
     held.release()
     await settle()
+  },
+  async chiefOrchestratorRouting() {
+    const { bot: botService } = await import('@/service/bot.ts')
+    const { chatEnvironment } = await import('@/service/chat-environment.ts')
+    await db.insertInto('channel').values({ id: 'ds-bot', name: 'DS Bot', enabled: 1, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.sourceState.set('ds-bot', 'configuration', JSON.stringify({ commitName: '', commitEmail: '', providerId: 'mesh', meshBot: true }), now)
+    botService.readDirectory = () => ({
+      self: { id: 'mesh', name: 'Mesh' },
+      adminName: 'Chief',
+      bots: [
+        { id: 'mesh', name: 'Mesh', role: 'Engineering delivery', self: true, main: false },
+        { id: 'chief', name: 'Chief', role: 'Chief of Staff', self: false, main: true },
+        { id: 'admin-bot', name: 'admin', role: 'main', self: false, main: false },
+      ],
+      groups: [
+        {
+          chatId: 'room:mesh:r1',
+          roomId: 'r1',
+          name: 'DSH Supermesh',
+          directories: [],
+          adminId: 'chief',
+          adminName: 'Chief',
+          members: [
+            { id: 'mesh', name: 'Mesh', role: 'Engineering delivery', self: true, admin: false },
+            { id: 'chief', name: 'Chief', role: 'Chief of Staff', self: false, admin: true },
+          ],
+          rosterComplete: true,
+        },
+      ],
+    })
+    const threadId = 'ds-bot:group:room:mesh:r1'
+    const humanTriggerId = `${threadId}:msg:human-1`
+    const passiveTriggerId = `${threadId}:batch:passive-1`
+    const chiefBotTriggerId = `${threadId}:msg:chief-1`
+    await db.thread.record({ id: threadId, channelId: 'ds-bot', refId: 'group:room:mesh:r1', kind: 'chat', title: 'DSH Supermesh', url: `thread/${threadId}`, projectId: null, mainAgentId: 'default', createdAt: now, updatedAt: now })
+    await db.trigger.ingest({ id: humanTriggerId, channelId: 'ds-bot', threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 1, text: '这个 bug 帮我转交主编排处理', url: `thread/${threadId}`, at: now, ref: 'human-1' })
+    await db.trigger.ingest({ id: passiveTriggerId, channelId: 'ds-bot', threadId, kind: 'comment', actorName: 'alice', human: 1, mentioned: 0, text: '旁听提案：建议后台排查轮询问题', url: `thread/${threadId}`, at: now, ref: 'passive_batch' })
+    await db.trigger.ingest({ id: chiefBotTriggerId, channelId: 'ds-bot', threadId, kind: 'comment', actorName: 'Chief', human: 0, mentioned: 1, text: '收到，这里是 Chief 的聊天回复', url: `thread/${threadId}`, at: now, ref: 'chief-1' })
+
+    const receptionId = await session.create('reception', { mainAgentId: 'default' })
+    const reception = await session.activate(receptionId)
+    const catalog = await chatEnvironment.snapshot({ role: 'reception', mainAgentId: 'default' })
+    const chiefTarget = catalog.targets.find(target => target.name === 'Chief' && target.targetType === 'bot')
+    assert.ok(chiefTarget, 'the DS Bot directory must expose Chief as a channel bot target')
+    assert.match(chiefTarget.target, /^tgt_bot_[a-f0-9]{12}$/)
+    assert.equal(chiefTarget.targetType, 'bot')
+    assert.equal(catalog.targets.some(target => ['orchestrator', 'reception', 'manager', 'worker'].includes(target.target)), false)
+    const envText = async (sessionId) => {
+      const { events } = await session.history(sessionId)
+      return events.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted : event.type === 'user/message' ? [event.data] : [])
+        .filter(message => message.source.kind === 'supermesh-chat-environment')
+        .map(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(''))
+        .join('\n')
+    }
+    const initial = await envText(receptionId)
+    assert.ok(initial.includes('Internal roles (reception, orchestrator, manager, worker) are not chat targets'), initial)
+    assert.ok(initial.includes('Bots (external chat bots, not Supermesh roles):'), initial)
+    assert.ok(initial.includes(`Chief target: ${chiefTarget.target}`), initial)
+    assert.ok(initial.includes('Admin (chat bot): Chief'), initial)
+    assert.ok(initial.includes('Chief (group admin)'), initial)
+    assert.equal(/Chief \(main|main, /.test(initial), false, initial)
+
+    let sequence = 0
+    const call = async (name, args) => {
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `chief-routing-${++sequence}`, name, arguments: JSON.stringify(args) }],
+        signal: AbortSignal.timeout(15000),
+        agent: reception,
+      })
+      const result = outcome.results[0].result
+      const text = result.content ? result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') : ''
+      return { failed: result.isError, text: text || result.error?.message || '' }
+    }
+    const chiefNotices = async () => (await db.inbox.listRecent(200)).filter(row => row.origin === 'reception' && row.replyPurpose === 'notice' && row.channelId === 'ds-bot' && row.targetType === 'bot' && row.targetId === 'chief')
+    const orchestratorMail = async triggerId => (await db.inbox.listScoped({ type: 'orchestrator', mainAgentId: 'default' })).filter(row => triggerId === undefined || row.triggerId === triggerId)
+
+    const roleTarget = await call('send_channel', { purpose: 'notice', target: 'orchestrator', text: '内部反馈：请后台排查' })
+    assert.equal(roleTarget.failed, true, roleTarget.text)
+    assert.match(roleTarget.text, /内部角色|仅支持.*target/)
+    const displayNameTarget = await call('send_channel', { purpose: 'notice', target: 'Chief', text: '内部反馈：请后台排查' })
+    assert.equal(displayNameTarget.failed, true, displayNameTarget.text)
+    assert.match(displayNameTarget.text, /仅支持.*target|不接受显示名/)
+    const silentlyBotTarget = await call('send_channel', { purpose: 'notice', target: chiefTarget.target, text: '[转主编排] 用户反馈 bug，请后台排查' })
+    assert.equal(silentlyBotTarget.failed, true, silentlyBotTarget.text)
+    assert.match(silentlyBotTarget.text, /chat=true|聊天机器人|delegate_to_orchestrator/)
+    assert.deepEqual(await chiefNotices(), [])
+
+    const delegated = await call('delegate_to_orchestrator', { summary: '用户反馈 bug 需后台排查', details: '用户反馈：把 bug 转交主编排，不得发给 Chief。', triggerId: humanTriggerId })
+    assert.equal(delegated.failed, false, delegated.text)
+    const delegatedReceipt = JSON.parse(delegated.text)
+    assert.equal(delegatedReceipt.target, 'orchestrator')
+    assert.equal((await db.inbox.findById(delegatedReceipt.id))?.type, 'orchestrator')
+    assert.equal((await db.inbox.findById(delegatedReceipt.id))?.status, 'pending')
+    assert.ok((await orchestratorMail(humanTriggerId)).some(row => row.id === delegatedReceipt.id))
+    const passive = await call('delegate_to_orchestrator', { summary: '旁听提案转后台评估', details: '旁听提案需要后台主编排评估。', triggerId: passiveTriggerId })
+    assert.equal(passive.failed, false, passive.text)
+    assert.ok((await orchestratorMail(passiveTriggerId)).some(row => row.id === JSON.parse(passive.text).id))
+    assert.deepEqual(await chiefNotices(), [])
+    const orchestratorId = await waitFor(() => session.findOrchestrator())
+    const mailbox = await inbox.peek(orchestratorId)
+    assert.ok(mailbox?.messages.some(row => row.id === delegatedReceipt.id && row.message.includes('用户反馈')), 'orchestrator mailbox must hold the delegated feedback')
+
+    const asked = await call('ask_user', { triggerId: chiefBotTriggerId, question: '请主编排确认是否继续', options: [{ label: '继续' }, { label: '停止' }] })
+    assert.equal(asked.failed, true, asked.text)
+    assert.match(asked.text, /仅支持向人类提问|机器人/)
+    const botDelegated = await call('delegate_to_orchestrator', { summary: 'Chief 回复', details: 'Chief 聊天回复不是用户委托', triggerId: chiefBotTriggerId })
+    assert.equal(botDelegated.failed, true, botDelegated.text)
+    assert.match(botDelegated.text, /机器人|人类|Chief/)
+    assert.deepEqual(await orchestratorMail(chiefBotTriggerId), [])
+
+    const chatToChief = await call('send_channel', { purpose: 'notice', target: chiefTarget.target, chat: true, text: '用户想找你聊聊方案' })
+    assert.equal(chatToChief.failed, false, chatToChief.text)
+    assert.match(chatToChief.text, /purpose=notice/)
+    const chatRows = await chiefNotices()
+    assert.equal(chatRows.some(row => row.message === '用户想找你聊聊方案'), true)
+    assert.deepEqual((await orchestratorMail()).filter(row => row.message.includes('用户想找你聊聊方案')), [])
+
+    const observed = await call('read_channel', { resource: `thread/${threadId}`, view: 'meta' })
+    assert.equal(observed.failed, false, observed.text)
+    const groupReply = await call('send_channel', { purpose: 'answer', triggerId: humanTriggerId, text: '@Chief 用户想找你聊聊，请答复' })
+    assert.equal(groupReply.failed, false, groupReply.text)
+    assert.match(groupReply.text, /purpose=answer/)
+    assert.deepEqual((await orchestratorMail()).filter(row => row.message.includes('@Chief 用户想找你聊聊')), [])
   },
   async workerModelScope() {
     const p = await project('worker-model-scope')

@@ -1,0 +1,23 @@
+[上下文注入 rev=1]
+Enabled channels: DS Bot
+Disabled channels: QQ, 飞书, 微信
+
+DS Bot
+  self: Mesh
+  Admin: Chief
+  Bots:
+    - Mesh (self, Engineering delivery) target: tgt_bot_e815b7a0fc79
+    - Chief (main, Chief of Staff) target: tgt_bot_942a88402ea8
+    - admin target: tgt_bot_6b030cfb1f6e
+  Groups:
+    - DSH Supermesh target: tgt_group_992378649e43
+      Members: Mesh, Chief (admin)
+
+QQ
+  Status: disabled
+
+飞书
+  Status: disabled
+
+微信
+  Status: disabled

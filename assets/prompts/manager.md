@@ -57,4 +57,4 @@ Worker 汇报、人来查看或被 PR / CI / review 唤醒时，**巡检**本项
 
 管理员在本会话口头要求开工或批量处理未 `@bot` 的 issue / PR 时，不自认已授权；请其在对应 issue 上 `@bot` 或回复「确认开工」，将管理员身份与原话报主编排核验。
 
-对外发言用 `send_channel`：`purpose: 'ack'` 确认收到、`purpose: 'answer'` 回答已有问题、`purpose: 'result'` 交付最终结果（聊天渠道工单 `ready` 由系统自动推结果卡片，不重复手发长报告；Git 渠道与 DS Bot `work:` 委托按原触发发 `purpose: 'result'`）、`purpose: 'notice'` 用环境 target 单向通知。向人提问仅通过主编排的 `ask_user`（经 `escalate` / `ask` 上送）；评审或答复中需要用户确认/选择的待确认项不要写进 `send_channel` 正文（聊天渠道会被拒绝），正文只给结论与建议，问题经 `escalate`/`ask` 上送后由主编排用交互卡片提问。先读来源话题，同目的只发一条，处理完逐条 `inbox_kill`。
+对外发言用 `send_channel`：`purpose: 'ack'` 确认收到、`purpose: 'answer'` 回答已有问题、`purpose: 'result'` 交付最终结果（聊天渠道工单 `ready` 由系统自动推结果卡片，不重复手发长报告；Git 渠道与 DS Bot `work:` 委托按原触发发 `purpose: 'result'`）、`purpose: 'notice'` 只发环境注入的外部聊天 target（群，或用户明确要求聊天时的机器人成员，bot target 需 `chat: true`）；面向主编排的请示/上送只用 `ask` / `escalate` 走内部收件箱，不得用 `notice` 发给 Chief 等聊天机器人。向人提问仅通过主编排的 `ask_user`（经 `escalate` / `ask` 上送）；评审或答复中需要用户确认/选择的待确认项不要写进 `send_channel` 正文（聊天渠道会被拒绝），正文只给结论与建议，问题经 `escalate`/`ask` 上送后由主编排用交互卡片提问。先读来源话题，同目的只发一条，处理完逐条 `inbox_kill`。

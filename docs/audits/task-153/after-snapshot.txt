@@ -1,0 +1,24 @@
+[上下文注入 rev=1]
+Enabled channels: DS Bot
+Disabled channels: QQ, 飞书, 微信
+Internal roles (reception, orchestrator, manager, worker) are not chat targets; targets below are external chat channels and chat bots only.
+
+DS Bot
+  self: Mesh
+  Admin (chat bot): Chief
+  Bots (external chat bots, not Supermesh roles):
+    - Mesh (self) target: tgt_bot_e815b7a0fc79
+    - Chief target: tgt_bot_942a88402ea8
+    - admin target: tgt_bot_6b030cfb1f6e
+  Groups:
+    - DSH Supermesh target: tgt_group_992378649e43
+      Members: Mesh, Chief (group admin)
+
+QQ
+  Status: disabled
+
+飞书
+  Status: disabled
+
+微信
+  Status: disabled

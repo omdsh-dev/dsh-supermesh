@@ -11,7 +11,7 @@ import { session } from '@/service/session'
 
 export const delegate_to_orchestrator = defineTool({
   name: 'delegate_to_orchestrator',
-  description: '把需要深度思考、只读排查仓库/查 issue/PR、建单派工或跨项目协调的事项异步转交给同主代理的后台主编排（orchestrator）。普通聊天、寒暄、简单问答、查工单进度和无权限越权婉拒不要转交，由你直接秒回。',
+  description: '把需要后台主编排（orchestrator）处理的用户反馈、旁听提案、排查请求、通知、请示或跨项目协调事项异步写入同主代理主编排的内部收件箱。主编排是后台角色，不是 Chief/admin/main 等任何聊天机器人，也不是渠道 target；转交主编排只能用本工具，不得用 send_channel(notice) 发给聊天机器人。普通聊天、寒暄、简单问答、查工单进度和无权限越权婉拒直接回复，不转交。',
   parameters: {
     summary: {
       type: 'string',
@@ -57,6 +57,8 @@ export const delegate_to_orchestrator = defineTool({
     const trigger = resolvedTriggerId ? await db.trigger.findById(resolvedTriggerId) : null
     if (rawTriggerId && !trigger)
       throw new Error('来源触发不存在')
+    if (trigger && !trigger.human)
+      throw new Error('delegate_to_orchestrator 仅支持转交人类的用户反馈或请求；Chief 等聊天机器人成员的消息不是用户委托，也不是主编排回执，请按普通渠道聊天处理。')
     const rawThreadId = args.threadId?.trim()
     const threadId = (rawThreadId ? refs.resolve('th', rawThreadId) : '') || trigger?.threadId || null
     const thread = threadId ? await db.thread.findById(threadId) : null

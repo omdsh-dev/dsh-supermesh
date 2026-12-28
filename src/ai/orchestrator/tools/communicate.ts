@@ -39,7 +39,7 @@ function summarizeVisualNote(visual: VisualBlockInput): string {
 
 export const ask_user = defineTool({
   name: 'ask_user',
-  description: '向用户提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。省略 triggerId 时仅留在 Web 行动中心。',
+  description: '向人类提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。仅支持人类触发；机器人成员（如 Chief）不是人类或主编排，不能用 ask_user 向机器人发问。省略 triggerId 时仅留在 Web 行动中心。',
   parameters: {
     ...questionParameters,
     question: {
@@ -123,6 +123,8 @@ export const ask_user = defineTool({
     const trigger = triggerId ? await db.trigger.findById(triggerId) : null
     if (triggerId && !trigger)
       throw new Error('触发不存在')
+    if (trigger && !trigger.human)
+      throw new Error('ask_user 仅支持向人类提问，不能发给聊天机器人成员（如 Chief）；回复 Bot 委托请用 send_channel 的 answer/result，面向主编排的内部请示请用 delegate_to_orchestrator 或内部 ask / escalate。')
     const thread = trigger ? await db.thread.findById(trigger.threadId) : null
     if (trigger && (!thread || thread.kind === 'ci' || (thread.kind !== 'chat' && !thread.url)))
       throw new Error('该触发没有可回复地址')

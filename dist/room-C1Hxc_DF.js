@@ -24961,13 +24961,23 @@ function groupName(value, channelId) {
 	if (!clean || isGeneratedGroupTitle(channelId, clean)) return;
 	return clean;
 }
+const INTERNAL_ROLE_ALIASES = /* @__PURE__ */ new Map([
+	["reception", "reception"],
+	["前台", "reception"],
+	["前台接待", "reception"],
+	["orchestrator", "orchestrator"],
+	["主编排", "orchestrator"],
+	["后台主编排", "orchestrator"],
+	["manager", "manager"],
+	["项目编排", "manager"],
+	["worker", "worker"],
+	["执行会话", "worker"]
+]);
+function internalRoleOf(value) {
+	return INTERNAL_ROLE_ALIASES.get(value.trim().toLowerCase());
+}
 function botLabel(bot) {
-	const tags = [
-		bot.main ? "main" : void 0,
-		bot.self ? "self" : void 0,
-		bot.role && bot.role !== "main" ? bot.role : void 0
-	].filter((tag) => Boolean(tag));
-	return `${bot.name}${tags.length ? ` (${tags.join(", ")})` : ""}`;
+	return `${bot.name}${bot.self ? " (self)" : ""}`;
 }
 function describeBot(bot) {
 	return `${botLabel(bot)} target: ${bot.target}`;
@@ -25031,7 +25041,6 @@ async function buildFullEnvironment() {
 						name: entry.name,
 						...entry.role ? { role: entry.role } : {},
 						self: entry.self,
-						main: entry.main,
 						memberGroupKeys: /* @__PURE__ */ new Set()
 					});
 					const groups = /* @__PURE__ */ new Map();
@@ -25166,7 +25175,6 @@ function fullSignatureOf(environment) {
 				bot.name,
 				bot.role ?? "",
 				bot.self,
-				bot.main,
 				bot.target
 			]),
 			groups: channel.dsBot.groups && [...channel.dsBot.groups.values()].map((group) => [
@@ -25311,8 +25319,7 @@ async function visibleEnvironment(full, identity, currentRevision) {
 					...bot.unavailable ? { unavailable: true } : {},
 					id: bot.id,
 					...bot.role ? { role: bot.role } : {},
-					self: bot.self,
-					main: bot.main
+					self: bot.self
 				};
 				bots.push(copy);
 				targets.push(copy);
@@ -25370,7 +25377,11 @@ function groupLine(group) {
 function snapshotBody(catalog) {
 	const enabled = catalog.channels.filter((channel) => channel.enabled).map((channel) => channel.name);
 	const disabled = catalog.channels.filter((channel) => !channel.enabled).map((channel) => channel.name);
-	const lines = [`Enabled channels: ${enabled.join(", ") || "(none)"}`, `Disabled channels: ${disabled.join(", ") || "(none)"}`];
+	const lines = [
+		`Enabled channels: ${enabled.join(", ") || "(none)"}`,
+		`Disabled channels: ${disabled.join(", ") || "(none)"}`,
+		"Internal roles (reception, orchestrator, manager, worker) are not chat targets; targets below are external chat channels and chat bots only."
+	];
 	for (const channel of catalog.channels) {
 		lines.push("", channel.name);
 		if (!channel.enabled) {
@@ -25384,11 +25395,11 @@ function snapshotBody(catalog) {
 		if (channel.dsBot) {
 			const ds = channel.dsBot;
 			lines.push(`  self: ${ds.self ?? "unavailable"}`);
-			lines.push(`  Admin: ${ds.admin ?? "unavailable"}`);
+			lines.push(`  Admin (chat bot): ${ds.admin ?? "unavailable"}`);
 			if (!ds.bots) lines.push("  Bots: unavailable");
 			else if (!ds.bots.length) lines.push("  Bots: (none)");
 			else {
-				lines.push("  Bots:");
+				lines.push("  Bots (external chat bots, not Supermesh roles):");
 				for (const bot of ds.bots) lines.push(`    - ${botLabel(bot)} target: ${bot.target}`);
 			}
 			if (!ds.groups) lines.push("  Groups: unavailable");
@@ -25398,7 +25409,7 @@ function snapshotBody(catalog) {
 				for (const group of ds.groups) {
 					lines.push(`    ${groupLine(group)}`);
 					if (group.members) {
-						const members = group.members.map((member) => `${member.name}${member.admin ? " (admin)" : ""}`).join(", ");
+						const members = group.members.map((member) => `${member.name}${member.admin ? " (group admin)" : ""}`).join(", ");
 						lines.push(`      Members: ${members || "unavailable"}${group.rosterComplete === false ? " (partial)" : ""}`);
 					} else lines.push("      Members: unavailable");
 				}
@@ -25429,7 +25440,7 @@ function diffDsBot(lines, before, after) {
 		groups: []
 	};
 	scalarDiff(lines, "DS Bot / self", old.self, after.self);
-	scalarDiff(lines, "DS Bot / Admin", old.admin, after.admin);
+	scalarDiff(lines, "DS Bot / Admin (chat bot)", old.admin, after.admin);
 	const oldBots = new Map((old.bots ?? []).map((bot) => [bot.id, bot]));
 	const newBots = new Map((after.bots ?? []).map((bot) => [bot.id, bot]));
 	for (const bot of oldBots.values()) if (!newBots.has(bot.id)) lines.push(`- DS Bot / Bots: ${bot.name}（已不存在，target ${bot.target} 失效）`);
@@ -25463,7 +25474,7 @@ function diffDsBot(lines, before, after) {
 		for (const member of newMembers.values()) {
 			const priorMember = oldMembers.get(member.id);
 			if (!priorMember) lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`);
-			else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin) lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? " (admin)" : ""} → ${member.name}${member.admin ? " (admin)" : ""}`);
+			else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin) lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? " (group admin)" : ""} → ${member.name}${member.admin ? " (group admin)" : ""}`);
 		}
 	}
 }
@@ -29544,7 +29555,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-DW6kKA9w.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-C-ySonR1.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29592,7 +29603,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-Bxsc9CNS.js");
+					const { chat } = await import("./chat-W6olKXWQ.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29612,10 +29623,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-Bxsc9CNS.js");
+			const { chat } = await import("./chat-W6olKXWQ.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-DW6kKA9w.js");
+			const { bot } = await import("./bot-C-ySonR1.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -37925,12 +37936,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-DW6kKA9w.js");
+			const { bot } = await import("./bot-C-ySonR1.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-Bxsc9CNS.js");
+			const { chat } = await import("./chat-W6olKXWQ.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37989,7 +38000,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-Bxsc9CNS.js");
+	const { chat } = await import("./chat-W6olKXWQ.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39695,7 +39706,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-Bxsc9CNS.js");
+	const { chat } = await import("./chat-W6olKXWQ.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39790,7 +39801,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-Bxsc9CNS.js");
+		const { chat } = await import("./chat-W6olKXWQ.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -45006,4 +45017,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { channelResource as $, askWait as A, now as At, courier as B, authorization as C, listChatChannelIds as Ct, references as D, DSH_PLUGIN_HOME as Dt, inbox as E, isOpenAsk as Et, isGitChannelId as F, ChannelError as Ft, triggerStrength as G, latestTriggerStrength as H, githubResource as I, setting as J, chat as K, project as L, shell as M, record$2 as Mt, getGitProvider as N, text as Nt, chatEnvironment as O, isForbiddenRepoPath as Ot, hasGitCapability as P, timestamp as Pt, assertRoleCanReadThread as Q, repository as R, triggerRouting as S, isChatChannelId as St, bot as T, summarizeTicketPullRequests as Tt, registerMissingThreads as U, isChannelAdministrator as V, resolveChatTriggerAuthority as W, ticketAllowed as X, addressedToBot as Y, ticketAuthorizationRequired as Z, hasTicketApprovalGrant as _, CHAT_SCENARIO_PRESET_LABELS as _t, worker as a, relayChatAskToReception as at, resolveEffectiveTicketPolicy as b, resolveEffectivePersona as bt, notifyTicketReady as c, requireObserved as ct, server as d, processing as dt, filterContextThreadsForRole as et, isMemorySection as f, readChatArchive as ft, findTicketApprovalGrant as g, defineService as gt, consumeTicketApprovalGrant as h, ticketMedia as ht, extractBotScopeAndId as i, markThread as it, git$1 as j, number as jt, askScopeKeyOf as k, digest as kt, result as l, shortKind as lt, channel as m, deliverable as mt, formatRoundContext as n, isThreadSubscribedForTrigger as nt, notifyFeishuTicketCreated as o, relayChatReplyToReception as ot, memory as p, singlet as pt, roleModel as q, enqueueQuestion as r, looksLikeUncardedQuestion as rt, syncRunningFeishuProgressCards as s, replyKey as st, registerDsBot as t, filterTicketThreadsForRole as tt, session as u, questionParameters as ut, normalizeAndValidateTicketApproval as v, extractChatScopeAndId as vt, authorizationDenialMessage as w, db as wt, isBotChannelId as x, resolveGroupPolicy as xt, registerTicketApproval as y, isGroupListened as yt, worktree as z };
+export { assertRoleCanReadThread as $, askScopeKeyOf as A, digest as At, worktree as B, authorization as C, isChatChannelId as Ct, references as D, isOpenAsk as Dt, inbox as E, summarizeTicketPullRequests as Et, hasGitCapability as F, timestamp as Ft, resolveChatTriggerAuthority as G, isChannelAdministrator as H, isGitChannelId as I, ChannelError as It, roleModel as J, triggerStrength as K, githubResource as L, git$1 as M, number as Mt, shell as N, record$2 as Nt, chatEnvironment as O, DSH_PLUGIN_HOME as Ot, getGitProvider as P, text as Pt, ticketAuthorizationRequired as Q, project as R, triggerRouting as S, resolveGroupPolicy as St, bot as T, db as Tt, latestTriggerStrength as U, courier as V, registerMissingThreads as W, addressedToBot as X, setting as Y, ticketAllowed as Z, hasTicketApprovalGrant as _, defineService as _t, worker as a, markThread as at, resolveEffectiveTicketPolicy as b, isGroupListened as bt, notifyTicketReady as c, replyKey as ct, server as d, questionParameters as dt, channelResource as et, isMemorySection as f, processing as ft, findTicketApprovalGrant as g, ticketMedia as gt, consumeTicketApprovalGrant as h, deliverable as ht, extractBotScopeAndId as i, looksLikeUncardedQuestion as it, askWait as j, now as jt, internalRoleOf as k, isForbiddenRepoPath as kt, result as l, requireObserved as lt, channel as m, singlet as mt, formatRoundContext as n, filterTicketThreadsForRole as nt, notifyFeishuTicketCreated as o, relayChatAskToReception as ot, memory as p, readChatArchive as pt, chat as q, enqueueQuestion as r, isThreadSubscribedForTrigger as rt, syncRunningFeishuProgressCards as s, relayChatReplyToReception as st, registerDsBot as t, filterContextThreadsForRole as tt, session as u, shortKind as ut, normalizeAndValidateTicketApproval as v, CHAT_SCENARIO_PRESET_LABELS as vt, authorizationDenialMessage as w, listChatChannelIds as wt, isBotChannelId as x, resolveEffectivePersona as xt, registerTicketApproval as y, extractChatScopeAndId as yt, repository as z };
