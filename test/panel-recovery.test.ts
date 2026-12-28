@@ -20,6 +20,10 @@ import { worker } from '@/service/worker'
 
 const at = '2026-12-20T00:00:00.000Z'
 const suffix = () => randomUUID().slice(0, 8)
+const createdProjects: string[] = []
+const createdThreads: string[] = []
+const createdTickets: string[] = []
+const createdTriggers: string[] = []
 function jsonRequest(path: string, method: string, body?: unknown) {
   return new Request(`http://localhost${path}`, {
     method,
@@ -38,6 +42,7 @@ const processingApp = new H3().get('/processing', processingGet).post('/processi
 
 async function setupProject() {
   const id = `p-${suffix()}`
+  createdProjects.push(id)
   await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).onConflict(oc => oc.column('id').doNothing()).execute()
   await db.insertInto('project').values({ id, name: id, enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
   return id
@@ -46,6 +51,7 @@ async function setupProject() {
 async function setupThread(projectId: string, channelId = 'github', triage: 'claimed' | 'pending' = 'claimed') {
   const repo = `org/${suffix()}`
   const id = `${channelId}:${repo}:1`
+  createdThreads.push(id)
   await db.insertInto('thread').values({
     id,
     channelId,
@@ -77,11 +83,13 @@ async function createTicket(projectId: string, threadId: string, input: { channe
   const created = await ticketIssues.create({ projectId, title: '任务', threadIds: [threadId], authorization: prepared })
   if (!('ticketId' in created))
     throw new Error(JSON.stringify(created.errors))
+  createdTickets.push(created.ticketId)
   return created
 }
 
 async function seedTrigger(threadId: string, input: { human?: boolean, actorName?: string, mentioned?: boolean, text?: string, kind?: 'comment' | 'open' } = {}) {
   const id = `${threadId}:tr:${suffix()}`
+  createdTriggers.push(id)
   await db.trigger.ingest({
     id,
     channelId: threadId.split(':')[0]!,
@@ -114,6 +122,10 @@ async function failedWorkerTicket(projectId: string, threadId: string, input: { 
 }
 
 beforeEach(async () => {
+  createdProjects.length = 0
+  createdThreads.length = 0
+  createdTickets.length = 0
+  createdTriggers.length = 0
   await processing.setPaused(false)
   await setting.save({ administrators: [], inferred: 'observe' })
 })
@@ -121,6 +133,37 @@ beforeEach(async () => {
 afterEach(async () => {
   await processing.setPaused(false)
   await setting.save({ administrators: [], inferred: 'observe' })
+  if (createdTriggers.length) {
+    await db.deleteFrom('inbox').where('triggerId', 'in', createdTriggers).execute()
+    await db.deleteFrom('trigger_disposition').where('triggerId', 'in', createdTriggers).execute()
+    await db.deleteFrom('trigger_fanout').where('triggerId', 'in', createdTriggers).execute()
+    await db.deleteFrom('trigger_handback').where('triggerId', 'in', createdTriggers).execute()
+    await db.deleteFrom('trigger_route').where('triggerId', 'in', createdTriggers).execute()
+    await db.deleteFrom('trigger_thread').where('triggerId', 'in', createdTriggers).execute()
+  }
+  if (createdTickets.length) {
+    await db.deleteFrom('inbox').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('worker').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_authorization').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_thread').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_link').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_link').where('relatedId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_media').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket_repository').where('ticketId', 'in', createdTickets).execute()
+    await db.deleteFrom('ticket').where('id', 'in', createdTickets).execute()
+  }
+  if (createdThreads.length) {
+    await db.deleteFrom('inbox').where('threadId', 'in', createdThreads).execute()
+    await db.deleteFrom('ticket_thread').where('threadId', 'in', createdThreads).execute()
+  }
+  if (createdTriggers.length)
+    await db.deleteFrom('trigger').where('id', 'in', createdTriggers).execute()
+  if (createdThreads.length)
+    await db.deleteFrom('thread').where('id', 'in', createdThreads).execute()
+  if (createdProjects.length) {
+    await db.deleteFrom('inbox').where('projectId', 'in', createdProjects).execute()
+    await db.deleteFrom('project').where('id', 'in', createdProjects).execute()
+  }
 })
 
 afterAll(async () => {

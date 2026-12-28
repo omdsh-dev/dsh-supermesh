@@ -10540,7 +10540,7 @@ const dicts = {
 		processingPaused: "Processing paused",
 		processingRunning: "Processing",
 		processingPausedTag: "Processing paused",
-		processingHint: "While paused, new dispatch, delivery, automatic replies and evaluations stop. Running turns finish, sources keep recording triggers, and queued work resumes when you resume processing.",
+		processingHint: "Pauses new work, delivery, replies and eval; turns finish; sources record.",
 		processingPause: "Pause processing",
 		processingResume: "Resume processing",
 		processingPausing: "Pausing…",
