@@ -18,7 +18,8 @@ import { defineService } from '@/utils/service'
 let syncing: Promise<Selectable<DB['project']>[]> | undefined
 let controller = new AbortController()
 let stopped = false
-const factsCache = new Map<string, { value: { directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null, expiresAt: number }>()
+interface RepositoryFacts { directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean, isGit: boolean }
+const factsCache = new Map<string, { value: RepositoryFacts | null, expiresAt: number }>()
 const FACTS_TTL_MS = 30_000
 const COLLECTION_STATE = 'collection_status'
 
@@ -30,6 +31,7 @@ export interface CollectionStatus {
 
 export interface ProjectRepositoryView extends Selectable<DB['repository']> {
   available: boolean
+  gitAvailable: boolean
 }
 
 export interface ProjectListItem extends Selectable<DB['project']> {
@@ -65,12 +67,12 @@ export const project = defineService({
     const allRepos = await db.repository.listByProjectIds(rows.map(row => row.id))
     const collection = new Map(statuses.map(row => [row.name.slice(0, row.name.length - COLLECTION_STATE.length - 1), collectionStatus(row.value)]))
     const reposByProject = new Map<string, Selectable<DB['repository']>[]>()
-    const availability = new Map<string, Promise<boolean>>()
+    const availability = new Map<string, Promise<{ available: boolean, gitAvailable: boolean }>>()
     for (const repo of allRepos) {
       if (!availability.has(repo.id)) {
-        availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost)
-          .then(facts => Boolean(facts && samePath(facts.directory, repo.directory)))
-          .catch(() => false))
+        availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost, true)
+          .then(facts => ({ available: Boolean(facts && samePath(facts.directory, repo.directory)), gitAvailable: Boolean(facts?.isGit) }))
+          .catch(() => ({ available: false, gitAvailable: false })))
       }
       const list = reposByProject.get(repo.projectId)
       if (list)
@@ -80,10 +82,10 @@ export const project = defineService({
     }
     return Promise.all(rows.map(async (current) => {
       const projectRepos = reposByProject.get(current.id) ?? []
-      const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => ({
-        ...repo,
-        available: await availability.get(repo.id)!,
-      })))
+      const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => {
+        const state = await availability.get(repo.id)!
+        return { ...repo, available: state.available, gitAvailable: state.gitAvailable }
+      }))
       const available = repositories.length === 0 || repositories.some(repo => repo.available)
       return {
         ...current,
@@ -236,21 +238,15 @@ export async function registerMeshWorkspaces(
   }
 }
 
-async function repositoryFacts(directory: string, gitlabHost?: string): Promise<{ directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null> {
+async function repositoryFacts(directory: string, gitlabHost?: string, fresh = false): Promise<RepositoryFacts | null> {
   const key = `${resolve(directory)}\0${gitlabHost ?? ''}`
-  const cached = factsCache.get(key)
-  if (cached && cached.expiresAt > Date.now())
-    return cached.value
-  let facts: Awaited<ReturnType<typeof worktree.peek>>
-  try {
-    facts = await worktree.peek(directory)
+  if (!fresh) {
+    const cached = factsCache.get(key)
+    if (cached && cached.expiresAt > Date.now())
+      return cached.value
   }
-  catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null
-    throw error
-  }
-  let resolved: { directory: string, remoteUrl: string | null, defaultBranch: string | null, isWorktree: boolean } | null
+  const facts = await worktree.identify(directory)
+  let resolved: RepositoryFacts | null
   if (!facts) {
     resolved = null
   }
@@ -263,6 +259,7 @@ async function repositoryFacts(directory: string, gitlabHost?: string): Promise<
       remoteUrl: normalizedRemote,
       defaultBranch: facts.defaultBranch,
       isWorktree: facts.isWorktree,
+      isGit: facts.isGit,
     }
   }
   factsCache.set(key, { value: resolved, expiresAt: Date.now() + FACTS_TTL_MS })

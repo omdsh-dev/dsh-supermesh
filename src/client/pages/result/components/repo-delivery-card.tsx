@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshTicketidResultResponse } from '@/client/apis/index.type'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconFolderCloseRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useState } from 'react'
 import { GitBranchIcon } from '@/client/components/icons'
 import { useTranslation } from '@/client/hooks/use-translation'
@@ -20,6 +20,12 @@ export interface RepoConflictState {
 export function isNoChangeRepo(repo: ResultRepoItem): boolean {
   return (repo.status === 'closed' && repo.mergeMethod === 'no_changes')
     || (repo.status !== 'merged' && !repo.mergeError && !repo.diff.error && !repo.diff.filesChanged && !repo.diff.aheadCommits && !repo.diff.uncommittedChanges && !repo.prUrl && repo.status !== 'pending')
+}
+
+export function resultRepositoryKindLabel(gitAvailable: boolean, hasPrUrl: boolean, isPrDelivery: boolean): 'resultPageRepoKindPr' | 'resultPageRepoKindLocal' | null {
+  if (!gitAvailable || hasPrUrl)
+    return null
+  return isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal'
 }
 
 export function RepoDeliveryCard({
@@ -53,8 +59,12 @@ export function RepoDeliveryCard({
 
   const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null
   const isNoChanges = isNoChangeRepo(repo)
-  const canMerge = !isTask && !isNoChanges && !ticketClosed && repo.status !== 'merged' && repo.status !== 'closed'
+  const canMerge = repo.gitAvailable && repo.availableMergeMethods.length > 0 && !isTask && !isNoChanges && !ticketClosed && repo.status !== 'merged' && repo.status !== 'closed'
+  const statusLabel = t(repo.gitAvailable
+    ? (isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])
+    : (repo.status === 'ready' ? 'resultPageRepoPlainReady' : REPO_STATUS_LABELS[repo.status]))
   const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes('pr'))
+  const kindLabel = resultRepositoryKindLabel(repo.gitAvailable, Boolean(prUrl), isPrDelivery)
   const conflictFiles = conflictState?.conflictFiles ?? []
   const errorText = conflictState?.error ?? repo.mergeError
   const hasConflictOrError = !merging && repo.status !== 'merged' && Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText)
@@ -64,12 +74,14 @@ export function RepoDeliveryCard({
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)">
-            <GitBranchIcon width={15} height={15} className="shrink-0" />
+            {repo.gitAvailable
+              ? <GitBranchIcon width={15} height={15} className="shrink-0" />
+              : <IconFolderCloseRegular size={15} className="shrink-0" />}
             <span className="text-[13px] font-semibold text-(--dsw-alias-label-primary)">{repo.repositoryName}</span>
-            {!prUrl && <span>{t(isPrDelivery ? 'resultPageRepoKindPr' : 'resultPageRepoKindLocal')}</span>}
+            {kindLabel && <span>{t(kindLabel)}</span>}
             <RepositoryChecks checks={repo} />
             <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4">
-              {t(isNoChanges ? 'resultPageRepoNoChanges' : REPO_STATUS_LABELS[repo.status])}
+              {statusLabel}
             </span>
           </div>
           {(repo.branch || repo.baseBranch) && (
@@ -77,6 +89,7 @@ export function RepoDeliveryCard({
               {[repo.branch, repo.baseBranch].filter(Boolean).join(' → ')}
             </span>
           )}
+          {!repo.gitAvailable && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('resultPagePlainDirectoryHint')}</p>}
         </div>
 
         {canMerge && (

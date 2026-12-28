@@ -739,6 +739,7 @@ export const worker = defineService({
           const prompt = formatWorkerDispatchPrompt({
             ticket: { ...ticket, workspaceDir: targetDir },
             worktree: !direct,
+            plainDirectory: direct && (await Promise.all(latestRepos.map(repo => repositoryService.gitAvailable(repo.repositoryId)))).some(available => !available),
             settings: { ...settings, uiVideoDemo },
             sources,
             repositories: latestRepos.map(repo => ({

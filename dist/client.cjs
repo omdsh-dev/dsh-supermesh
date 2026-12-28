@@ -8735,6 +8735,8 @@ const dicts = {
 		resultPageMergeMethod: "合入方式",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "本地",
+		resultPagePlainDirectoryHint: "该目录不是 Git 仓库，不支持 Diff 合入；验收后可直接结单。",
+		resultPageRepoPlainReady: "待验收",
 		resultPageNoReposTitle: "无代码仓库变更",
 		resultPageNoReposDesc: "核对交付内容后可直接确认完成。",
 		resultPageMergeAll: "全部合入",
@@ -8859,21 +8861,25 @@ const dicts = {
 		projectEmptyTitle: "还没有分组",
 		projectEmptyDesc: "新建分组后，可以添加已有仓库。同一仓库可以加入多个分组。",
 		projectNoRepos: "此分组还没有仓库",
-		projectAddRepoButton: "添加仓库",
-		projectAddRepoTitle: "添加仓库",
-		projectAddRepoDesc: "输入 GitHub 或 GitLab 地址克隆仓库，或留空远程地址，直接添加本地已有的 Git 仓库。",
+		projectAddRepoButton: "添加目录或仓库",
+		projectAddRepoTitle: "添加目录或仓库",
+		projectAddRepoDesc: "输入 GitHub 或 GitLab 地址克隆仓库，或留空远程地址添加本地目录。支持 Git 仓库与普通非 Git 目录，添加普通目录不会执行 git init。",
 		projectLocalNameHelp: "默认使用本地目录名，可自定义。",
 		projectClonePathHelp: "可选。指定克隆目标的绝对路径，留空使用默认目录。",
-		projectLocalPathHelp: "填写本地已有 Git 仓库的绝对路径。",
+		projectLocalPathHelp: "填写本地已有目录的绝对路径，支持 Git 仓库或普通非 Git 目录（不会自动初始化 Git）。",
 		projectAddRepoDirectory: "本地目录路径",
-		projectAddRepoDirectoryPlaceholder: "/path/to/your/git-repo",
+		projectAddRepoDirectoryPlaceholder: "/path/to/your/project",
 		projectAddRepoName: "仓库显示名称",
 		projectAddRepoDefaultBranch: "默认目标分支（可选）",
 		projectAddRepoDefaultBranchPlaceholder: "例如：main（留空自动探测）",
 		projectAddRepoSubmitting: "正在添加…",
-		projectAddRepoFailed: "添加仓库失败，请检查本地目录路径后重试。",
-		projectRepoLocalOnly: "纯本地仓库",
+		projectAddRepoFailed: "添加目录失败，请检查本地目录路径后重试。",
+		projectAddRepoDirectoryInvalid: "目录不存在或不是有效文件夹。",
+		projectRepoLocalOnly: "仅本地",
 		projectRepoUnavailable: "目录不可用",
+		projectRepoPlainDirectory: "普通目录",
+		projectRepoPlainHint: "本地普通目录，可直接用于任务与直接协作，不会自动初始化 Git；独立 worktree 与 PR/MR 需要 Git 仓库。",
+		projectRepoPlainEditHint: "普通目录没有 Git 分支；如需独立 worktree 或 PR/MR，请自行在目录中执行 git init，系统不会自动初始化。",
 		projectRepoEditTitle: "编辑仓库",
 		settingPublicBaseUrl: "Web 面板外部访问地址（publicBaseUrl）",
 		settingPublicBaseUrlHelp: "用于飞书、QQ、微信结果卡片生成独立结果验收页直达链接；留空时默认使用当前 DSH Web 服务地址。",
@@ -10332,6 +10338,8 @@ const dicts = {
 		resultPageMergeMethod: "Merge method",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "Local",
+		resultPagePlainDirectoryHint: "This directory is not a Git repository, so diff merge is unavailable. You can accept and close the ticket after review.",
+		resultPageRepoPlainReady: "Ready for acceptance",
 		resultPageNoReposTitle: "No code repository changes",
 		resultPageNoReposDesc: "This ticket delivered conclusions or external work. Confirm when satisfied.",
 		resultPageMergeAll: "Merge all",
@@ -10456,21 +10464,25 @@ const dicts = {
 		projectEmptyTitle: "No groups yet",
 		projectEmptyDesc: "Create a group and add existing repositories. A repository can belong to multiple groups.",
 		projectNoRepos: "No repositories in this group yet",
-		projectAddRepoButton: "Add repository",
-		projectAddRepoTitle: "Add repository",
-		projectAddRepoDesc: "Enter a GitHub or GitLab URL to clone a repository, or leave it blank to add an existing local Git repository.",
+		projectAddRepoButton: "Add directory or repository",
+		projectAddRepoTitle: "Add directory or repository",
+		projectAddRepoDesc: "Enter a GitHub or GitLab URL to clone a repository, or leave it blank to add a local directory. Git repositories and plain non-Git directories are supported; adding a plain directory never runs git init.",
 		projectLocalNameHelp: "Defaults to the local folder name. You can rename it.",
 		projectClonePathHelp: "Optional. Enter an absolute clone destination or leave blank for the default directory.",
-		projectLocalPathHelp: "Enter the absolute path to an existing local Git repository.",
+		projectLocalPathHelp: "Enter the absolute path to an existing directory. Git repositories and plain non-Git directories are supported and Git is never initialized automatically.",
 		projectAddRepoDirectory: "Local directory path",
-		projectAddRepoDirectoryPlaceholder: "/path/to/your/git-repo",
+		projectAddRepoDirectoryPlaceholder: "/path/to/your/project",
 		projectAddRepoName: "Display name",
 		projectAddRepoDefaultBranch: "Default base branch (optional)",
 		projectAddRepoDefaultBranchPlaceholder: "e.g. main (auto-detected if empty)",
 		projectAddRepoSubmitting: "Adding…",
-		projectAddRepoFailed: "Failed to add repository. Check the local directory path and try again.",
+		projectAddRepoFailed: "Failed to add directory. Check the local directory path and try again.",
+		projectAddRepoDirectoryInvalid: "The directory does not exist or is not a valid folder.",
 		projectRepoLocalOnly: "Local only",
 		projectRepoUnavailable: "Unavailable",
+		projectRepoPlainDirectory: "Plain directory",
+		projectRepoPlainHint: "Local plain directory for tasks and direct work; Git is never initialized automatically, and isolated worktrees and PR/MR require a Git repository.",
+		projectRepoPlainEditHint: "Plain directories have no Git branch. Run git init yourself if you need isolated worktrees or PR/MR; Supermesh never initializes Git automatically.",
 		projectRepoEditTitle: "Edit repository",
 		settingPublicBaseUrl: "Web Panel Public URL (publicBaseUrl)",
 		settingPublicBaseUrlHelp: "Used to generate direct result-page links in Feishu, QQ, and WeChat cards. Leave empty to use the current DSH Web origin.",
@@ -80671,6 +80683,10 @@ function RepositoryChecks(t0) {
 function isNoChangeRepo(repo) {
 	return repo.status === "closed" && repo.mergeMethod === "no_changes" || repo.status !== "merged" && !repo.mergeError && !repo.diff.error && !repo.diff.filesChanged && !repo.diff.aheadCommits && !repo.diff.uncommittedChanges && !repo.prUrl && repo.status !== "pending";
 }
+function resultRepositoryKindLabel(gitAvailable, hasPrUrl, isPrDelivery) {
+	if (!gitAvailable || hasPrUrl) return null;
+	return isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal";
+}
 function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, merging, resolving, conflictState, onMerge, onResolveConflict }) {
 	const { t } = useTranslation();
 	const methods = repo.availableMergeMethods.length > 0 ? [
@@ -80683,8 +80699,10 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, m
 	const effectiveMethod = methods.includes(selectedMethod) ? selectedMethod : defaultMethod;
 	const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
 	const isNoChanges = isNoChangeRepo(repo);
-	const canMerge = !isTask && !isNoChanges && !ticketClosed && repo.status !== "merged" && repo.status !== "closed";
+	const canMerge = repo.gitAvailable && repo.availableMergeMethods.length > 0 && !isTask && !isNoChanges && !ticketClosed && repo.status !== "merged" && repo.status !== "closed";
+	const statusLabel = t(repo.gitAvailable ? isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status] : repo.status === "ready" ? "resultPageRepoPlainReady" : REPO_STATUS_LABELS[repo.status]);
 	const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes("pr"));
+	const kindLabel = resultRepositoryKindLabel(repo.gitAvailable, Boolean(prUrl), isPrDelivery);
 	const conflictFiles = conflictState?.conflictFiles ?? [];
 	const errorText = conflictState?.error ?? repo.mergeError;
 	const hasConflictOrError = !merging && repo.status !== "merged" && Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText);
@@ -80695,29 +80713,39 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, m
 				className: "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "flex min-w-0 flex-[1_1_14rem] flex-col gap-1",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-								width: 15,
-								height: 15,
-								className: "shrink-0"
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "text-[13px] font-semibold text-(--dsw-alias-label-primary)",
-								children: repo.repositoryName
-							}),
-							!prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal") }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4",
-								children: t(isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status])
-							})
-						]
-					}), (repo.branch || repo.baseBranch) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: "font-mono text-xs text-(--dsw-alias-label-secondary)",
-						children: [repo.branch, repo.baseBranch].filter(Boolean).join(" → ")
-					})]
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)",
+							children: [
+								repo.gitAvailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+									width: 15,
+									height: 15,
+									className: "shrink-0"
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular, {
+									size: 15,
+									className: "shrink-0"
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "text-[13px] font-semibold text-(--dsw-alias-label-primary)",
+									children: repo.repositoryName
+								}),
+								kindLabel && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(kindLabel) }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+									className: "inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4",
+									children: statusLabel
+								})
+							]
+						}),
+						(repo.branch || repo.baseBranch) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "font-mono text-xs text-(--dsw-alias-label-secondary)",
+							children: [repo.branch, repo.baseBranch].filter(Boolean).join(" → ")
+						}),
+						!repo.gitAvailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+							children: t("resultPagePlainDirectoryHint")
+						})
+					]
 				}), canMerge && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "ml-auto flex min-w-0 flex-wrap items-center gap-2",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MergeMethodSelect, {
@@ -81919,7 +81947,7 @@ function parseRepositoryRemote(value, gitlabHost = "https://gitlab.com") {
 }
 // src/client/pages/project/components/add-repository-modal.tsx
 function AddRepositoryModal(t0) {
-	const $ = (0, import_dist.c)(142);
+	const $ = (0, import_dist.c)(144);
 	const { gitlabHost, onClose, onAdded } = t0;
 	const { t } = useTranslation();
 	const client = useQueryClient();
@@ -81995,398 +82023,405 @@ function AddRepositoryModal(t0) {
 	} else t5 = $[21];
 	const addMutation = useMutation(t5);
 	let t6;
-	if ($[22] !== addMutation.isPending || $[23] !== onClose) {
-		t6 = () => !addMutation.isPending && onClose();
-		$[22] = addMutation.isPending;
-		$[23] = onClose;
-		$[24] = t6;
-	} else t6 = $[24];
+	if ($[22] !== addMutation.error || $[23] !== t || $[24] !== url) {
+		t6 = addMutation.error instanceof Error ? addMutation.error.message === "invalid_repository_directory" ? t("projectAddRepoDirectoryInvalid") : addMutation.error.message : t(url ? "settingRepositoryAddFailed" : "projectAddRepoFailed");
+		$[22] = addMutation.error;
+		$[23] = t;
+		$[24] = url;
+		$[25] = t6;
+	} else t6 = $[25];
+	const errorMessage = t6;
 	let t7;
-	if ($[25] !== t) {
-		t7 = t("projectAddRepoTitle");
-		$[25] = t;
-		$[26] = t7;
-	} else t7 = $[26];
+	if ($[26] !== addMutation.isPending || $[27] !== onClose) {
+		t7 = () => !addMutation.isPending && onClose();
+		$[26] = addMutation.isPending;
+		$[27] = onClose;
+		$[28] = t7;
+	} else t7 = $[28];
 	let t8;
-	if ($[27] !== t) {
-		t8 = t("projectAddRepoDesc");
-		$[27] = t;
-		$[28] = t8;
-	} else t8 = $[28];
-	let t9;
 	if ($[29] !== t) {
-		t9 = t("commonCancel");
+		t8 = t("projectAddRepoTitle");
 		$[29] = t;
-		$[30] = t9;
-	} else t9 = $[30];
-	const t10 = addMutation.isPending;
-	let t11;
+		$[30] = t8;
+	} else t8 = $[30];
+	let t9;
 	if ($[31] !== t) {
-		t11 = t("commonCancel");
+		t9 = t("projectAddRepoDesc");
 		$[31] = t;
-		$[32] = t11;
-	} else t11 = $[32];
+		$[32] = t9;
+	} else t9 = $[32];
+	let t10;
+	if ($[33] !== t) {
+		t10 = t("commonCancel");
+		$[33] = t;
+		$[34] = t10;
+	} else t10 = $[34];
+	const t11 = addMutation.isPending;
 	let t12;
-	if ($[33] !== addMutation.isPending || $[34] !== onClose || $[35] !== t11) {
-		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			variant: "outline",
-			disabled: t10,
-			onClick: onClose,
-			children: t11
-		});
-		$[33] = addMutation.isPending;
-		$[34] = onClose;
-		$[35] = t11;
+	if ($[35] !== t) {
+		t12 = t("commonCancel");
+		$[35] = t;
 		$[36] = t12;
 	} else t12 = $[36];
-	const t13 = addMutation.isPending || !valid;
-	let t14;
-	if ($[37] !== addMutation || $[38] !== onAdded) {
-		t14 = () => addMutation.mutate(void 0, { onSuccess: onAdded });
-		$[37] = addMutation;
-		$[38] = onAdded;
-		$[39] = t14;
-	} else t14 = $[39];
-	const t15 = addMutation.isPending ? "projectAddRepoSubmitting" : "projectAddRepoButton";
-	let t16;
-	if ($[40] !== t || $[41] !== t15) {
-		t16 = t(t15);
-		$[40] = t;
-		$[41] = t15;
-		$[42] = t16;
-	} else t16 = $[42];
-	let t17;
-	if ($[43] !== t13 || $[44] !== t14 || $[45] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			variant: "primary",
-			disabled: t13,
-			onClick: t14,
-			children: t16
+	let t13;
+	if ($[37] !== addMutation.isPending || $[38] !== onClose || $[39] !== t12) {
+		t13 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			variant: "outline",
+			disabled: t11,
+			onClick: onClose,
+			children: t12
 		});
-		$[43] = t13;
-		$[44] = t14;
+		$[37] = addMutation.isPending;
+		$[38] = onClose;
+		$[39] = t12;
+		$[40] = t13;
+	} else t13 = $[40];
+	const t14 = addMutation.isPending || !valid;
+	let t15;
+	if ($[41] !== addMutation || $[42] !== onAdded) {
+		t15 = () => addMutation.mutate(void 0, { onSuccess: onAdded });
+		$[41] = addMutation;
+		$[42] = onAdded;
+		$[43] = t15;
+	} else t15 = $[43];
+	const t16 = addMutation.isPending ? "projectAddRepoSubmitting" : "projectAddRepoButton";
+	let t17;
+	if ($[44] !== t || $[45] !== t16) {
+		t17 = t(t16);
+		$[44] = t;
 		$[45] = t16;
 		$[46] = t17;
 	} else t17 = $[46];
 	let t18;
-	if ($[47] !== t12 || $[48] !== t17) {
-		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t12, t17] });
-		$[47] = t12;
-		$[48] = t17;
-		$[49] = t18;
-	} else t18 = $[49];
-	const t19 = `${id}-remote`;
-	let t20;
-	if ($[50] !== t) {
-		t20 = t("settingRemoteUrl");
-		$[50] = t;
-		$[51] = t20;
-	} else t20 = $[51];
-	let t21;
-	if ($[52] !== t19 || $[53] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-			htmlFor: t19,
-			className: "text-xs font-medium",
-			children: t20
+	if ($[47] !== t14 || $[48] !== t15 || $[49] !== t17) {
+		t18 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+			variant: "primary",
+			disabled: t14,
+			onClick: t15,
+			children: t17
 		});
-		$[52] = t19;
-		$[53] = t20;
-		$[54] = t21;
-	} else t21 = $[54];
-	const t22 = `${id}-remote`;
-	let t23;
-	if ($[55] !== addMutation) {
-		t23 = (event) => {
+		$[47] = t14;
+		$[48] = t15;
+		$[49] = t17;
+		$[50] = t18;
+	} else t18 = $[50];
+	let t19;
+	if ($[51] !== t13 || $[52] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [t13, t18] });
+		$[51] = t13;
+		$[52] = t18;
+		$[53] = t19;
+	} else t19 = $[53];
+	const t20 = `${id}-remote`;
+	let t21;
+	if ($[54] !== t) {
+		t21 = t("settingRemoteUrl");
+		$[54] = t;
+		$[55] = t21;
+	} else t21 = $[55];
+	let t22;
+	if ($[56] !== t20 || $[57] !== t21) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+			htmlFor: t20,
+			className: "text-xs font-medium",
+			children: t21
+		});
+		$[56] = t20;
+		$[57] = t21;
+		$[58] = t22;
+	} else t22 = $[58];
+	const t23 = `${id}-remote`;
+	let t24;
+	if ($[59] !== addMutation) {
+		t24 = (event) => {
 			setRemote(event.currentTarget.value);
 			if (addMutation.isError) addMutation.reset();
 		};
-		$[55] = addMutation;
-		$[56] = t23;
-	} else t23 = $[56];
-	const t24 = Boolean(url) && !repository;
-	const t25 = `${id}-remote-help`;
-	let t26;
-	if ($[57] !== addMutation.isPending || $[58] !== remote || $[59] !== t22 || $[60] !== t23 || $[61] !== t24 || $[62] !== t25) {
-		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-			id: t22,
+		$[59] = addMutation;
+		$[60] = t24;
+	} else t24 = $[60];
+	const t25 = Boolean(url) && !repository;
+	const t26 = `${id}-remote-help`;
+	let t27;
+	if ($[61] !== addMutation.isPending || $[62] !== remote || $[63] !== t23 || $[64] !== t24 || $[65] !== t25 || $[66] !== t26) {
+		t27 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+			id: t23,
 			value: remote,
-			onChange: t23,
+			onChange: t24,
 			disabled: addMutation.isPending,
 			placeholder: "https://github.com/owner/repository.git",
 			autoComplete: "off",
 			spellCheck: false,
-			"aria-invalid": t24,
-			"aria-describedby": t25
+			"aria-invalid": t25,
+			"aria-describedby": t26
 		});
-		$[57] = addMutation.isPending;
-		$[58] = remote;
-		$[59] = t22;
-		$[60] = t23;
-		$[61] = t24;
-		$[62] = t25;
-		$[63] = t26;
-	} else t26 = $[63];
-	const t27 = `${id}-remote-help`;
-	let t28;
-	if ($[64] !== t) {
-		t28 = t("settingRepositoryRemoteHelp");
-		$[64] = t;
-		$[65] = t28;
-	} else t28 = $[65];
+		$[61] = addMutation.isPending;
+		$[62] = remote;
+		$[63] = t23;
+		$[64] = t24;
+		$[65] = t25;
+		$[66] = t26;
+		$[67] = t27;
+	} else t27 = $[67];
+	const t28 = `${id}-remote-help`;
 	let t29;
-	if ($[66] !== t27 || $[67] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t27,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t28
-		});
-		$[66] = t27;
-		$[67] = t28;
-		$[68] = t29;
-	} else t29 = $[68];
+	if ($[68] !== t) {
+		t29 = t("settingRepositoryRemoteHelp");
+		$[68] = t;
+		$[69] = t29;
+	} else t29 = $[69];
 	let t30;
-	if ($[69] !== t21 || $[70] !== t26 || $[71] !== t29) {
-		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [
-				t21,
-				t26,
-				t29
-			]
+	if ($[70] !== t28 || $[71] !== t29) {
+		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t28,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t29
 		});
-		$[69] = t21;
-		$[70] = t26;
+		$[70] = t28;
 		$[71] = t29;
 		$[72] = t30;
 	} else t30 = $[72];
-	const t31 = `${id}-name`;
-	let t32;
-	if ($[73] !== t) {
-		t32 = t("settingWorkspaceName");
-		$[73] = t;
-		$[74] = t32;
-	} else t32 = $[74];
-	let t33;
-	if ($[75] !== t31 || $[76] !== t32) {
-		t33 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-			htmlFor: t31,
-			className: "text-xs font-medium",
-			children: t32
+	let t31;
+	if ($[73] !== t22 || $[74] !== t27 || $[75] !== t30) {
+		t31 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-2",
+			children: [
+				t22,
+				t27,
+				t30
+			]
 		});
-		$[75] = t31;
-		$[76] = t32;
-		$[77] = t33;
-	} else t33 = $[77];
-	const t34 = `${id}-name`;
-	let t35;
-	if ($[78] !== t) {
-		t35 = t("settingWorkspaceNamePlaceholder");
-		$[78] = t;
-		$[79] = t35;
-	} else t35 = $[79];
+		$[73] = t22;
+		$[74] = t27;
+		$[75] = t30;
+		$[76] = t31;
+	} else t31 = $[76];
+	const t32 = `${id}-name`;
+	let t33;
+	if ($[77] !== t) {
+		t33 = t("settingWorkspaceName");
+		$[77] = t;
+		$[78] = t33;
+	} else t33 = $[78];
+	let t34;
+	if ($[79] !== t32 || $[80] !== t33) {
+		t34 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+			htmlFor: t32,
+			className: "text-xs font-medium",
+			children: t33
+		});
+		$[79] = t32;
+		$[80] = t33;
+		$[81] = t34;
+	} else t34 = $[81];
+	const t35 = `${id}-name`;
 	let t36;
-	if ($[80] !== addMutation) {
-		t36 = (event_0) => {
+	if ($[82] !== t) {
+		t36 = t("settingWorkspaceNamePlaceholder");
+		$[82] = t;
+		$[83] = t36;
+	} else t36 = $[83];
+	let t37;
+	if ($[84] !== addMutation) {
+		t37 = (event_0) => {
 			setName(event_0.currentTarget.value);
 			if (addMutation.isError) addMutation.reset();
 		};
-		$[80] = addMutation;
-		$[81] = t36;
-	} else t36 = $[81];
-	const t37 = `${id}-name-help`;
-	let t38;
-	if ($[82] !== addMutation.isPending || $[83] !== t34 || $[84] !== t35 || $[85] !== t36 || $[86] !== t37 || $[87] !== workspaceName) {
-		t38 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
-			id: t34,
+		$[84] = addMutation;
+		$[85] = t37;
+	} else t37 = $[85];
+	const t38 = `${id}-name-help`;
+	let t39;
+	if ($[86] !== addMutation.isPending || $[87] !== t35 || $[88] !== t36 || $[89] !== t37 || $[90] !== t38 || $[91] !== workspaceName) {
+		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+			id: t35,
 			value: workspaceName,
-			placeholder: t35,
-			onChange: t36,
+			placeholder: t36,
+			onChange: t37,
 			disabled: addMutation.isPending,
 			maxLength: 120,
-			"aria-describedby": t37
+			"aria-describedby": t38
 		});
-		$[82] = addMutation.isPending;
-		$[83] = t34;
-		$[84] = t35;
-		$[85] = t36;
-		$[86] = t37;
-		$[87] = workspaceName;
-		$[88] = t38;
-	} else t38 = $[88];
-	const t39 = `${id}-name-help`;
-	const t40 = url ? "settingRepositoryNameHelp" : "projectLocalNameHelp";
-	let t41;
-	if ($[89] !== t || $[90] !== t40) {
-		t41 = t(t40);
-		$[89] = t;
-		$[90] = t40;
-		$[91] = t41;
-	} else t41 = $[91];
-	let t42;
-	if ($[92] !== t39 || $[93] !== t41) {
-		t42 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t39,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t41
-		});
+		$[86] = addMutation.isPending;
+		$[87] = t35;
+		$[88] = t36;
+		$[89] = t37;
+		$[90] = t38;
+		$[91] = workspaceName;
 		$[92] = t39;
-		$[93] = t41;
-		$[94] = t42;
-	} else t42 = $[94];
+	} else t39 = $[92];
+	const t40 = `${id}-name-help`;
+	const t41 = url ? "settingRepositoryNameHelp" : "projectLocalNameHelp";
+	let t42;
+	if ($[93] !== t || $[94] !== t41) {
+		t42 = t(t41);
+		$[93] = t;
+		$[94] = t41;
+		$[95] = t42;
+	} else t42 = $[95];
 	let t43;
-	if ($[95] !== t33 || $[96] !== t38 || $[97] !== t42) {
-		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [
-				t33,
-				t38,
-				t42
-			]
+	if ($[96] !== t40 || $[97] !== t42) {
+		t43 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t40,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t42
 		});
-		$[95] = t33;
-		$[96] = t38;
+		$[96] = t40;
 		$[97] = t42;
 		$[98] = t43;
 	} else t43 = $[98];
 	let t44;
-	if ($[99] !== t) {
-		t44 = t("projectAddRepoDirectory");
-		$[99] = t;
-		$[100] = t44;
-	} else t44 = $[100];
+	if ($[99] !== t34 || $[100] !== t39 || $[101] !== t43) {
+		t44 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-2",
+			children: [
+				t34,
+				t39,
+				t43
+			]
+		});
+		$[99] = t34;
+		$[100] = t39;
+		$[101] = t43;
+		$[102] = t44;
+	} else t44 = $[102];
 	let t45;
-	if ($[101] !== id || $[102] !== t44) {
-		t45 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+	if ($[103] !== t) {
+		t45 = t("projectAddRepoDirectory");
+		$[103] = t;
+		$[104] = t45;
+	} else t45 = $[104];
+	let t46;
+	if ($[105] !== id || $[106] !== t45) {
+		t46 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
 			htmlFor: id,
 			className: "text-xs font-medium",
-			children: t44
+			children: t45
 		});
-		$[101] = id;
-		$[102] = t44;
-		$[103] = t45;
-	} else t45 = $[103];
-	const t46 = `${id}-path-help`;
-	const t47 = addMutation.isPending;
-	let t48;
-	if ($[104] !== t) {
-		t48 = t("projectAddRepoDirectoryPlaceholder");
-		$[104] = t;
-		$[105] = t48;
-	} else t48 = $[105];
+		$[105] = id;
+		$[106] = t45;
+		$[107] = t46;
+	} else t46 = $[107];
+	const t47 = `${id}-path-help`;
+	const t48 = addMutation.isPending;
 	let t49;
-	if ($[106] !== addMutation) {
-		t49 = (event_1) => {
+	if ($[108] !== t) {
+		t49 = t("projectAddRepoDirectoryPlaceholder");
+		$[108] = t;
+		$[109] = t49;
+	} else t49 = $[109];
+	let t50;
+	if ($[110] !== addMutation) {
+		t50 = (event_1) => {
 			setDirectory(event_1.currentTarget.value);
 			if (addMutation.isError) addMutation.reset();
 		};
-		$[106] = addMutation;
-		$[107] = t49;
-	} else t49 = $[107];
-	let t50;
-	if ($[108] !== addMutation.isPending || $[109] !== directory || $[110] !== id || $[111] !== t46 || $[112] !== t48 || $[113] !== t49) {
-		t50 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
+		$[110] = addMutation;
+		$[111] = t50;
+	} else t50 = $[111];
+	let t51;
+	if ($[112] !== addMutation.isPending || $[113] !== directory || $[114] !== id || $[115] !== t47 || $[116] !== t49 || $[117] !== t50) {
+		t51 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Input, {
 			id,
-			"aria-describedby": t46,
+			"aria-describedby": t47,
 			value: directory,
-			disabled: t47,
-			placeholder: t48,
+			disabled: t48,
+			placeholder: t49,
 			autoComplete: "off",
 			spellCheck: false,
-			onChange: t49
+			onChange: t50
 		});
-		$[108] = addMutation.isPending;
-		$[109] = directory;
-		$[110] = id;
-		$[111] = t46;
-		$[112] = t48;
-		$[113] = t49;
-		$[114] = t50;
-	} else t50 = $[114];
-	const t51 = `${id}-path-help`;
-	const t52 = url ? "projectClonePathHelp" : "projectLocalPathHelp";
-	let t53;
-	if ($[115] !== t || $[116] !== t52) {
-		t53 = t(t52);
-		$[115] = t;
-		$[116] = t52;
-		$[117] = t53;
-	} else t53 = $[117];
-	let t54;
-	if ($[118] !== t51 || $[119] !== t53) {
-		t54 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			id: t51,
-			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: t53
-		});
+		$[112] = addMutation.isPending;
+		$[113] = directory;
+		$[114] = id;
+		$[115] = t47;
+		$[116] = t49;
+		$[117] = t50;
 		$[118] = t51;
-		$[119] = t53;
-		$[120] = t54;
-	} else t54 = $[120];
+	} else t51 = $[118];
+	const t52 = `${id}-path-help`;
+	const t53 = url ? "projectClonePathHelp" : "projectLocalPathHelp";
+	let t54;
+	if ($[119] !== t || $[120] !== t53) {
+		t54 = t(t53);
+		$[119] = t;
+		$[120] = t53;
+		$[121] = t54;
+	} else t54 = $[121];
 	let t55;
-	if ($[121] !== t45 || $[122] !== t50 || $[123] !== t54) {
-		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex flex-col gap-2",
-			children: [
-				t45,
-				t50,
-				t54
-			]
+	if ($[122] !== t52 || $[123] !== t54) {
+		t55 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			id: t52,
+			className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+			children: t54
 		});
-		$[121] = t45;
-		$[122] = t50;
+		$[122] = t52;
 		$[123] = t54;
 		$[124] = t55;
 	} else t55 = $[124];
 	let t56;
-	if ($[125] !== addMutation.error || $[126] !== addMutation.isError || $[127] !== t || $[128] !== url) {
-		t56 = addMutation.isError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "alert",
-			className: "m-0 break-words text-xs text-(--dsw-alias-state-error-primary)",
-			children: addMutation.error instanceof Error ? addMutation.error.message : t(url ? "settingRepositoryAddFailed" : "projectAddRepoFailed")
-		});
-		$[125] = addMutation.error;
-		$[126] = addMutation.isError;
-		$[127] = t;
-		$[128] = url;
-		$[129] = t56;
-	} else t56 = $[129];
-	let t57;
-	if ($[130] !== t30 || $[131] !== t43 || $[132] !== t55 || $[133] !== t56) {
-		t57 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-col gap-4",
+	if ($[125] !== t46 || $[126] !== t51 || $[127] !== t55) {
+		t56 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex flex-col gap-2",
 			children: [
-				t30,
-				t43,
-				t55,
-				t56
+				t46,
+				t51,
+				t55
 			]
 		});
-		$[130] = t30;
-		$[131] = t43;
-		$[132] = t55;
-		$[133] = t56;
-		$[134] = t57;
-	} else t57 = $[134];
-	let t58;
-	if ($[135] !== t18 || $[136] !== t57 || $[137] !== t6 || $[138] !== t7 || $[139] !== t8 || $[140] !== t9) {
-		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
-			open: true,
-			onClose: t6,
-			title: t7,
-			description: t8,
-			closeLabel: t9,
-			footer: t18,
-			children: t57
+		$[125] = t46;
+		$[126] = t51;
+		$[127] = t55;
+		$[128] = t56;
+	} else t56 = $[128];
+	let t57;
+	if ($[129] !== addMutation.isError || $[130] !== errorMessage) {
+		t57 = addMutation.isError && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
+			className: "m-0 break-words text-xs text-(--dsw-alias-state-error-primary)",
+			children: errorMessage
 		});
-		$[135] = t18;
-		$[136] = t57;
-		$[137] = t6;
-		$[138] = t7;
-		$[139] = t8;
-		$[140] = t9;
-		$[141] = t58;
-	} else t58 = $[141];
-	return t58;
+		$[129] = addMutation.isError;
+		$[130] = errorMessage;
+		$[131] = t57;
+	} else t57 = $[131];
+	let t58;
+	if ($[132] !== t31 || $[133] !== t44 || $[134] !== t56 || $[135] !== t57) {
+		t58 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-col gap-4",
+			children: [
+				t31,
+				t44,
+				t56,
+				t57
+			]
+		});
+		$[132] = t31;
+		$[133] = t44;
+		$[134] = t56;
+		$[135] = t57;
+		$[136] = t58;
+	} else t58 = $[136];
+	let t59;
+	if ($[137] !== t10 || $[138] !== t19 || $[139] !== t58 || $[140] !== t7 || $[141] !== t8 || $[142] !== t9) {
+		t59 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+			open: true,
+			onClose: t7,
+			title: t8,
+			description: t9,
+			closeLabel: t10,
+			footer: t19,
+			children: t58
+		});
+		$[137] = t10;
+		$[138] = t19;
+		$[139] = t58;
+		$[140] = t7;
+		$[141] = t8;
+		$[142] = t9;
+		$[143] = t59;
+	} else t59 = $[143];
+	return t59;
 }
 // src/client/pages/project/model.ts
 function toUiVideoDemoChoice(value) {
@@ -82398,6 +82433,35 @@ function fromUiVideoDemoChoice(choice) {
 	if (choice === "on") return true;
 	if (choice === "off") return false;
 	return null;
+}
+function repositoryBadgePlan(repo) {
+	if (repo.available === false) return {
+		kind: "unavailable",
+		showSlug: true,
+		showSource: true,
+		showPlain: false,
+		showBranch: Boolean(repo.defaultBranch),
+		showLocalOnly: !repo.remoteUrl,
+		showUnavailable: true
+	};
+	if (repo.gitAvailable === false) return {
+		kind: "plain",
+		showSlug: false,
+		showSource: false,
+		showPlain: true,
+		showBranch: false,
+		showLocalOnly: false,
+		showUnavailable: false
+	};
+	return {
+		kind: "git",
+		showSlug: true,
+		showSource: true,
+		showPlain: false,
+		showBranch: Boolean(repo.defaultBranch),
+		showLocalOnly: !repo.remoteUrl,
+		showUnavailable: false
+	};
 }
 // src/client/pages/project/components/edit-repository-modal.tsx
 function EditRepositoryModal({ open, repository, project = null, onClose }) {
@@ -82479,7 +82543,10 @@ function EditRepositoryModal({ open, repository, project = null, onClose }) {
 						onChange: (event) => setName(event.currentTarget.value)
 					})]
 				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				repository && !repository.gitAvailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)",
+					children: t("projectRepoPlainEditHint")
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: "flex flex-col gap-1.5",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
 						htmlFor: `${id}-branch`,
@@ -82894,76 +82961,92 @@ function ProjectCard(t0) {
 					parsedRemote = parseRepositoryRemote(repo_1.remoteUrl, gitlabHost);
 				} catch {}
 				const remoteHref = parsedRemote?.webUrl ?? (repo_1.remoteUrl && /^https?:\/\//i.test(repo_1.remoteUrl) ? repo_1.remoteUrl : null);
+				const badges = repositoryBadgePlan(repo_1);
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 					className: `flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${repository ? "" : "border-t border-(--dsw-alias-border-l3)"}`,
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "min-w-0 flex-1 basis-60",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center gap-2",
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
-										width: 14,
-										height: 14,
-										className: "shrink-0 text-(--dsw-alias-label-tertiary)"
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
-										children: repo_1.name
-									}),
-									repository && project.uiVideoDemo !== null && project.uiVideoDemo !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: project.uiVideoDemo ? "info" : "neutral",
-										className: "px-1.5! py-0! text-[10px]! leading-4!",
-										children: t(project.uiVideoDemo ? "projectUiVideoDemoBadgeOn" : "projectUiVideoDemoBadgeOff")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
-										children: repo_1.slug
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "neutral",
-										className: "px-1.5! py-0! text-[10px]! leading-4!",
-										children: t(SOURCE_LABELS[repo_1.sourceKind])
-									}),
-									repo_1.defaultBranch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "outline",
-										className: "px-1.5! py-0! font-mono text-[10px]! leading-4!",
-										children: repo_1.defaultBranch
-									}),
-									!repo_1.remoteUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "quiet",
-										className: "px-1.5! py-0! text-[10px]! leading-4!",
-										children: t("projectRepoLocalOnly")
-									}),
-									repo_1.available === false && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-										tone: "danger",
-										className: "px-1.5! py-0! text-[10px]! leading-4!",
-										children: t("projectRepoUnavailable")
-									})
-								]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-(--dsw-alias-label-tertiary)",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "truncate font-mono text-[11px]",
-									title: repo_1.directory,
-									children: repo_1.directory
-								}), remoteHref ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-									href: remoteHref,
-									target: "_blank",
-									rel: "noopener noreferrer",
-									className: "group/remote inline-flex items-center gap-0.5 font-mono text-[11px] text-(--dsw-alias-state-business-primary) no-underline!",
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-2",
+									children: [
+										badges.kind === "plain" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular, {
+											size: 14,
+											className: "shrink-0 text-(--dsw-alias-label-tertiary)"
+										}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+											width: 14,
+											height: 14,
+											className: "shrink-0 text-(--dsw-alias-label-tertiary)"
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)",
+											children: repo_1.name
+										}),
+										repository && project.uiVideoDemo !== null && project.uiVideoDemo !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: project.uiVideoDemo ? "info" : "neutral",
+											className: "px-1.5! py-0! text-[10px]! leading-4!",
+											children: t(project.uiVideoDemo ? "projectUiVideoDemoBadgeOn" : "projectUiVideoDemoBadgeOff")
+										}),
+										badges.showSlug && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
+											children: repo_1.slug
+										}),
+										badges.showSource && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "neutral",
+											className: "px-1.5! py-0! text-[10px]! leading-4!",
+											children: t(SOURCE_LABELS[repo_1.sourceKind])
+										}),
+										badges.showPlain && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "neutral",
+											className: "px-1.5! py-0! text-[10px]! leading-4!",
+											children: t("projectRepoPlainDirectory")
+										}),
+										badges.showBranch && repo_1.defaultBranch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "outline",
+											className: "px-1.5! py-0! font-mono text-[10px]! leading-4!",
+											children: repo_1.defaultBranch
+										}),
+										badges.showLocalOnly && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "quiet",
+											className: "px-1.5! py-0! text-[10px]! leading-4!",
+											children: t("projectRepoLocalOnly")
+										}),
+										badges.showUnavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "danger",
+											className: "px-1.5! py-0! text-[10px]! leading-4!",
+											children: t("projectRepoUnavailable")
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+									className: "mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-(--dsw-alias-label-tertiary)",
 									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-										className: "truncate underline-offset-2 group-hover/remote:underline group-focus-visible/remote:underline",
-										children: parsedRemote ? `${parsedRemote.platform}:${parsedRemote.owner}/${parsedRemote.name}` : repo_1.remoteUrl
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
-										size: 11,
-										className: "shrink-0"
-									})]
-								}) : repo_1.remoteUrl ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: "truncate font-mono text-[11px]",
-									children: repo_1.remoteUrl
-								}) : null]
-							})]
+										className: "truncate font-mono text-[11px]",
+										title: repo_1.directory,
+										children: repo_1.directory
+									}), remoteHref ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+										href: remoteHref,
+										target: "_blank",
+										rel: "noopener noreferrer",
+										className: "group/remote inline-flex items-center gap-0.5 font-mono text-[11px] text-(--dsw-alias-state-business-primary) no-underline!",
+										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: "truncate underline-offset-2 group-hover/remote:underline group-focus-visible/remote:underline",
+											children: parsedRemote ? `${parsedRemote.platform}:${parsedRemote.owner}/${parsedRemote.name}` : repo_1.remoteUrl
+										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconRightUpOutlineRegular, {
+											size: 11,
+											className: "shrink-0"
+										})]
+									}) : repo_1.remoteUrl ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										className: "truncate font-mono text-[11px]",
+										children: repo_1.remoteUrl
+									}) : null]
+								}),
+								badges.kind === "plain" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: "m-0 mt-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
+									children: t("projectRepoPlainHint")
+								})
+							]
 						}),
 						repository && collectionStatus && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							title: collectionStatus,

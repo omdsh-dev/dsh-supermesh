@@ -36,6 +36,9 @@ export function AddRepositoryModal({ gitlabHost, onClose, onAdded }: { gitlabHos
       client.invalidateQueries({ queryKey: keys.repository }),
     ]),
   })
+  const errorMessage = addMutation.error instanceof Error
+    ? (addMutation.error.message === 'invalid_repository_directory' ? t('projectAddRepoDirectoryInvalid') : addMutation.error.message)
+    : t(url ? 'settingRepositoryAddFailed' : 'projectAddRepoFailed')
 
   return (
     <Modal
@@ -110,7 +113,7 @@ export function AddRepositoryModal({ gitlabHost, onClose, onAdded }: { gitlabHos
         </div>
         {addMutation.isError && (
           <p role="alert" className="m-0 break-words text-xs text-(--dsw-alias-state-error-primary)">
-            {addMutation.error instanceof Error ? addMutation.error.message : t(url ? 'settingRepositoryAddFailed' : 'projectAddRepoFailed')}
+            {errorMessage}
           </p>
         )}
       </div>
