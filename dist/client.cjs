@@ -8675,7 +8675,6 @@ const dicts = {
 		resultPageMergeMethod: "合入方式",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "本地",
-		resultPageRepoKindPlain: "普通目录（非 Git）",
 		resultPagePlainDirectoryHint: "该目录不是 Git 仓库，不支持 Diff 合入；验收后可直接结单。",
 		resultPageRepoPlainReady: "待验收",
 		resultPageNoReposTitle: "无代码仓库变更",
@@ -8818,8 +8817,8 @@ const dicts = {
 		projectAddRepoDirectoryInvalid: "目录不存在或不是有效文件夹。",
 		projectRepoLocalOnly: "仅本地",
 		projectRepoUnavailable: "目录不可用",
-		projectRepoPlainDirectory: "普通目录（非 Git）",
-		projectRepoPlainHint: "可直接用于任务与直接协作，不会自动初始化 Git；独立 worktree 与 PR/MR 需要 Git 仓库。",
+		projectRepoPlainDirectory: "普通目录",
+		projectRepoPlainHint: "本地普通目录，可直接用于任务与直接协作，不会自动初始化 Git；独立 worktree 与 PR/MR 需要 Git 仓库。",
 		projectRepoPlainEditHint: "普通目录没有 Git 分支；如需独立 worktree 或 PR/MR，请自行在目录中执行 git init，系统不会自动初始化。",
 		projectRepoEditTitle: "编辑仓库",
 		settingPublicBaseUrl: "Web 面板外部访问地址（publicBaseUrl）",
@@ -10218,7 +10217,6 @@ const dicts = {
 		resultPageMergeMethod: "Merge method",
 		resultPageRepoKindPr: "PR",
 		resultPageRepoKindLocal: "Local",
-		resultPageRepoKindPlain: "Plain directory (non-Git)",
 		resultPagePlainDirectoryHint: "This directory is not a Git repository, so diff merge is unavailable. You can accept and close the ticket after review.",
 		resultPageRepoPlainReady: "Ready for acceptance",
 		resultPageNoReposTitle: "No code repository changes",
@@ -10361,8 +10359,8 @@ const dicts = {
 		projectAddRepoDirectoryInvalid: "The directory does not exist or is not a valid folder.",
 		projectRepoLocalOnly: "Local only",
 		projectRepoUnavailable: "Unavailable",
-		projectRepoPlainDirectory: "Plain directory (non-Git)",
-		projectRepoPlainHint: "Ready for tasks and direct work without Git initialization; isolated worktrees and PR/MR require a Git repository.",
+		projectRepoPlainDirectory: "Plain directory",
+		projectRepoPlainHint: "Local plain directory for tasks and direct work; Git is never initialized automatically, and isolated worktrees and PR/MR require a Git repository.",
 		projectRepoPlainEditHint: "Plain directories have no Git branch. Run git init yourself if you need isolated worktrees or PR/MR; Supermesh never initializes Git automatically.",
 		projectRepoEditTitle: "Edit repository",
 		settingPublicBaseUrl: "Web Panel Public URL (publicBaseUrl)",
@@ -80188,6 +80186,10 @@ function RepositoryChecks(t0) {
 function isNoChangeRepo(repo) {
 	return repo.status === "closed" && repo.mergeMethod === "no_changes" || repo.status !== "merged" && !repo.mergeError && !repo.diff.error && !repo.diff.filesChanged && !repo.diff.aheadCommits && !repo.diff.uncommittedChanges && !repo.prUrl && repo.status !== "pending";
 }
+function resultRepositoryKindLabel(gitAvailable, hasPrUrl, isPrDelivery) {
+	if (!gitAvailable || hasPrUrl) return null;
+	return isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal";
+}
 function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, merging, resolving, conflictState, onMerge, onResolveConflict }) {
 	const { t } = useTranslation();
 	const methods = repo.availableMergeMethods.length > 0 ? [
@@ -80200,9 +80202,10 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, m
 	const effectiveMethod = methods.includes(selectedMethod) ? selectedMethod : defaultMethod;
 	const prUrl = repo.prUrl && /^https?:\/\//i.test(repo.prUrl) ? repo.prUrl : null;
 	const isNoChanges = isNoChangeRepo(repo);
-	const canMerge = repo.gitAvailable && !isTask && !isNoChanges && !ticketClosed && repo.status !== "merged" && repo.status !== "closed";
+	const canMerge = repo.gitAvailable && repo.availableMergeMethods.length > 0 && !isTask && !isNoChanges && !ticketClosed && repo.status !== "merged" && repo.status !== "closed";
 	const statusLabel = t(repo.gitAvailable ? isNoChanges ? "resultPageRepoNoChanges" : REPO_STATUS_LABELS[repo.status] : repo.status === "ready" ? "resultPageRepoPlainReady" : REPO_STATUS_LABELS[repo.status]);
 	const isPrDelivery = Boolean(prUrl || repo.availableMergeMethods.includes("pr"));
+	const kindLabel = resultRepositoryKindLabel(repo.gitAvailable, Boolean(prUrl), isPrDelivery);
 	const conflictFiles = conflictState?.conflictFiles ?? [];
 	const errorText = conflictState?.error ?? repo.mergeError;
 	const hasConflictOrError = !merging && repo.status !== "merged" && Boolean(conflictState?.conflict || conflictFiles.length > 0 || errorText);
@@ -80217,16 +80220,19 @@ function RepoDeliveryCard({ repo, isTask = false, ticketClosed, primary, busy, m
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-2 text-(--dsw-alias-label-secondary)",
 							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+								repo.gitAvailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
 									width: 15,
 									height: 15,
+									className: "shrink-0"
+								}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular, {
+									size: 15,
 									className: "shrink-0"
 								}),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: "text-[13px] font-semibold text-(--dsw-alias-label-primary)",
 									children: repo.repositoryName
 								}),
-								!repo.gitAvailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("resultPageRepoKindPlain") }) : !prUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(isPrDelivery ? "resultPageRepoKindPr" : "resultPageRepoKindLocal") }),
+								kindLabel && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(kindLabel) }),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepositoryChecks, { checks: repo }),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 									className: "inline-flex h-5 shrink-0 items-center rounded-md bg-(--dsw-alias-card-fill) px-1.5 text-[11px] leading-4",
@@ -81931,6 +81937,35 @@ function fromUiVideoDemoChoice(choice) {
 	if (choice === "off") return false;
 	return null;
 }
+function repositoryBadgePlan(repo) {
+	if (repo.available === false) return {
+		kind: "unavailable",
+		showSlug: true,
+		showSource: true,
+		showPlain: false,
+		showBranch: Boolean(repo.defaultBranch),
+		showLocalOnly: !repo.remoteUrl,
+		showUnavailable: true
+	};
+	if (repo.gitAvailable === false) return {
+		kind: "plain",
+		showSlug: false,
+		showSource: false,
+		showPlain: true,
+		showBranch: false,
+		showLocalOnly: false,
+		showUnavailable: false
+	};
+	return {
+		kind: "git",
+		showSlug: true,
+		showSource: true,
+		showPlain: false,
+		showBranch: Boolean(repo.defaultBranch),
+		showLocalOnly: !repo.remoteUrl,
+		showUnavailable: false
+	};
+}
 // src/client/pages/project/components/edit-repository-modal.tsx
 function EditRepositoryModal({ open, repository, project = null, onClose }) {
 	const { t } = useTranslation();
@@ -82429,6 +82464,7 @@ function ProjectCard(t0) {
 					parsedRemote = parseRepositoryRemote(repo_1.remoteUrl, gitlabHost);
 				} catch {}
 				const remoteHref = parsedRemote?.webUrl ?? (repo_1.remoteUrl && /^https?:\/\//i.test(repo_1.remoteUrl) ? repo_1.remoteUrl : null);
+				const badges = repositoryBadgePlan(repo_1);
 				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 					className: `flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${repository ? "" : "border-t border-(--dsw-alias-border-l3)"}`,
 					children: [
@@ -82438,7 +82474,10 @@ function ProjectCard(t0) {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 									className: "flex flex-wrap items-center gap-2",
 									children: [
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
+										badges.kind === "plain" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconFolderCloseRegular, {
+											size: 14,
+											className: "shrink-0 text-(--dsw-alias-label-tertiary)"
+										}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(GitBranchIcon, {
 											width: 14,
 											height: 14,
 											className: "shrink-0 text-(--dsw-alias-label-tertiary)"
@@ -82452,31 +82491,31 @@ function ProjectCard(t0) {
 											className: "px-1.5! py-0! text-[10px]! leading-4!",
 											children: t(project.uiVideoDemo ? "projectUiVideoDemoBadgeOn" : "projectUiVideoDemoBadgeOff")
 										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										badges.showSlug && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											className: "font-mono text-[11px] text-(--dsw-alias-label-tertiary)",
 											children: repo_1.slug
 										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										badges.showSource && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 											tone: "neutral",
 											className: "px-1.5! py-0! text-[10px]! leading-4!",
 											children: t(SOURCE_LABELS[repo_1.sourceKind])
 										}),
-										repo_1.available !== false && !repo_1.gitAvailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
-											tone: "outline",
+										badges.showPlain && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+											tone: "neutral",
 											className: "px-1.5! py-0! text-[10px]! leading-4!",
 											children: t("projectRepoPlainDirectory")
 										}),
-										repo_1.defaultBranch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										badges.showBranch && repo_1.defaultBranch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 											tone: "outline",
 											className: "px-1.5! py-0! font-mono text-[10px]! leading-4!",
 											children: repo_1.defaultBranch
 										}),
-										!repo_1.remoteUrl && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										badges.showLocalOnly && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 											tone: "quiet",
 											className: "px-1.5! py-0! text-[10px]! leading-4!",
 											children: t("projectRepoLocalOnly")
 										}),
-										repo_1.available === false && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+										badges.showUnavailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
 											tone: "danger",
 											className: "px-1.5! py-0! text-[10px]! leading-4!",
 											children: t("projectRepoUnavailable")
@@ -82506,7 +82545,7 @@ function ProjectCard(t0) {
 										children: repo_1.remoteUrl
 									}) : null]
 								}),
-								repo_1.available !== false && !repo_1.gitAvailable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								badges.kind === "plain" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 									className: "m-0 mt-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)",
 									children: t("projectRepoPlainHint")
 								})

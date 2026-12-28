@@ -221,6 +221,7 @@ export const repository = defineService({
       throw new Error('invalid_repository_directory')
     if (facts.isWorktree && isInside(DSH_TICKET_WORKSPACES_HOME, facts.directory))
       throw new Error('forbidden_repository_path')
+    const gitlabHost = await gitlabChannelHost()
 
     const existing = await db.repository.findByDirectory(facts.directory)
     if (existing) {
@@ -229,10 +230,20 @@ export const repository = defineService({
       const owner = await db.project.findById(existing.projectId)
       if (!owner)
         throw new Error('project_not_found')
-      return { project: owner, repository: existing }
+      if (!facts.isGit)
+        return { project: owner, repository: existing }
+      const remoteUrl = existing.remoteUrl?.trim() || normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
+      const defaultBranch = existing.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory)
+      if (remoteUrl === existing.remoteUrl && defaultBranch === existing.defaultBranch)
+        return { project: owner, repository: existing }
+      const refreshed = await db.repository.save(existing.id, {
+        ...(remoteUrl !== existing.remoteUrl ? { remoteUrl } : {}),
+        ...(defaultBranch !== existing.defaultBranch ? { defaultBranch } : {}),
+        updatedAt: new Date().toISOString(),
+      })
+      return { project: owner, repository: refreshed ?? existing }
     }
 
-    const gitlabHost = await gitlabChannelHost()
     const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null
     if (!input.projectId?.trim() && remoteUrl) {
       const duplicate = await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)

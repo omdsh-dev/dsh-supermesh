@@ -17,6 +17,7 @@ const { db } = await import('@/database')
 const { project } = await import('@/service/project')
 const { repository } = await import('@/service/repository')
 const { result } = await import('@/service/result')
+const { forge } = await import('@/service/forge')
 const { worktree } = await import('@/service/worktree')
 
 const createdTicketIds: string[] = []
@@ -236,5 +237,78 @@ describe('普通非 Git 目录作为 Supermesh 项目', () => {
     const listed = (await project.list()).find(row => row.id === added.project.id)
     expect(listed?.available).toBe(true)
     expect(listed?.repositories[0]).toMatchObject({ id: added.repository.id, available: true, gitAvailable: true, defaultBranch: 'main' })
+  })
+
+  it('普通目录被外部初始化为 Git 仓库后刷新为同一项目的 Git 能力并保留既有任务', async () => {
+    const directory = join(sandboxRoot, 'promoted-plain')
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'notes.md'), 'plain before promotion\n')
+    const added = await repository.addLocal({ directory, projectName: 'Promote Me' })
+    const ticketId = 'T-plain-ready-promote'
+    await createTicket(ticketId, added.project.id, '普通目录既有任务')
+    await db.ticketRepository.attachMany(ticketId, [added.repository.id])
+    const readyAt = new Date().toISOString()
+    await db.ticketRepository.markAllReady(ticketId, readyAt)
+    await db.ticket.markReady(ticketId, '普通目录阶段直接交付。', readyAt)
+
+    const before = await result.getTicketResult(ticketId)
+    expect(before.repositories[0]).toMatchObject({ gitAvailable: false, availableMergeMethods: [] })
+    expect(before.repositories[0]!.diff.error).toBeNull()
+    expect((await project.list()).find(row => row.id === added.project.id)?.repositories[0]).toMatchObject({ available: true, gitAvailable: false })
+    expect(existsSync(join(directory, '.git'))).toBe(false)
+
+    await git(directory, ['init', '-b', 'main'])
+    await git(directory, ['config', 'core.autocrlf', 'false'])
+    await writeFile(join(directory, 'notes.md'), 'committed by the external user\n')
+    await git(directory, ['add', '.'])
+    await git(directory, ['commit', '-m', 'External user initialized Git'])
+    await git(directory, ['remote', 'add', 'origin', 'https://github.com/example/promoted-plain.git'])
+    const externalHead = await git(directory, ['rev-parse', 'HEAD'])
+    expect(await git(directory, ['status', '--porcelain'])).toBe('')
+
+    expect(await worktree.identify(directory)).toEqual({
+      directory: await realpath(directory),
+      remoteUrl: 'https://github.com/example/promoted-plain.git',
+      defaultBranch: 'main',
+      isWorktree: false,
+      isGit: true,
+    })
+    expect(await repository.gitAvailable(added.repository.id)).toBe(true)
+    const listedFresh = (await project.list()).find(row => row.id === added.project.id)
+    expect(listedFresh?.repositories[0]).toMatchObject({ id: added.repository.id, available: true, gitAvailable: true })
+
+    const reopened = await repository.addLocal({ directory })
+    expect(reopened.project.id).toBe(added.project.id)
+    expect(reopened.repository.id).toBe(added.repository.id)
+    expect(reopened.repository).toMatchObject({
+      projectId: added.project.id,
+      directory: await realpath(directory),
+      remoteUrl: 'https://github.com/example/promoted-plain',
+      defaultBranch: 'main',
+      sourceKind: 'local',
+    })
+    expect((await db.project.listVisible()).filter(row => row.id === added.project.id)).toHaveLength(1)
+    expect((await db.repository.listByProject(added.project.id)).map(row => row.id)).toEqual([added.repository.id])
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ projectId: added.project.id, title: '普通目录既有任务', status: 'ready', resultSummary: '普通目录阶段直接交付。' })
+
+    const after = await result.getTicketResult(ticketId)
+    expect(after.repositories[0]).toMatchObject({ gitAvailable: true, status: 'ready', availableMergeMethods: [] })
+    expect(after.repositories[0]!.diff.error).toBe('branch_not_found')
+
+    const prTicketId = 'T-plain-promoted-pr'
+    await createTicket(prTicketId, added.project.id, '升级后走仓库级 PR')
+    await db.ticketRepository.attachMany(prTicketId, [added.repository.id])
+    const prUrl = 'https://github.com/example/promoted-plain/pull/17'
+    expect(await forge.bind(prTicketId, prUrl)).toEqual({ ok: true })
+    expect(await db.ticketRepository.find(prTicketId, added.repository.id)).toMatchObject({ prUrl, prState: 'open' })
+    await expect(worktree.assertPreparable(prTicketId, [{
+      repositoryId: added.repository.id,
+      slug: added.repository.slug,
+      directory,
+      defaultBranch: 'main',
+    }], { branch: 'dsh/promoted-plain-worktree' })).resolves.toBeUndefined()
+
+    expect(await git(directory, ['rev-parse', 'HEAD'])).toBe(externalHead)
+    expect(await git(directory, ['status', '--porcelain'])).toBe('')
   })
 })

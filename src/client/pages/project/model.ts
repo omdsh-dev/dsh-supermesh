@@ -15,3 +15,54 @@ export function fromUiVideoDemoChoice(choice: UiVideoDemoChoice): boolean | null
     return false
   return null
 }
+
+export type RepositoryBadgeKind = 'plain' | 'git' | 'unavailable'
+
+export interface RepositoryBadgePlan {
+  kind: RepositoryBadgeKind
+  showSlug: boolean
+  showSource: boolean
+  showPlain: boolean
+  showBranch: boolean
+  showLocalOnly: boolean
+  showUnavailable: boolean
+}
+
+export function repositoryBadgePlan(repo: {
+  available?: boolean | null
+  gitAvailable?: boolean | null
+  remoteUrl?: string | null
+  defaultBranch?: string | null
+}): RepositoryBadgePlan {
+  if (repo.available === false) {
+    return {
+      kind: 'unavailable',
+      showSlug: true,
+      showSource: true,
+      showPlain: false,
+      showBranch: Boolean(repo.defaultBranch),
+      showLocalOnly: !repo.remoteUrl,
+      showUnavailable: true,
+    }
+  }
+  if (repo.gitAvailable === false) {
+    return {
+      kind: 'plain',
+      showSlug: false,
+      showSource: false,
+      showPlain: true,
+      showBranch: false,
+      showLocalOnly: false,
+      showUnavailable: false,
+    }
+  }
+  return {
+    kind: 'git',
+    showSlug: true,
+    showSource: true,
+    showPlain: false,
+    showBranch: Boolean(repo.defaultBranch),
+    showLocalOnly: !repo.remoteUrl,
+    showUnavailable: false,
+  }
+}

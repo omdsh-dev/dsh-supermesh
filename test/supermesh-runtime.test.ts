@@ -140,6 +140,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['workerDispatchWorktree', 'a dispatch without a worktree creates one instead of running in the project clone'],
     ['workerCheckoutMode', 'dispatch_worker requires a custom dsh branch for isolated checkouts and only explicit false uses the project directory'],
     ['plainDirectoryProject', 'plain non-Git directories become independent persistent projects, reject Git-only worktree/PR operations with clear guidance, and complete the direct delivery flow without git init'],
+    ['plainDirectoryPromotion', 'a plain directory initialized externally as a Git repository keeps its project and tickets while sync opens official worktrees and repository PR binding'],
     ['workerDispatchFailure', 'a dispatch that cannot create a worktree fails loudly, archives its orphaned session, and recovers on redispatch'],
     ['worktreeTransientLockRetry', 'a transient ref lock cleans up stale lock and worktree leftovers and succeeds on retry with the original branch'],
     ['worktreeSerializeAndFailureDetails', 'concurrent worktree creations serialize per repository and exhausted lock retries preserve full argv and stderr'],

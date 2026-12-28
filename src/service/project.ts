@@ -70,7 +70,7 @@ export const project = defineService({
     const availability = new Map<string, Promise<{ available: boolean, gitAvailable: boolean }>>()
     for (const repo of allRepos) {
       if (!availability.has(repo.id)) {
-        availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost)
+        availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost, true)
           .then(facts => ({ available: Boolean(facts && samePath(facts.directory, repo.directory)), gitAvailable: Boolean(facts?.isGit) }))
           .catch(() => ({ available: false, gitAvailable: false })))
       }
@@ -238,11 +238,13 @@ export async function registerMeshWorkspaces(
   }
 }
 
-async function repositoryFacts(directory: string, gitlabHost?: string): Promise<RepositoryFacts | null> {
+async function repositoryFacts(directory: string, gitlabHost?: string, fresh = false): Promise<RepositoryFacts | null> {
   const key = `${resolve(directory)}\0${gitlabHost ?? ''}`
-  const cached = factsCache.get(key)
-  if (cached && cached.expiresAt > Date.now())
-    return cached.value
+  if (!fresh) {
+    const cached = factsCache.get(key)
+    if (cached && cached.expiresAt > Date.now())
+      return cached.value
+  }
   const facts = await worktree.identify(directory)
   let resolved: RepositoryFacts | null
   if (!facts) {

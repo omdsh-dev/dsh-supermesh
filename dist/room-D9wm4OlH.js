@@ -22162,17 +22162,31 @@ const repository = defineService({
 		const facts = await worktree.identify(rawDir);
 		if (!facts) throw new Error("invalid_repository_directory");
 		if (facts.isWorktree && isInside$1(DSH_TICKET_WORKSPACES_HOME, facts.directory)) throw new Error("forbidden_repository_path");
+		const gitlabHost = await gitlabChannelHost$1();
 		const existing = await db.repository.findByDirectory(facts.directory);
 		if (existing) {
 			if (input.projectId && existing.projectId !== input.projectId) throw new Error("repository_already_registered");
 			const owner = await db.project.findById(existing.projectId);
 			if (!owner) throw new Error("project_not_found");
-			return {
+			if (!facts.isGit) return {
 				project: owner,
 				repository: existing
 			};
+			const remoteUrl = existing.remoteUrl?.trim() || normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
+			const defaultBranch = existing.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
+			if (remoteUrl === existing.remoteUrl && defaultBranch === existing.defaultBranch) return {
+				project: owner,
+				repository: existing
+			};
+			return {
+				project: owner,
+				repository: await db.repository.save(existing.id, {
+					...remoteUrl !== existing.remoteUrl ? { remoteUrl } : {},
+					...defaultBranch !== existing.defaultBranch ? { defaultBranch } : {},
+					updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+				}) ?? existing
+			};
 		}
-		const gitlabHost = await gitlabChannelHost$1();
 		const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null;
 		if (!input.projectId?.trim() && remoteUrl) {
 			if (await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)) throw new Error("repository_remote_already_registered");
@@ -23806,7 +23820,7 @@ const project = defineService({
 		const reposByProject = /* @__PURE__ */ new Map();
 		const availability = /* @__PURE__ */ new Map();
 		for (const repo of allRepos) {
-			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => ({
+			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost, true).then((facts) => ({
 				available: Boolean(facts && samePath$1(facts.directory, repo.directory)),
 				gitAvailable: Boolean(facts?.isGit)
 			})).catch(() => ({
@@ -23951,10 +23965,12 @@ async function registerMeshWorkspaces(directories, registry, gitlabHost) {
 		}
 	}
 }
-async function repositoryFacts(directory, gitlabHost) {
+async function repositoryFacts(directory, gitlabHost, fresh = false) {
 	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
-	const cached = factsCache.get(key);
-	if (cached && cached.expiresAt > Date.now()) return cached.value;
+	if (!fresh) {
+		const cached = factsCache.get(key);
+		if (cached && cached.expiresAt > Date.now()) return cached.value;
+	}
 	const facts = await worktree.identify(directory);
 	let resolved;
 	if (!facts) resolved = null;
@@ -28932,7 +28948,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-cP8pC1we.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Ca3OlBjd.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28980,7 +28996,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-K7A-xjiz.js");
+					const { chat } = await import("./chat-B5IWO3FX.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29000,10 +29016,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-K7A-xjiz.js");
+			const { chat } = await import("./chat-B5IWO3FX.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-cP8pC1we.js");
+			const { bot } = await import("./bot-Ca3OlBjd.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -37080,12 +37096,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-cP8pC1we.js");
+			const { bot } = await import("./bot-Ca3OlBjd.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-K7A-xjiz.js");
+			const { chat } = await import("./chat-B5IWO3FX.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -37144,7 +37160,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-K7A-xjiz.js");
+	const { chat } = await import("./chat-B5IWO3FX.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38850,7 +38866,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-K7A-xjiz.js");
+	const { chat } = await import("./chat-B5IWO3FX.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38945,7 +38961,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-K7A-xjiz.js");
+		const { chat } = await import("./chat-B5IWO3FX.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
