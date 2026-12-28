@@ -89,9 +89,6 @@ export const session = defineService({
         activeWorkers.delete(agent.session.id)
       }, 'supermesh:worker-role')
       await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd)
-      const ticket = await db.ticket.findById(worker.ticketId)
-      if (ticket)
-        pinWorkerTitle(agent, ticket.title)
       return 'worker'
     }
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
@@ -185,7 +182,7 @@ export const session = defineService({
       throw new Error('session_binding_conflict')
     if (worker) {
       const ticket = await db.ticket.findById(worker.ticketId)
-      return ticket ? { role: 'worker', projectId: ticket.projectId, ticketId: ticket.id, workerId: worker.id, ticketTitle: ticket.title } : null
+      return ticket ? { role: 'worker', projectId: ticket.projectId, ticketId: ticket.id, workerId: worker.id, ticketTitle: worker.title?.trim() || ticket.title } : null
     }
     if (!preset || !registered.has(preset))
       return null
@@ -248,7 +245,7 @@ export const session = defineService({
   },
   create: singlet(
     (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
-    async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, ticketId?: string, directory?: string, prompt?: string }): Promise<string> => {
+    async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
       if (stopped)
         throw new Error('runtime_stopping')
 
@@ -301,7 +298,7 @@ export const session = defineService({
         const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
         if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
           throw new Error('worker_binding_required')
-        workerTicketTitle = ticket.title
+        workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title
         workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id)
         await mkdir(workerDirectory, { recursive: true })
         const workspace = await workerWorkspace(ticket.id)
@@ -651,19 +648,14 @@ function isHumanUserMessage(message: { source: { kind: string, rpcId?: unknown, 
   return !message.source.rpcId.startsWith('supermesh:')
 }
 
-function workerTitle(ticketTitle: string): string {
-  const title = ticketTitle.trim()
-  return title ? `[执行] ${title}` : '[执行]'
-}
-
-function pinWorkerTitle(agent: Agent, ticketTitle: string): void {
+function pinWorkerTitle(agent: Agent, workerTicketTitle: string): void {
   const titles = getServerContext<Context>(server).get('sessionTitle')
   if (!titles)
     return
   const current = titles.get(agent.session)
   if (current?.source.kind === 'user')
     return
-  titles.rename(agent.session, current?.title ?? workerTitle(ticketTitle))
+  titles.rename(agent.session, current?.title ?? workerTicketTitle.trim())
 }
 
 async function resolveAgent(id: string): Promise<Agent> {

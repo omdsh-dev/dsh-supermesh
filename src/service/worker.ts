@@ -649,6 +649,7 @@ export const worker = defineService({
               ticketId: ticket.id,
               projectId: project.id,
               directory: targetDir,
+              title: workerRow.title ?? ticket.title,
             })
             createdSession = true
             if (stopped)
