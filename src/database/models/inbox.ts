@@ -480,6 +480,83 @@ export class Inbox extends Model<DB, 'inbox'> {
     return this.db.isTransaction ? run(this.db) : this.db.transaction().execute(run)
   }
 
+  async reopenForTrigger(value: Pick<InboxRow, 'id' | 'type' | 'origin' | 'kind' | 'mainAgentId' | 'projectId' | 'ticketId' | 'triggerId' | 'threadId' | 'title' | 'message'>): Promise<InboxRow | undefined> {
+    const existing = await this.findById(value.id)
+    if (!existing)
+      return undefined
+    await this.db
+      .updateTable('inbox')
+      .set({
+        type: storedRole[value.type],
+        origin: storedRole[value.origin],
+        kind: value.kind,
+        mainAgentId: value.mainAgentId ?? null,
+        projectId: value.projectId ?? null,
+        ticketId: value.ticketId ?? null,
+        triggerId: value.triggerId ?? null,
+        threadId: value.threadId ?? null,
+        title: value.title ?? null,
+        message: value.message,
+        status: 'pending',
+        doneAt: null,
+        readAt: null,
+        claimedAt: null,
+        releasedAt: null,
+        releaseReason: null,
+        releasedTo: null,
+        deliveryState: 'queued',
+        deliveredAt: null,
+        deliveryAttempts: 0,
+        deliveryError: null,
+        nextRetryAt: null,
+        closedAt: null,
+        closedReason: null,
+      })
+      .where('id', '=', value.id)
+      .execute()
+    await new DeliveryAck(this.db).clear(value.id)
+    return this.findById(value.id)
+  }
+
+  async closePendingForSubscription(ticketId: string, threadId: string, reason: string, at: string): Promise<number> {
+    const rows = await this.db
+      .selectFrom('inbox')
+      .select(['id', 'deliveryState'])
+      .where('ticketId', '=', ticketId)
+      .where('status', '=', 'pending')
+      .where(eb => eb.or([
+        eb('threadId', '=', threadId),
+        eb('triggerId', 'in', eb.selectFrom('trigger_thread').select('triggerId').where('threadId', '=', threadId)),
+      ]))
+      .execute()
+    if (!rows.length)
+      return 0
+    const ids = rows.map(row => row.id)
+    await this.db
+      .updateTable('inbox')
+      .set({ status: 'cancelled', closedAt: at, closedReason: reason, doneAt: null, nextRetryAt: null, deliveryError: null })
+      .where('id', 'in', ids)
+      .execute()
+    const unfinished = rows.filter(row => ['queued', 'sending', 'failed'].includes(row.deliveryState)).map(row => row.id)
+    if (unfinished.length) {
+      await this.db
+        .updateTable('inbox')
+        .set({ deliveryState: 'cancelled' })
+        .where('id', 'in', unfinished)
+        .execute()
+    }
+    return ids.length
+  }
+
+  async cancelReassessment(triggerId: string, at: string): Promise<void> {
+    await this.db
+      .updateTable('inbox')
+      .set({ status: 'cancelled', deliveryState: 'cancelled', closedAt: at, closedReason: 'reevaluated_by_user', doneAt: null, nextRetryAt: null, deliveryError: null })
+      .where('id', '=', `${triggerId}:inbox:main:reassess`)
+      .where('status', '=', 'pending')
+      .execute()
+  }
+
   async listScoped(scope: InboxScope): Promise<InboxRow[]> {
     if (!['reception', 'orchestrator', 'manager'].includes(scope.type))
       throw new Error('invalid_inbox_recipient')

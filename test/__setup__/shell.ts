@@ -15,6 +15,8 @@ export interface ShellScaffold {
   home: string
   cookie: Awaited<ReturnType<typeof exchangeProcessLaunchToken>>
   restart: () => Promise<ShellScaffold['cookie']>
+  suspend: () => Promise<void>
+  resume: () => Promise<ShellScaffold['cookie']>
   close: () => Promise<void>
 }
 
@@ -28,7 +30,7 @@ export function logs(page: Page): { errors: () => string[] } {
   return { errors: () => [...errors] }
 }
 
-export async function launchShell(): Promise<ShellScaffold> {
+export async function launchShell(options: { pluginRoot?: string } = {}): Promise<ShellScaffold> {
   const cli = dshCommand()
   const temp = resolve(REPO_ROOT, '.temp')
   await mkdir(temp, { recursive: true })
@@ -57,7 +59,8 @@ export async function launchShell(): Promise<ShellScaffold> {
     // 官方 CLI 一定把 profile 建在 DSH_HOME 下；这里没有就是被 shim 之类的入口改写了 DSH_HOME。
     if (!existsSync(join(home, 'profiles', 'supermesh-e2e', 'package.json')))
       throw new Error(`the launched DSH did not honour the isolated DSH_HOME: ${join(home, 'profiles', 'supermesh-e2e')} was not created`)
-    await run(['plugin', '--profile', 'supermesh-e2e', 'add', '--ignore-scripts', `link:${REPO_ROOT.replace(/\\/gu, '/')}`])
+    const pluginRoot = options.pluginRoot ?? REPO_ROOT
+    await run(['plugin', '--profile', 'supermesh-e2e', 'add', '--ignore-scripts', `link:${pluginRoot.replace(/\\/gu, '/')}`])
     const patch = join(home, 'test.cordis.patch.yml')
     await writeFile(patch, '- id: ui-settings-models\n  config:\n    credentialOnboarding: false\n')
     const port = await freePort()
@@ -105,6 +108,10 @@ export async function launchShell(): Promise<ShellScaffold> {
         await stop(child!)
         return start()
       },
+      suspend: async () => {
+        await stop(child!)
+      },
+      resume: async () => start(),
       close: async () => {
         if (closed)
           return

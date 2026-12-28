@@ -13,6 +13,8 @@ import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
 import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
+import { processing } from '@/service/processing'
+import { planSubscriptionRecipients, quotedTicketIds, reviveTicketFromFollowup } from '@/service/ticket-revival'
 import { admissionReason, conciseReason } from '@/utils/disposition'
 import { defineService } from '@/utils/service'
 
@@ -92,19 +94,25 @@ async function deliverWithin(
   entries: TriggerDeliveryEntry[],
   evaluationReason: string,
   at: string,
+  reopen = false,
 ): Promise<{ created: number }> {
-  const pending: { entry: TriggerDeliveryEntry, inboxId: string }[] = []
+  const pending: { entry: TriggerDeliveryEntry, inboxId: string, reopened: boolean }[] = []
   for (const entry of entries) {
     const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`
-    if (await m.inbox.findById(inboxId))
+    const existing = await m.inbox.findById(inboxId)
+    if (existing) {
+      if (!reopen || (existing.status === 'pending' && existing.releasedAt === null))
+        continue
+      pending.push({ entry, inboxId, reopened: true })
       continue
-    pending.push({ entry, inboxId })
+    }
+    pending.push({ entry, inboxId, reopened: false })
   }
   if (!pending.length)
     return { created: 0 }
   await m.disposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'entered', reason: evaluationReason, at })
-  for (const { entry, inboxId } of pending) {
-    await m.inbox.enqueue({
+  for (const { entry, inboxId, reopened } of pending) {
+    const payload = {
       id: inboxId,
       type: entry.target.type,
       origin: entry.origin,
@@ -116,7 +124,11 @@ async function deliverWithin(
       ticketId: entry.target.ticketId,
       triggerId,
       threadId: entry.threadId ?? null,
-    })
+    }
+    if (reopened)
+      await m.inbox.reopenForTrigger(payload)
+    else
+      await m.inbox.enqueue(payload)
     await m.disposition.append({
       triggerId,
       stage: 'delivery',
@@ -183,6 +195,9 @@ export const triggerRouting = defineService({
   async recordRejected(triggerId: string, code: string, at = new Date().toISOString()): Promise<boolean> {
     return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at)
   },
+  async recordDeferred(triggerId: string, reason = '全局处理已暂停，恢复后重新评估', at = new Date().toISOString()): Promise<void> {
+    await db.triggerDisposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'paused', reason, at })
+  },
   async recordEvaluationSkipped(triggerId: string, reason: string, at = new Date().toISOString()): Promise<void> {
     await db.triggerDisposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'skipped', reason, at })
   },
@@ -214,9 +229,13 @@ export const triggerRouting = defineService({
     const normalized = entries.map((entry): FanoutInput => typeof entry === 'string' ? { ticketId: entry, role: 'follow' } : entry)
     return db.triggerRoute.ensureFanout(trigger.id, normalized, new Date().toISOString())
   },
-  async deliver(triggerId: string, entries: TriggerDeliveryEntry[], evaluationReason?: string, at = new Date().toISOString()): Promise<{ created: number }> {
+  async deliver(triggerId: string, entries: TriggerDeliveryEntry[], evaluationReason?: string, at = new Date().toISOString(), options?: { reopen?: boolean }): Promise<{ created: number }> {
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId, undefined, at)
+      return { created: 0 }
+    }
     const targets = entries.map(entry => entry.target)
-    return transact(m => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at))
+    return transact(m => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at, options?.reopen ?? false))
   },
   async isContextOnly(triggerId: string, ticketId: string): Promise<boolean> {
     return (await db.triggerRoute.relationOf(triggerId, ticketId)) === 'context'
@@ -280,40 +299,78 @@ export const triggerRouting = defineService({
     return traces
   },
   async dispatchToSubscribedTickets(triggerId: string, thread: ThreadRow, ticketsOrTitle: TicketRow[] | string, titleOrMessage: string, explicitMessage?: string): Promise<boolean> {
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId)
+      return true
+    }
     const title = typeof ticketsOrTitle === 'string' ? ticketsOrTitle : titleOrMessage
     const message = typeof ticketsOrTitle === 'string' ? titleOrMessage : explicitMessage ?? title
     const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : undefined
+    const trigger = await db.trigger.findById(triggerId)
+    if (!trigger || !trigger.human)
+      return false
+    const state = await db.triggerRoute.find(trigger.id)
+    if (state?.requeued)
+      return true
+    const links = await db.ticketThread.listByThread(thread.id)
+    const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
+    const candidates = passedTickets ?? (await Promise.all(links.map(link => db.ticket.findById(link.ticketId)))).filter((ticket): ticket is TicketRow => ticket !== undefined)
+    const live = candidates.filter(ticket => isLiveTicket(ticket))
+    const full = live.filter(ticket => relationByTicket.get(ticket.id) !== 'context')
+    const context = live.filter(ticket => relationByTicket.get(ticket.id) === 'context')
+    let plannedRevive: TicketRow[] = []
+    if (!state) {
+      const subscribed = candidates.filter(ticket => relationByTicket.get(ticket.id) !== 'context')
+      const pointedTicketIds = await quotedTicketIds(trigger.channelId, trigger.id)
+      const plan = planSubscriptionRecipients({
+        tickets: subscribed,
+        human: true,
+        fresh: true,
+        body: trigger.text,
+        pointedTicketIds,
+      })
+      plannedRevive = plan.revive
+    }
+    if (!state && !plannedRevive.length && !full.length && !context.length)
+      return false
+    const revived: TicketRow[] = []
+    for (const ticket of plannedRevive) {
+      if (await reviveTicketFromFollowup({ ticket, triggerId: trigger.id, body: trigger.text, at: trigger.at }))
+        revived.push(ticket)
+    }
     return transact(async (m) => {
-      const trigger = await m.trigger.findById(triggerId)
-      if (!trigger || !trigger.human)
-        return false
-      const state = await m.route.find(trigger.id)
-      if (state?.requeued)
-        return true
-      const links = await m.links.listByThread(thread.id)
-      const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
-      const candidates = passedTickets ?? (await Promise.all(links.map(link => m.ticket.findById(link.ticketId)))).filter((ticket): ticket is TicketRow => ticket !== undefined)
-      const live = candidates.filter(ticket => isLiveTicket(ticket))
-      if (!live.length)
-        return false
-      const full = live.filter(ticket => relationByTicket.get(ticket.id) !== 'context')
-      const context = live.filter(ticket => relationByTicket.get(ticket.id) === 'context')
+      const current = await m.route.find(trigger.id)
       let allowedFull: TicketRow[]
       let allowedContext: TicketRow[] = []
-      if (state) {
-        const returned = new Set(state.handbacks.map(item => item.ticketId))
-        allowedFull = full.filter(ticket => state.fanout.includes(ticket.id) && !returned.has(ticket.id))
+      let allowedRevive: TicketRow[] = []
+      if (current) {
+        const returned = new Set(current.handbacks.map(item => item.ticketId))
+        allowedFull = full.filter(ticket => current.fanout.includes(ticket.id) && !returned.has(ticket.id))
+        allowedRevive = revived.filter(ticket => current.fanout.includes(ticket.id) && !returned.has(ticket.id))
       }
       else {
         allowedFull = full
         allowedContext = context
-        await m.route.ensureFanout(trigger.id, [
-          ...allowedFull.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: relationByTicket.get(ticket.id) ?? 'followed' })),
-          ...allowedContext.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
-        ], new Date().toISOString())
+        allowedRevive = revived
+        if (allowedRevive.length || allowedFull.length || allowedContext.length) {
+          await m.route.ensureFanout(trigger.id, [
+            ...allowedRevive.map(ticket => ({ ticketId: ticket.id, role: 'revive' as const, relation: relationByTicket.get(ticket.id) ?? 'followed' })),
+            ...allowedFull.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: relationByTicket.get(ticket.id) ?? 'followed' })),
+            ...allowedContext.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
+          ], new Date().toISOString())
+        }
       }
       const at = new Date().toISOString()
       const entries: TriggerDeliveryEntry[] = [
+        ...allowedRevive.map(ticket => ({
+          target: ticketTarget(ticket),
+          origin: 'channel' as const,
+          kind: 'trigger' as const,
+          title,
+          message,
+          threadId: thread.id,
+          reason: `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`,
+        })),
         ...allowedFull.map(ticket => ({
           target: ticketTarget(ticket),
           origin: 'channel' as const,
@@ -335,9 +392,9 @@ export const triggerRouting = defineService({
       ]
       if (entries.length)
         await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map(entry => entry.target)), at)
-      if (state)
-        return state.entries.some(item => item.relation !== 'context') || allowedFull.length > 0
-      return allowedFull.length > 0
+      if (current)
+        return current.entries.some(item => item.relation !== 'context') || allowedFull.length > 0 || allowedRevive.length > 0
+      return allowedFull.length > 0 || allowedRevive.length > 0
     })
   },
   async handback(ticketId: string, triggerId: string, reason: string, actor?: { role: 'manager' | 'worker' }) {

@@ -5,6 +5,7 @@ import { createGitBinding, github, githubProvider } from '@/channel/git'
 import { db } from '@/database'
 import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
+import { deleteProjectRows } from './__setup__/delete-project'
 
 const suffix = randomUUID().slice(0, 8)
 const repository = `owner/reingest-${suffix}`
@@ -38,6 +39,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await deleteProjectRows([projectId])
+  await db.deleteFrom('repository').where('id', '=', `repo-${suffix}`).execute()
+  await db.deleteFrom('channel_account').where('id', '=', `github:${bot}`).execute()
   await db.deleteFrom('source_admin').where('id', '=', `github:${admin}`).execute()
 })
 
@@ -94,11 +98,16 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
     await db.ticket.finish(ticketId, 'done', later, later)
     await ingest(row)
     expect(await status()).toBe('queued')
-    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
+    const workers = await db.worker.listByTicket(ticketId)
+    expect(workers).toHaveLength(2)
+    expect(workers[0]).toMatchObject({ status: 'ended', endedReason: 'completed', endedAt: later })
+    expect(workers[1]).toMatchObject({ status: 'queued', priority: 'human' })
+    expect(workers[1]!.id).not.toBe(workers[0]!.id)
 
     await db.ticket.finish(ticketId, 'done', later, later)
     await ingest(row)
     expect(await status()).toBe('done')
+    expect(await db.worker.listByTicket(ticketId)).toHaveLength(2)
   })
 
   // #78 的写法是「先发评论、再编辑补 @」：id 不变，但 mentioned 从 0 变 1 是语义变化。
@@ -118,6 +127,6 @@ describe('订阅话题上的消息按第一次读到算新消息', () => {
     await db.ticket.save(ticketId, { status: 'ready', endedAt: null })
     await ingest(comment(7188115419, `@${bot} 还有一处`))
     expect(await status()).toBe('queued')
-    expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued' }])
+    expect((await db.worker.listByTicket(ticketId)).at(-1)).toMatchObject({ status: 'queued', priority: 'human' })
   })
 })

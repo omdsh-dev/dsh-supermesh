@@ -23,6 +23,7 @@ import { now } from '@/channel/_shared/primitives'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import { formatAttachmentLines, formatFailedImageLines, formatLandedImageLines, landChatAttachments } from '@/channel/chat/media'
 import { db } from '@/database'
+import { processing } from '@/service/processing'
 import { triggerRouting } from '@/service/trigger-routing'
 import { formatActorDisplay, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
@@ -394,6 +395,10 @@ export async function dispatchTriggerToInbox(
   chatId?: string,
   passedReason?: string,
 ): Promise<void> {
+  if (await processing.isPaused()) {
+    await triggerRouting.recordDeferred(triggerId)
+    return
+  }
   if (!isPassiveBatch && thread.triage === 'ignored' && !mentioned) {
     await triggerRouting.recordRejected(triggerId, 'ignored_thread', now())
     return

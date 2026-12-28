@@ -230,6 +230,28 @@ export async function postApiSupermeshTicketIdAuthorization(paths: Types.PostApi
   return response.json() as Promise<Types.PostApiSupermeshTicketidAuthorizationResponse>;
 }
 
+/** @method post */
+export async function postApiSupermeshTicketIdRetry(paths: Types.PostApiSupermeshTicketidRetryPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/retry`, {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidRetryResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTicketIdUnsubscribe(paths: Types.PostApiSupermeshTicketidUnsubscribePath, body: Types.PostApiSupermeshTicketidUnsubscribeBody, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/ticket/${paths.id}/unsubscribe`, {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTicketidUnsubscribeResponse>;
+}
+
 /** @method get */
 export async function getApiSupermeshAdministrator(config?: RequestInit) {
   const response = await fetch("/api/supermesh/administrator", {
@@ -362,6 +384,18 @@ export async function getApiSupermeshThread(config?: RequestInit) {
   return response.json() as Promise<Types.GetApiSupermeshThreadResponse>;
 }
 
+/** @method post */
+export async function postApiSupermeshThreadUnsubscribe(body: Types.PostApiSupermeshThreadUnsubscribeBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/thread/unsubscribe", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshThreadUnsubscribeResponse>;
+}
+
 /** @method get */
 export async function getApiSupermeshTriggerDisposition(config?: RequestInit) {
   const response = await fetch("/api/supermesh/trigger/disposition", {
@@ -387,6 +421,18 @@ export async function getApiSupermeshTrigger(config?: RequestInit) {
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshTriggerResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshTriggerReevaluate(body: Types.PostApiSupermeshTriggerReevaluateBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/trigger/reevaluate", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshTriggerReevaluateResponse>;
 }
 
 /** @method get */
@@ -426,6 +472,27 @@ export async function getApiSupermeshSubscription(config?: RequestInit) {
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshSubscriptionResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshProcessing(config?: RequestInit) {
+  const response = await fetch("/api/supermesh/processing", {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshProcessingResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshProcessing(body: Types.PostApiSupermeshProcessingBody, config?: RequestInit) {
+  const response = await fetch("/api/supermesh/processing", {
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+    body: JSON.stringify(body),
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshProcessingResponse>;
 }
 
 /** @method get */

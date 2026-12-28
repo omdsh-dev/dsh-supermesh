@@ -119,6 +119,31 @@ export class TriggerDisposition {
       .executeTakeFirst()
     return row
   }
+
+  async listDeferred(): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('trigger_disposition as current')
+      .select('current.triggerId')
+      .where('current.stage', '=', 'evaluation')
+      .where('current.outcome', '=', 'paused')
+      .where(eb => eb.not(eb.exists(
+        eb.selectFrom('trigger_disposition as newer')
+          .select('newer.triggerId')
+          .whereRef('newer.triggerId', '=', 'current.triggerId')
+          .where('newer.stage', '=', 'evaluation')
+          .where(inner => inner.or([
+            inner('newer.at', '>', inner.ref('current.at')),
+            inner.and([
+              inner('newer.at', '=', inner.ref('current.at')),
+              inner('newer.id', '>', inner.ref('current.id')),
+            ]),
+          ])),
+      )))
+      .orderBy('current.at', 'asc')
+      .orderBy('current.id', 'asc')
+      .execute()
+    return rows.map(row => row.triggerId)
+  }
 }
 
 function chunks(ids: string[]): string[][] {

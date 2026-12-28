@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
+import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult, TriggerRow } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type {
   AnswerPort,
@@ -17,20 +17,26 @@ import type {
   TriggerTarget,
 } from '@/service/courier.types'
 import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
+import type { TriggerReevaluationResult } from '@/types/trigger-trace'
 import { channelTriggerRejection, channelTriggerStrength } from '@/channel/_shared/admission'
 import { ChannelError, sanitizePlatformText } from '@/channel/_shared/error'
 import { digest, identity, now, timestamp } from '@/channel/_shared/primitives'
 import { repositoryAnswers, repositoryQuestion, repositoryReplies } from '@/channel/_shared/repository-answers'
+import { isBotChannelId } from '@/channel/bot'
+import { isChatChannelId } from '@/channel/chat/registry'
 import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
-import { administrator } from '@/service/administrator'
+import { isChannelAdministrator } from '@/service/admission'
 import { authorization } from '@/service/authorization'
 import { mainAgent } from '@/service/main-agent'
+import { processing } from '@/service/processing'
 import { setting } from '@/service/setting'
 import { ticketMedia } from '@/service/ticket-media'
+import { planSubscriptionRecipients, reviveTicketFromFollowup } from '@/service/ticket-revival'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
+import { admissionReason } from '@/utils/disposition'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
@@ -39,9 +45,6 @@ const POLL_HORIZON_MS = 14 * 24 * 3600_000
 
 // 触发邮件 ID 使用历史收件人键，角色改名后重放仍命中同一封邮件。
 const orchestratorDeliveryKey = 'main'
-
-/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done']
 
 /** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
 const publishing = new Map<string, Promise<void>>()
@@ -121,182 +124,113 @@ export const courier = defineService({
    * 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
    * 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
    *
-   * 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
-   * 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
+   * 一条话题可以先后跟过多张票。活票照旧跟进；已结束票保留订阅，
+   * 人在话题上的新消息会恢复它。只有一张结束票时直接恢复；多张结束票需要
+   * 正文票号或引用消息明确指出一张且不牵涉已取消票，否则交主编排分诊，
+   * 不默认忽略也不乱拉起。
    */
-  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
-    const revive: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const follow: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const followers = input.tickets.filter(ticket => ticket.status !== 'cancelled')
-    const current = followers.at(-1)
-    const working = followers.some(ticket => !FINISHED_TICKET_STATUS.includes(ticket.status))
-    for (const ticket of followers) {
-      const target = courier.route(input.thread, ticket)
-      if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-        // 重读同一条旧 @ 不算新事实：只有第一次读到、或编辑后补上 @ 才唤醒。
-        if (!working && input.fresh && input.mentioned && ticket.id === current?.id)
-          revive.push({ ticket, target })
-        continue
-      }
-      follow.push({ ticket, target })
-    }
-    if (followers.length)
-      return { revive, follow, fallback: null }
+  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean, body?: string, pointedTicketIds?: readonly string[] }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
+    const plan = planSubscriptionRecipients({
+      tickets: input.tickets,
+      human: input.human,
+      fresh: input.fresh,
+      body: input.body,
+      pointedTicketIds: input.pointedTicketIds,
+    })
+    const revive = plan.revive.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
+    const follow = plan.follow.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
     // 判过 ignore 的话题不再打扰主编排，除非有人又 @ 了我们 —— 与未订阅话题的准入规则一致。
     const ignored = input.thread.triage === 'ignored' && !input.mentioned
-    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null }
+    const fallback = input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator' as const, ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null
+    if (input.tickets.some(ticket => ticket.status !== 'cancelled') && !plan.triage)
+      return { revive, follow, fallback: null }
+    return { revive, follow, fallback }
   },
   async ingest(port: IngestPort, thread: ThreadRow, row: ChannelRow, kind: 'open' | 'comment' | 'close', baseline: string, sourceKind: string): Promise<void> {
     const bots = await port.bots()
     const actorName = port.actor(row)
-    // bots() 就是我们在该渠道的登录账号；它自己开的 issue 会以 self 强度送回主编排，其余消息不产生触发，第三方 bot 只是上下文。
-    const self = actorName !== '' && bots.some(bot => bot.name.toLowerCase() === actorName.toLowerCase())
     const human = port.human(row, bots)
     const body = port.body(row)
     const mentioned = port.mentioned(body, bots)
     const mentionedOthers = port.mentionedOthers(body, bots)
     const at = port.at(row, kind)
     const id = `${thread.id}:${sourceKind}:${identity(row.id)}`
-    // 采集游标回退 5 秒、靠确定性 id 去重：同一条消息会被反复重读。
-    // 只有第一次读到的那条才算新消息 —— 重读既不是「人又说话了」，也不能再派一次工。
-    // 编辑补 @ 是例外：mentioned 从 0 变 1 说明这条消息的语义变了，按新事实处理，
-    // 否则 done 票上「先发评论、再编辑补 @」能过准入却唤不醒票。
     const previous = await db.trigger.findById(id)
     const fresh = !previous || (previous.mentioned === 0 && mentioned)
-    await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
-    const links = await db.ticketThread.listByThread(thread.id)
-    const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
-    const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
-    const historical = port.createdAt(row) < baseline
-    const { inferred } = await setting.load()
-    const admin = await administrator.isAdministrator(port.channel, actorName)
-    const admission = { self, human, historical, subscribed: subscriptions.length > 0, admin, mentioned, mentionedOthers, kind, issue: thread.kind === 'issue', ignored: thread.triage === 'ignored', inferred }
-    const strength = channelTriggerStrength(admission)
-    if (!strength) {
-      const rejection = channelTriggerRejection(admission) ?? 'rejected'
-      await triggerRouting.recordRejected(id, rejection, now())
-      if (mentioned && rejection === 'not_administrator')
-        console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`)
-      return
+    const trigger = await db.trigger.ingest({ id, channelId: port.channel, threadId: thread.id, kind, actorName, human: Number(human), mentioned: Number(mentioned), text: body, url: port.url(row, sourceKind, thread), at, ref: port.ref(row) })
+    const outcome = await evaluateTrigger(trigger, {
+      thread,
+      human,
+      mentioned,
+      mentionedOthers,
+      text: body,
+      historical: port.createdAt(row) < baseline,
+      fresh,
+      reopen: false,
+      onSubscribedTicket: port.onSubscribedTicket,
+    })
+    if (outcome.status === 'rejected' && mentioned && outcome.reason === admissionReason('not_administrator'))
+      console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`)
+  },
+  async reevaluate(triggerId: string): Promise<TriggerReevaluationResult> {
+    const trigger = await db.trigger.findById(triggerId)
+    if (!trigger)
+      throw new Error('trigger_not_found')
+    if (!trigger.human)
+      throw new Error('trigger_not_reevaluatable')
+    if (await processing.isPaused())
+      throw new Error('processing_paused')
+    const rows = await db.inbox.listByTriggerIds([trigger.id])
+    if (rows.some(row => row.kind === 'trigger' && row.status === 'pending' && row.releasedAt === null && !row.id.endsWith(':inbox:main:reassess')))
+      return { triggerId: trigger.id, queued: false, already: true, outcome: 'already' }
+    await db.inbox.cancelReassessment(trigger.id, now())
+    await db.triggerRoute.reset(trigger.id)
+    const outcome = await evaluateTrigger(trigger, {
+      human: Boolean(trigger.human),
+      mentioned: Boolean(trigger.mentioned),
+      mentionedOthers: false,
+      text: trigger.text,
+      historical: false,
+      fresh: true,
+      reopen: true,
+    })
+    return {
+      triggerId: trigger.id,
+      queued: outcome.status === 'delivered',
+      already: false,
+      outcome: outcome.status === 'delivered' ? 'queued' : outcome.status,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(outcome.created ? { deliveries: outcome.created } : {}),
     }
-    const passedReason = admission.self
-      ? '自己新建的 Issue，回到主编排处理'
-      : admission.subscribed
-        ? admission.human && admission.admin
-          ? admission.mentioned ? '已订阅话题上的管理员 @ 提及跟进' : '已订阅话题上的管理员跟进'
-          : admission.mentioned ? '已订阅话题上的 @ 提及跟进' : '已订阅话题上的消息跟进'
-        : mentioned && admin
-          ? '管理员 @ 提及，进入评估'
-          : '管理员新建话题，按自动分诊规则进入评估'
-    await triggerRouting.recordAdmitted(id, passedReason, now())
-    let resolvedMainAgentId = thread.mainAgentId ?? null
-    if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
-      const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : undefined
-      const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
-      const classified = await mainAgent.classifyGitTrigger({
-        projectId: thread.projectId,
-        projectName: boundProject?.name ?? null,
-        repository: repositoryOf(thread.url ?? boundRepos.find(repo => repo.remoteUrl)?.remoteUrl ?? null),
-        threadTitle: thread.title,
-        body,
-      })
-      resolvedMainAgentId = classified.mainAgentId
-      await db.thread.bindMainAgent(thread.id, resolvedMainAgentId)
-      thread = { ...thread, mainAgentId: resolvedMainAgentId }
-    }
-    const deliveries = new Map<string, TriggerDeliveryEntry>()
-    const offer = (target: TriggerTarget, reason: string, extra?: { kind?: 'trigger' | 'notice', title?: string }): void => {
-      if (!deliveries.has(target.key))
-        deliveries.set(target.key, { target: { ...target, ...(target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}) }, origin: 'channel', kind: extra?.kind ?? 'trigger', message: body, title: extra?.title ?? thread.title, threadId: thread.id, reason })
-    }
-    const pendingClaims: string[] = []
-    const contextTickets: TicketRow[] = []
-    for (const link of links) {
-      if (link.relation !== 'context')
+  },
+  async resumeDeferred(): Promise<number> {
+    if (await processing.isPaused())
+      return 0
+    let resumed = 0
+    for (const triggerId of await db.triggerDisposition.listDeferred()) {
+      if (await processing.isPaused())
+        break
+      const trigger = await db.trigger.findById(triggerId)
+      if (!trigger)
         continue
-      const ticket = await db.ticket.findById(link.ticketId)
-      if (ticket && triggerRouting.isLiveTicket(ticket))
-        contextTickets.push(ticket)
-    }
-    const offerContext = (): void => {
-      for (const ticket of contextTickets)
-        offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, { kind: 'notice', title: `仅上下文 · ${thread.title}` })
-    }
-    let requeued = false
-    if (subscriptions.length) {
-      const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
-        .filter((ticket): ticket is TicketRow => ticket !== undefined)
-      const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
-      const current = await triggerRouting.state(id)
-      const state = current?.state
-      requeued = Boolean(state?.requeued)
-      if (!state) {
-        const fanout = [
-          ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
-          ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
-          ...contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
-        ]
-        if (fanout.length)
-          await triggerRouting.recordFanout(id, fanout)
+      try {
+        const outcome = await evaluateTrigger(trigger, {
+          human: Boolean(trigger.human),
+          mentioned: Boolean(trigger.mentioned),
+          mentionedOthers: false,
+          text: trigger.text,
+          historical: false,
+          fresh: true,
+          reopen: true,
+        })
+        if (outcome.status !== 'deferred')
+          resumed++
       }
-      const returned = new Set(state?.handbacks?.map(item => item.ticketId))
-      const allowed = (ticketId: string): boolean => {
-        if (state?.requeued)
-          return false
-        return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
+      catch (error) {
+        console.warn(`[supermesh:evaluation:resume] ${triggerId} -> ${error instanceof Error ? error.message : String(error)}`)
       }
-      for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-        const decision = await authorization.recheck(ticket.id)
-        if (!decision.allowed) {
-          await authorization.notifyDenied(ticket.id, decision)
-          continue
-        }
-        if (!(await db.ticket.revive(ticket.id, at)))
-          continue
-        if (human)
-          await ticketMedia.ingestFromText(ticket.id, body, { sourceTriggerId: id, createdAt: at }).catch(() => undefined)
-        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
-        offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
-        pendingClaims.push(ticket.id)
-      }
-      for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
-        if (human)
-          await ticketMedia.ingestFromText(ticket.id, body, { sourceTriggerId: id, createdAt: at }).catch(() => undefined)
-        if (fresh && human && kind === 'comment') {
-          await port.onSubscribedTicket?.(ticket)
-          if (ticket.status === 'ready' && !ticket.paused)
-            pendingClaims.push(ticket.id)
-        }
-        offer(target, `发给工单 ${ticket.id} 的项目编排`)
-      }
-      if (plan.fallback)
-        offer(plan.fallback, '发给主编排评估归属')
-      if (!state)
-        offerContext()
     }
-    else {
-      const current = await triggerRouting.state(id)
-      const state = current?.state
-      requeued = Boolean(state?.requeued)
-      if (!state && contextTickets.length) {
-        await triggerRouting.recordFanout(id, contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })))
-        offerContext()
-      }
-      const target: TriggerTarget = strength === 'self'
-        ? { key: orchestratorDeliveryKey, type: 'orchestrator', mainAgentId: resolvedMainAgentId, projectId: thread.projectId, ticketId: null }
-        : courier.route(thread, null)
-      offer(target, strength === 'self'
-        ? '发给主编排（自己创建的 Issue）'
-        : target.type === 'orchestrator' ? '发给主编排评估归属' : '发给项目编排处理')
-    }
-    if (deliveries.size) {
-      await triggerRouting.deliver(id, [...deliveries.values()], undefined, now())
-      for (const ticketId of pendingClaims)
-        await triggerRouting.claim(ticketId, id)
-    }
-    else if (fresh) {
-      await triggerRouting.recordEvaluationSkipped(id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())
-    }
+    return resumed
   },
   async answers(port: AnswerPort, thread: ThreadRow, row: ChannelRow, environment: ChannelIdentity, sourceKind: string): Promise<void> {
     if (thread.channelId !== port.channel || typeof row.body !== 'string')
@@ -331,12 +265,14 @@ export const courier = defineService({
       await db.inbox.answerByUser(id, answer, now())
   },
   async publish<Resource>(port: DeliveryPort<Resource>, inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
-    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string } }> => {
+    if (await processing.isPaused())
+      return { ok: false, reason: 'processing_paused' }
+    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string }, trigger: TriggerRow }> => {
       if (row.type !== 'user' || !['notice', 'ask'].includes(row.kind) || !row.triggerId)
         throw new ChannelError('invalid_delivery')
       const trigger = await db.trigger.findById(row.triggerId)
       const thread = trigger && await db.thread.findById(trigger.threadId)
-      if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
+      if (!trigger || !thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
       const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
@@ -351,7 +287,7 @@ export const courier = defineService({
         if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id))
           throw new ChannelError('unsubscribed_thread')
       }
-      return { thread, target, project }
+      return { thread, target, project, trigger }
     }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
@@ -404,7 +340,7 @@ export const courier = defineService({
           const current = await db.inbox.findById(row.id)
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
-          await destination(current)
+          const { trigger } = await destination(current)
           await db.inbox.markSending(row.id)
           posting = true
           let body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
@@ -427,7 +363,7 @@ export const courier = defineService({
                 body = `${body}\n\n${extraLines.join('\n')}`
             }
           }
-          remote = await port.post(target, `${body}\n\n${marker}`, signal)
+          remote = await port.post(target, `${body}\n\n${marker}`, signal, { triggerId: trigger.id, triggerUrl: trigger.url })
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))
           throw new ChannelError('managed_comment_mismatch')
@@ -525,6 +461,8 @@ export const courier = defineService({
   },
   async flush<Resource>(port: DeliveryPort<Resource>, signal?: AbortSignal): Promise<({ id: string } & DeliveryResult)[]> {
     signal?.throwIfAborted()
+    if (await processing.isPaused())
+      return []
     if (!(await db.channel.findById(port.channel))?.enabled)
       return []
     const results: ({ id: string } & DeliveryResult)[] = []
@@ -676,4 +614,244 @@ async function projectFor<Resource>(port: DeliveryPort<Resource>, thread: Thread
   const remoteList = boundRepos.map(repo => repo.remoteUrl).filter(Boolean).join(', ')
   const scope = port.scope(target)
   throw new ChannelError('unknown_repository', undefined, undefined, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`)
+}
+
+interface TriggerEvaluationInput {
+  human: boolean
+  mentioned: boolean
+  mentionedOthers: boolean
+  text: string
+  historical: boolean
+  fresh: boolean
+  reopen: boolean
+  thread?: ThreadRow
+  onSubscribedTicket?: (ticket: TicketRow) => Promise<void>
+}
+
+interface TriggerEvaluationOutcome {
+  status: 'delivered' | 'rejected' | 'skipped' | 'deferred'
+  reason?: string
+  created: number
+}
+
+async function evaluateTrigger(trigger: TriggerRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+  if (await processing.isPaused()) {
+    await triggerRouting.recordDeferred(trigger.id)
+    return { status: 'deferred', created: 0 }
+  }
+  const thread = input.thread ?? await db.thread.findById(trigger.threadId)
+  if (!thread)
+    return { status: 'skipped', reason: '话题不存在', created: 0 }
+  if (trigger.kind === 'ci')
+    return evaluateCiTrigger(trigger, thread, input)
+  if (isChatChannelId(trigger.channelId) || isBotChannelId(trigger.channelId))
+    return evaluateChatTrigger(trigger, thread, input)
+  return evaluateGitTrigger(trigger, thread, input)
+}
+
+async function evaluateCiTrigger(trigger: TriggerRow, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+  await triggerRouting.recordAdmitted(trigger.id, '检查结果变化，进入关联工单评估', now())
+  const deliveries: TriggerDeliveryEntry[] = []
+  for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
+    const ticket = await db.ticket.findById(ticketId)
+    if (!ticket || !triggerRouting.isLiveTicket(ticket))
+      continue
+    deliveries.push({
+      target: ticketTarget(ticket),
+      inboxId: `${trigger.id}:ticket:${ticketId}`,
+      origin: 'system',
+      kind: 'notice',
+      title: trigger.text,
+      message: trigger.text,
+      threadId: thread.id,
+      reason: `发给工单 ${ticketId} 的项目编排`,
+    })
+  }
+  if (!deliveries.length) {
+    await triggerRouting.recordEvaluationSkipped(trigger.id, '没有可接收该变化的工单', now())
+    return { status: 'skipped', reason: '没有可接收该变化的工单', created: 0 }
+  }
+  const delivered = await triggerRouting.deliver(trigger.id, deliveries, undefined, now(), { reopen: input.reopen })
+  return { status: 'delivered', created: delivered.created }
+}
+
+async function evaluateChatTrigger(trigger: TriggerRow, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+  if (trigger.ref !== 'passive_batch' && thread.triage === 'ignored' && !trigger.mentioned) {
+    await triggerRouting.recordRejected(trigger.id, 'ignored_thread', now())
+    return { status: 'rejected', reason: admissionReason('ignored_thread'), created: 0 }
+  }
+  const passedReason = trigger.ref === 'passive_batch'
+    ? '群聊旁听聚合，进入评估'
+    : trigger.mentioned ? '群聊 @ 提及，通过渠道准入' : '私聊消息，通过渠道准入'
+  await triggerRouting.recordAdmitted(trigger.id, passedReason, now())
+  if (trigger.ref !== 'passive_batch' && await triggerRouting.dispatchToSubscribedTickets(trigger.id, thread, thread.title, input.text))
+    return { status: 'delivered', created: 1 }
+  const mainAgentId = thread.mainAgentId ?? undefined
+  let projectId = thread.projectId
+  if (isBotChannelId(trigger.channelId)) {
+    const meta = await courier.state<{ chatId?: string }>(trigger.channelId as ChannelId, 'trigger_meta', trigger.id)
+    if (meta?.chatId?.startsWith('room:'))
+      projectId = null
+  }
+  const inboxId = `${trigger.id}:inbox:reception`
+  const delivered = await triggerRouting.deliver(trigger.id, [{
+    target: { key: 'reception', type: 'reception', ...(mainAgentId ? { mainAgentId } : {}), projectId, ticketId: null },
+    inboxId,
+    origin: 'channel',
+    kind: 'trigger',
+    message: input.text,
+    title: thread.title,
+    threadId: thread.id,
+    reason: trigger.ref === 'passive_batch' ? '群聊旁听聚合，发给主编排评估' : '发给主编排评估归属',
+  }], '进入评估：主编排', now(), { reopen: input.reopen })
+  return delivered.created
+    ? { status: 'delivered', created: delivered.created }
+    : { status: 'skipped', reason: '没有可投递的目标，未进入评估', created: 0 }
+}
+
+async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+  let thread = initialThread
+  const links = await db.ticketThread.listByThread(thread.id)
+  const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
+  const relationByTicket = new Map(links.map(link => [link.ticketId, link.relation]))
+  const { inferred } = await setting.load()
+  const accounts = await db.channelAccount.findByChannel(trigger.channelId)
+  const actor = (trigger.actorName ?? '').toLowerCase()
+  const self = actor !== '' && accounts.some(account => account.role === 'bot' && account.name.toLowerCase() === actor)
+  const admin = await isChannelAdministrator(trigger.channelId, trigger.actorName)
+  const admission = {
+    self,
+    human: input.human,
+    historical: input.historical,
+    subscribed: subscriptions.length > 0,
+    admin,
+    mentioned: input.mentioned,
+    mentionedOthers: input.mentionedOthers,
+    kind: trigger.kind,
+    issue: thread.kind === 'issue',
+    ignored: thread.triage === 'ignored',
+    inferred,
+  }
+  const strength = channelTriggerStrength(admission)
+  if (!strength) {
+    const rejection = channelTriggerRejection(admission) ?? 'rejected'
+    await triggerRouting.recordRejected(trigger.id, rejection, now())
+    return { status: 'rejected', reason: admissionReason(rejection), created: 0 }
+  }
+  const passedReason = admission.self
+    ? '自己新建的 Issue，回到主编排处理'
+    : admission.subscribed
+      ? admission.human && admission.admin
+        ? admission.mentioned ? '已订阅话题上的管理员 @ 提及跟进' : '已订阅话题上的管理员跟进'
+        : admission.mentioned ? '已订阅话题上的 @ 提及跟进' : '已订阅话题上的消息跟进'
+      : admission.mentioned && admin
+        ? '管理员 @ 提及，进入评估'
+        : '管理员新建话题，按自动分诊规则进入评估'
+  await triggerRouting.recordAdmitted(trigger.id, passedReason, now())
+  let resolvedMainAgentId = thread.mainAgentId ?? null
+  if (!resolvedMainAgentId && isGitChannelId(trigger.channelId)) {
+    const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : undefined
+    const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : []
+    const classified = await mainAgent.classifyGitTrigger({
+      projectId: thread.projectId,
+      projectName: boundProject?.name ?? null,
+      repository: repositoryOf(thread.url ?? boundRepos.find(repo => repo.remoteUrl)?.remoteUrl ?? null),
+      threadTitle: thread.title,
+      body: input.text,
+    })
+    resolvedMainAgentId = classified.mainAgentId
+    await db.thread.bindMainAgent(thread.id, resolvedMainAgentId)
+    thread = { ...thread, mainAgentId: resolvedMainAgentId }
+  }
+  const deliveries = new Map<string, TriggerDeliveryEntry>()
+  const offer = (target: TriggerTarget, reason: string, extra?: { kind?: 'trigger' | 'notice', title?: string }): void => {
+    if (!deliveries.has(target.key))
+      deliveries.set(target.key, { target: { ...target, ...(target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}) }, origin: 'channel', kind: extra?.kind ?? 'trigger', message: input.text, title: extra?.title ?? thread.title, threadId: thread.id, reason })
+  }
+  const pendingClaims: string[] = []
+  const contextTickets: TicketRow[] = []
+  for (const link of links) {
+    if (link.relation !== 'context')
+      continue
+    const ticket = await db.ticket.findById(link.ticketId)
+    if (ticket && triggerRouting.isLiveTicket(ticket))
+      contextTickets.push(ticket)
+  }
+  const offerContext = (): void => {
+    for (const ticket of contextTickets)
+      offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, { kind: 'notice', title: `仅上下文 · ${thread.title}` })
+  }
+  const current = await triggerRouting.state(trigger.id)
+  const state = current?.state
+  const requeued = Boolean(state?.requeued)
+  if (subscriptions.length) {
+    const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
+      .filter((ticket): ticket is TicketRow => ticket !== undefined)
+    const plan = courier.recipients({ thread, tickets, human: input.human, mentioned: input.mentioned, fresh: input.fresh, body: input.text })
+    if (!state) {
+      const fanout = [
+        ...plan.revive.map(item => ({ ticketId: item.ticket.id, role: 'revive' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+        ...plan.follow.map(item => ({ ticketId: item.ticket.id, role: 'follow' as const, relation: relationByTicket.get(item.ticket.id) ?? 'followed' as const })),
+        ...contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })),
+      ]
+      if (fanout.length)
+        await triggerRouting.recordFanout(trigger.id, fanout)
+    }
+    const returned = new Set(state?.handbacks?.map(item => item.ticketId))
+    const allowed = (ticketId: string): boolean => {
+      if (state?.requeued)
+        return false
+      return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
+    }
+    for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
+      if (!(await reviveTicketFromFollowup({ ticket, triggerId: trigger.id, body: input.text, at: trigger.at, human: input.human })))
+        continue
+      offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
+      pendingClaims.push(ticket.id)
+    }
+    for (const { ticket, target } of plan.follow.filter(item => allowed(item.ticket.id))) {
+      if (input.human)
+        await ticketMedia.ingestFromText(ticket.id, input.text, { sourceTriggerId: trigger.id, createdAt: trigger.at }).catch(() => undefined)
+      if (input.fresh && input.human && trigger.kind === 'comment') {
+        if (input.onSubscribedTicket) {
+          await input.onSubscribedTicket(ticket)
+        }
+        else if (trigger.channelId === 'github' && ticket.status === 'ready' && !ticket.paused) {
+          const decision = await authorization.recheck(ticket.id)
+          if (!decision.allowed)
+            await authorization.notifyDenied(ticket.id, decision)
+          else
+            await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human').catch(() => undefined)
+        }
+        if (ticket.status === 'ready' && !ticket.paused)
+          pendingClaims.push(ticket.id)
+      }
+      offer(target, `发给工单 ${ticket.id} 的项目编排`)
+    }
+    if (plan.fallback)
+      offer(plan.fallback, '发给主编排评估归属')
+    if (!state)
+      offerContext()
+  }
+  else {
+    if (!state && contextTickets.length) {
+      await triggerRouting.recordFanout(trigger.id, contextTickets.map(ticket => ({ ticketId: ticket.id, role: 'follow' as const, relation: 'context' as const })))
+      offerContext()
+    }
+    const target: TriggerTarget = strength === 'self'
+      ? { key: orchestratorDeliveryKey, type: 'orchestrator', mainAgentId: resolvedMainAgentId, projectId: thread.projectId, ticketId: null }
+      : courier.route(thread, null)
+    offer(target, strength === 'self'
+      ? '发给主编排（自己创建的 Issue）'
+      : target.type === 'orchestrator' ? '发给主编排评估归属' : '发给项目编排处理')
+  }
+  if (deliveries.size) {
+    const delivered = await triggerRouting.deliver(trigger.id, [...deliveries.values()], undefined, now(), { reopen: input.reopen })
+    for (const ticketId of pendingClaims)
+      await triggerRouting.claim(ticketId, trigger.id)
+    return { status: 'delivered', created: delivered.created }
+  }
+  if (input.fresh)
+    await triggerRouting.recordEvaluationSkipped(trigger.id, requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', now())
+  return { status: 'skipped', reason: requeued ? '该触发已交回重新评估，不再投递给原工单' : '没有可投递的目标，未进入评估', created: 0 }
 }

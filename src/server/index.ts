@@ -43,6 +43,8 @@ import mainAgentPost from '@/server/routes/main-agent.post'
 import messageGet from '@/server/routes/message.get'
 import nodeGet from '@/server/routes/node.get'
 import pendingGet from '@/server/routes/pending.get'
+import processingGet from '@/server/routes/processing.get'
+import processingPost from '@/server/routes/processing.post'
 import projectDelete from '@/server/routes/project.[id].delete'
 import projectPatch from '@/server/routes/project.[id].patch'
 import projectSessionPut from '@/server/routes/project.[id].session.put'
@@ -63,6 +65,7 @@ import settingPatch from '@/server/routes/setting.patch'
 import statusGet from '@/server/routes/status.get'
 import subscriptionGet from '@/server/routes/subscription.get'
 import threadGet from '@/server/routes/thread.get'
+import threadUnsubscribePost from '@/server/routes/thread.unsubscribe.post'
 import ticketAcceptPost from '@/server/routes/ticket.[id].accept.post'
 import ticketArtifactGet from '@/server/routes/ticket.[id].artifact.[name].get'
 import ticketAuthorizationPost from '@/server/routes/ticket.[id].authorization.post'
@@ -73,7 +76,9 @@ import ticketMergePost from '@/server/routes/ticket.[id].merge.post'
 import ticketPatch from '@/server/routes/ticket.[id].patch'
 import ticketRejectPost from '@/server/routes/ticket.[id].reject.post'
 import ticketResultGet from '@/server/routes/ticket.[id].result.get'
+import ticketRetryPost from '@/server/routes/ticket.[id].retry.post'
 import ticketTimelinePost from '@/server/routes/ticket.[id].timeline.post'
+import ticketUnsubscribePost from '@/server/routes/ticket.[id].unsubscribe.post'
 import ticketCountGet from '@/server/routes/ticket.count.get'
 import ticketCurrentGet from '@/server/routes/ticket.current.get'
 import ticketsGet from '@/server/routes/ticket.get'
@@ -82,6 +87,7 @@ import topicDetailGet from '@/server/routes/topic.detail.get'
 import topicGet from '@/server/routes/topic.get'
 import triggerDispositionGet from '@/server/routes/trigger.disposition.get'
 import triggerGet from '@/server/routes/trigger.get'
+import triggerReevaluatePost from '@/server/routes/trigger.reevaluate.post'
 import triggerStatsGet from '@/server/routes/trigger.stats.get'
 import workerGet from '@/server/routes/worker.get'
 
@@ -130,6 +136,8 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.post('/api/supermesh/ticket/:id/accept', ticketAcceptPost)
   app.post('/api/supermesh/ticket/:id/timeline', ticketTimelinePost)
   app.post('/api/supermesh/ticket/:id/authorization', ticketAuthorizationPost)
+  app.post('/api/supermesh/ticket/:id/retry', ticketRetryPost)
+  app.post('/api/supermesh/ticket/:id/unsubscribe', ticketUnsubscribePost)
   app.patch('/api/supermesh/ticket/:id', ticketPatch)
 
   app.get('/api/supermesh/administrator', administratorGet)
@@ -147,13 +155,17 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.get('/api/supermesh/delivery/blocked', deliveryBlockedGet)
   app.post('/api/supermesh/delivery/ack', deliveryAckPost)
   app.get('/api/supermesh/thread', threadGet)
+  app.post('/api/supermesh/thread/unsubscribe', threadUnsubscribePost)
   app.get('/api/supermesh/trigger/disposition', triggerDispositionGet)
   app.get('/api/supermesh/trigger/stats', triggerStatsGet)
   app.get('/api/supermesh/trigger', triggerGet)
+  app.post('/api/supermesh/trigger/reevaluate', triggerReevaluatePost)
   app.get('/api/supermesh/topic', topicGet)
   app.get('/api/supermesh/topic/count', topicCountGet)
   app.get('/api/supermesh/topic/detail', topicDetailGet)
   app.get('/api/supermesh/subscription', subscriptionGet)
+  app.get('/api/supermesh/processing', processingGet)
+  app.post('/api/supermesh/processing', processingPost)
 
   app.get('/api/supermesh/channel', channelGet)
   app.post('/api/supermesh/channel', channelPost)

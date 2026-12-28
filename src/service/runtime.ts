@@ -7,9 +7,11 @@ import { bot } from '@/service/bot'
 import { channel } from '@/service/channel'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
+import { courier } from '@/service/courier'
 import { forge } from '@/service/forge'
 import { git } from '@/service/git'
 import { inbox } from '@/service/inbox'
+import { processing } from '@/service/processing'
 import { project } from '@/service/project'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
@@ -21,6 +23,7 @@ import { defineService } from '@/utils/service'
 
 let starting: Promise<() => Promise<void>> | null = null
 let dispose: (() => Promise<void>) | null = null
+let deferredCheckedAt = 0
 /** 上一轮刷盘里每条失败回复的原因：只用来去重日志，行不再出现时清掉。 */
 const chatFlushFailures = new Map<string, string>()
 
@@ -81,6 +84,7 @@ async function activate(): Promise<() => Promise<void>> {
     await scheduler.ready()
     await setting.load().catch(() => undefined)
     await session.workspace()
+    await session.syncWorkers()
     if (await session.findOrchestrator())
       await session.create('orchestrator', {})
     await project.sync()
@@ -91,6 +95,10 @@ async function activate(): Promise<() => Promise<void>> {
     await worker.recover()
     await triggerRouting.reconcileClosed()
     unregister.push(scheduler.use({ id: 'supermesh:runtime', cron: '* * * * * *' }, () => track(async () => {
+      if (!(await processing.isPaused()) && Date.now() - deferredCheckedAt >= 10_000) {
+        deferredCheckedAt = Date.now()
+        await stage('courier', () => courier.resumeDeferred())
+      }
       await stage('rescue', () => worker.rescue())
       await stage('background', () => worker.reconcileBackground())
       await stage('retries', () => worker.reconcileRetries())

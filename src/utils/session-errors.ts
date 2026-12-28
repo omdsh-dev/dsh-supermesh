@@ -1,5 +1,5 @@
 const WRITER_HELD_PATTERN = /is already owned by an active write handle|session\/writer-held/i
-const CONTENTION_PATTERN = /is already owned by an active write handle|session\/writer-held|session\/agent-busy|session_busy|agent is busy|runtime_stopping|session_stopped/i
+const LIFECYCLE_CONTENTION_PATTERN = /session_busy|runtime_stopping|session_stopped/i
 
 function errorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null)
@@ -39,15 +39,14 @@ export function isSessionWriterHeld(error: unknown): boolean {
 }
 
 export function isSessionContentionError(error: unknown): boolean {
+  if (isSessionWriterHeld(error))
+    return true
   const code = errorCode(error)
-  if (code === 'session/writer-held' || code === 'session/agent-busy' || code === 'runtime_stopping')
+  if (code === 'session_busy' || code === 'runtime_stopping' || code === 'session_stopped')
     return true
-  const name = errorName(error)
-  if (name === 'SessionAlreadyOwnedError')
-    return true
-  return CONTENTION_PATTERN.test(sessionErrorMessage(error))
+  return LIFECYCLE_CONTENTION_PATTERN.test(sessionErrorMessage(error))
 }
 
 export function isSessionContentionMessage(message: string | null | undefined): boolean {
-  return typeof message === 'string' && CONTENTION_PATTERN.test(message)
+  return typeof message === 'string' && (WRITER_HELD_PATTERN.test(message) || LIFECYCLE_CONTENTION_PATTERN.test(message))
 }

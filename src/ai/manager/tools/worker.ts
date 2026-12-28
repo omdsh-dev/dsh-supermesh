@@ -6,6 +6,7 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
+import { processing } from '@/service/processing'
 import { references } from '@/service/references'
 import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
@@ -70,7 +71,7 @@ async function resolveWorkerRepositories(
 
 export const dispatch_worker = defineTool({
   name: 'dispatch_worker',
-  description: '给本项目的一张票拉起单 Worker，在参与仓库本地 .agents/worktrees 的独立 worktree 中协同执行；复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
+  description: '给本项目的一张票拉起单 Worker，在参与仓库本地 .agents/worktrees 的独立 worktree 中协同执行；普通非 Git 目录项目不支持 worktree（会提示需要 Git），请传 worktree: false 直接在该目录执行，系统不会自动 git init。复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -84,7 +85,7 @@ export const dispatch_worker = defineTool({
     },
     worktree: {
       type: 'boolean',
-      description: '默认 true，通过官方 worktree 服务在参与仓库根目录 .agents/worktrees/<branch> 创建独立 worktree。仅在发布版本或用户明确要求直推当前分支时传 false。',
+      description: '默认 true，通过官方 worktree 服务在参与仓库根目录 .agents/worktrees/<branch> 创建独立 worktree（需要参与目录是 Git 仓库）。仅在发布版本、用户明确要求直推当前分支，或参与目录是普通非 Git 目录时传 false（原目录直接执行，不创建分支/PR）。',
     },
     branch: {
       type: 'string',
@@ -99,6 +100,8 @@ export const dispatch_worker = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
+    if (await processing.isPaused())
+      throw new Error('全局处理已暂停，恢复处理后再派工')
     const isolated = args.worktree ?? true
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用原仓库当前分支，不要指定 branch')
@@ -112,8 +115,18 @@ export const dispatch_worker = defineTool({
       throw new Error(authorizationDenialMessage(current.id, decision.reason))
 
     const repoSlugs = await resolveWorkerRepositories(identity.projectId, current.id, args.repositoryIds)
+    const boundRepos = await db.ticketRepository.listWithRepositoryByTicket(current.id)
+    if (isolated) {
+      const nonGit = []
+      for (const bound of boundRepos) {
+        if (!(await repositoryService.gitAvailable(bound.repositoryId)))
+          nonGit.push(bound.repositorySlug)
+      }
+      if (nonGit.length) {
+        throw new Error(`普通目录项目不支持 Git worktree：${nonGit.join('、')} 不是 Git 仓库，无法创建独立工作树或分支。请改用 worktree: false 直接在该目录内执行（系统不会自动 git init，也不走分支/PR 流程）；如需独立工作树，请由用户自行在目录中执行 git init。`)
+      }
+    }
     if (targetBranch) {
-      const boundRepos = await db.ticketRepository.listByTicket(current.id)
       const now = new Date().toISOString()
       for (const bound of boundRepos)
         await db.ticketRepository.setWorktree(current.id, bound.repositoryId, { worktreePath: bound.worktreePath, branch: targetBranch, baseBranch: bound.baseBranch }, now)
@@ -171,6 +184,8 @@ export const send = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
+    if (await processing.isPaused())
+      throw new Error('全局处理已暂停，恢复处理后再发送')
     const refs = await references.load(identity)
     const worker = await db.worker.findById(refs.resolve('s', args.workerId))
     if (!worker)

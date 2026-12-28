@@ -7,6 +7,7 @@ describe('会话争用错误分类', () => {
     expect(isSessionWriterHeld(Object.assign(new Error('session "x" is already owned by an active write handle'), { name: 'SessionAlreadyOwnedError' }))).toBe(true)
     expect(isSessionContentionError(new Error('Session b is already owned by an active write handle'))).toBe(true)
     expect(isSessionContentionError(Object.assign(new Error('busy'), { code: 'runtime_stopping' }))).toBe(true)
+    expect(isSessionContentionError(Object.assign(new Error('busy'), { isDSHRemoteError: true, code: 'session/agent-busy' }))).toBe(false)
     expect(isSessionContentionError(new Error('invalid_inbox_recipient'))).toBe(false)
   })
 

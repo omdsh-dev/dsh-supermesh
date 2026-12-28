@@ -25,6 +25,7 @@ import { authorization, authorizationReasonLabel } from '@/service/authorization
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
+import { processing } from '@/service/processing'
 import { references } from '@/service/references'
 import { repository } from '@/service/repository'
 import { session } from '@/service/session'
@@ -87,6 +88,8 @@ export const inbox = defineService({
   notify: singlet(
     agent => `inbox:notify:${agent.session.id}`,
     async (agent: Agent): Promise<void> => {
+      if (await processing.isPaused())
+        return
       if (agent.status !== 'idle')
         return
       const identity = await session.resolve(agent.session.id)
@@ -554,12 +557,15 @@ export const inbox = defineService({
     if (singlet.busy('inbox:delivery') || singlet.busy('inbox:answers'))
       throw new Error('inbox_busy')
     stopped = false
+    deliveryWarnings.clear()
     return async () => {
       stopped = true
       await Promise.allSettled([singlet.drain()])
     }
   },
   deliver: singlet('inbox:delivery', async () => {
+    if (await processing.isPaused())
+      return
     const settings = await setting.load()
     const woken = new Set<string>()
     const now = new Date().toISOString()
@@ -628,9 +634,7 @@ export const inbox = defineService({
         const contended = isSessionContentionError(error)
         let attempts = message.deliveryAttempts + 1
         let delay = 0
-        for (const row of group) {
-          if (row.deliveryState === 'sent' && row.deliveredAt)
-            continue
+        for (const row of due) {
           attempts = row.deliveryAttempts + 1
           delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
           await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + delay).toISOString())
@@ -724,6 +728,8 @@ export const inbox = defineService({
     return row
   },
   deliverAnswers: singlet('inbox:answers', async () => {
+    if (await processing.isPaused())
+      return
     for (const message of await db.inbox.listAnswered()) {
       if (stopped)
         break

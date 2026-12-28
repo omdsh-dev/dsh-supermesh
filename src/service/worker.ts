@@ -26,6 +26,7 @@ import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { deliverable } from '@/service/deliverable'
 import { inbox } from '@/service/inbox'
+import { processing } from '@/service/processing'
 import { references } from '@/service/references'
 import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
@@ -195,7 +196,7 @@ const archiveEndedWorkers = singlet(
     if (endedWorkers.length) {
       const ctx = getServerContext<Context>(server)
       for (const current of endedWorkers) {
-        if (!finished && !(await session.isDedicatedWorker(current.id).catch(() => false)))
+        if (!finished && (ticket.status !== 'ready' || current.endedReason !== 'completed' || !(await session.isDedicatedWorker(current.id).catch(() => false))))
           continue
         const archived = await archive.session(current.id, finished ? { force: true } : undefined).catch((error: unknown) => {
           ctx.logger.warn('supermesh: archiving worker %s failed: %s', current.id, error instanceof Error ? error.message : String(error))
@@ -222,19 +223,29 @@ const archiveEndedWorkers = singlet(
 async function sweepClosedWorkers(): Promise<void> {
   if (stopped)
     return
+  if (Date.now() - archiveSweepAt < ARCHIVE_SWEEP_INTERVAL_MS)
+    return
+  let ctx: Context
+  try {
+    ctx = getServerContext<Context>(server)
+  }
+  catch {
+    return
+  }
+  archiveSweepAt = Date.now()
+  const archived = new Set<string>(ctx.workspaceRegistry.archivedSessionIds)
   const tickets = new Set<string>()
-  for (const ended of await db.worker.listEndedInClosedTickets(200)) {
-    if (!session.isArchived(ended.id))
+  for (const ended of await db.worker.listArchiveCandidates()) {
+    if (!archived.has(ended.id))
       tickets.add(ended.ticketId)
   }
-  if (!tickets.size || Date.now() - archiveSweepAt < ARCHIVE_SWEEP_INTERVAL_MS)
+  if (!tickets.size)
     return
-  archiveSweepAt = Date.now()
   for (const ticketId of tickets) {
     if (stopped)
       break
     await archiveEndedWorkers(ticketId).catch((error: unknown) => {
-      getServerContext<Context>(server).logger.warn('supermesh: archive sweep for ticket %s failed: %s', ticketId, error instanceof Error ? error.message : String(error))
+      ctx.logger.warn('supermesh: archive sweep for ticket %s failed: %s', ticketId, error instanceof Error ? error.message : String(error))
     })
   }
 }
@@ -409,6 +420,9 @@ export const worker = defineService({
     stopped = false
     observing = true
     recoveryId = randomUUID()
+    recoveryRetryAt = 0
+    archiveSweepAt = 0
+    recoveryContentionLogAt.clear()
     return async () => {
       stopped = true
       observing = false
@@ -506,6 +520,40 @@ export const worker = defineService({
   async resume(id: string, at = new Date().toISOString(), options: { priority?: WorkerPriority, allowOverCap?: boolean } = {}): Promise<boolean> {
     return resumeWithPriority(id, at, options)
   },
+  async retryTicket(ticketId: string): Promise<{ ticketId: string, workerId: string, status: string, retried: boolean, already: boolean }> {
+    return withSlotLock(async () => {
+      const ticket = await db.ticket.findById(ticketId)
+      if (!ticket)
+        throw new Error('ticket_not_found')
+      if (closed(ticket))
+        throw new Error('ticket_closed')
+      if (ticket.paused)
+        throw new Error('ticket_paused')
+      if (await processing.isPaused())
+        throw new Error('processing_paused')
+      const workers = await db.worker.listByTicket(ticket.id)
+      const old = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
+      if (old && (old.status === 'running' || old.status === 'queued'))
+        return { ticketId: ticket.id, workerId: old.id, status: old.status, retried: false, already: true }
+      const failed = Boolean(old && (old.reportState === 'failed' || old.endedReason === 'failed'))
+      if (!failed && !ticket.prepareError)
+        throw new Error('ticket_not_retryable')
+      const decision = await authorization.recheck(ticket.id)
+      if (!decision.allowed)
+        throw new Error(`authorization_denied:${decision.reason ?? 'invalid'}`)
+      if (old) {
+        if (old.status === 'running')
+          await session.cancel(old.id)
+        await db.worker.end(old.id, 'restarted', new Date().toISOString())
+      }
+      const priority = await worker.queuePriority(ticket.id)
+      const queued = await db.worker.queue(ticket.id, ticket.projectId, old?.directCheckout === 1, false, priority)
+      const created = await db.worker.findById(queued.id)
+      if (!created)
+        throw new Error('worker_not_found')
+      return { ticketId: ticket.id, workerId: created.id, status: created.status, retried: true, already: false }
+    })
+  },
   reconcile: singlet('worker:slots', async () => {
     return withSlotLock(async () => {
       const settings = await setting.load()
@@ -555,8 +603,12 @@ export const worker = defineService({
       for (const queued of await db.ticket.listFiltered({ status: 'queued' })) {
         if (stopped)
           break
+        if (await processing.isPaused())
+          break
         await remindMissedDispatch(queued)
       }
+      if (await processing.isPaused())
+        return
       let counts = countWorkerSlots(await db.worker.listRunning())
       const queueable = new Map<string, Selectable<DB['worker']>>()
       for (const workerRow of await db.worker.listQueued())
@@ -725,6 +777,7 @@ export const worker = defineService({
           const prompt = formatWorkerDispatchPrompt({
             ticket: { ...ticket, workspaceDir: targetDir },
             worktree: !direct,
+            plainDirectory: direct && (await Promise.all(latestRepos.map(repo => repositoryService.gitAvailable(repo.repositoryId)))).some(available => !available),
             settings: { ...settings, uiVideoDemo },
             sources,
             repositories: latestRepos.map(repo => ({
@@ -846,6 +899,8 @@ export const worker = defineService({
     }
   }),
   reconcileRetries: singlet('worker:retries', async () => {
+    if (await processing.isPaused())
+      return
     const now = new Date().toISOString()
     for (const worker of await db.worker.listPendingRetries()) {
       if (stopped)

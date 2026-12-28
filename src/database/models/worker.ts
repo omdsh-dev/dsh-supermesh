@@ -80,18 +80,22 @@ export class Worker extends Model<DB, 'worker'> {
     return failedRestores(this.db).execute()
   }
 
-  async listEndedInClosedTickets(limit = 200): Promise<Selectable<DB['worker']>[]> {
-    const rows = await this.db
+  async listArchiveCandidates(): Promise<{ id: string, ticketId: string }[]> {
+    return this.db
       .selectFrom('worker')
       .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
-      .selectAll('worker')
+      .select(['worker.id', 'worker.ticketId'])
       .where('worker.status', '=', 'ended')
       .where('worker.startedAt', 'is not', null)
-      .where('ticket.status', 'in', ['done', 'cancelled'])
+      .where(eb => eb.or([
+        eb('ticket.status', 'in', ['done', 'cancelled']),
+        eb.and([
+          eb('ticket.status', '=', 'ready'),
+          eb('worker.endedReason', '=', 'completed'),
+        ]),
+      ]))
       .orderBy('worker.endedAt', 'desc')
-      .limit(Math.max(1, Math.min(1000, limit)))
       .execute()
-    return rows
   }
 
   async findDirectExecution(id: string) {

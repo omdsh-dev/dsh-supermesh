@@ -72,13 +72,19 @@ describe('订阅里谁收到触发', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'cancelled')], human: true, mentioned: false, fresh: false })
     expect(plan.fallback).toBeNull()
   })
-  it('做完的票要人 @ 才唤醒，取消的票不挡它', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'cancelled')], human: true, mentioned: true, fresh: true })
+  it('做完的票收到人的非 @ 后续就唤醒，取消的票不挡它', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'cancelled')], human: true, mentioned: false, fresh: true })
     expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-1'])
     expect(plan.follow).toEqual([])
     expect(plan.fallback).toBeNull()
   })
-  it('重读的旧 @ 不再唤醒做完的票', () => {
+  it('机器人评论不唤醒做完的票，也不改投主编排', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done')], human: false, mentioned: true, fresh: true })
+    expect(plan.revive).toEqual([])
+    expect(plan.follow).toEqual([])
+    expect(plan.fallback).toBeNull()
+  })
+  it('重读的旧评论不再唤醒做完的票', () => {
     const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done')], human: true, mentioned: true, fresh: false })
     expect(plan.revive).toEqual([])
     expect(plan.fallback).toBeNull()
@@ -90,9 +96,9 @@ describe('订阅里谁收到触发', () => {
     const mentioned = courier.recipients({ thread: thread('p1', 'ignored'), tickets, human: true, mentioned: true, fresh: true })
     expect(mentioned.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
   })
-  it('做完的票没被点名时保持结束，也不改投主编排', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done')], human: true, mentioned: false, fresh: true })
-    expect(plan.revive).toEqual([])
+  it('做完的票收到人的非 @ 后续时直接恢复并唤醒', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done')], human: true, mentioned: false, fresh: true, body: '继续处理一下' })
+    expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-1'])
     expect(plan.follow).toEqual([])
     expect(plan.fallback).toBeNull()
   })
@@ -102,10 +108,67 @@ describe('订阅里谁收到触发', () => {
     expect(plan.revive).toEqual([])
     expect(plan.fallback).toBeNull()
   })
-  it('没有活票跟着时，只唤醒当前那张做完的票', () => {
-    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: true, fresh: true })
-    expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-2'])
+  it('同话题多张做完的票无法判定指向时交主编排分诊，不默认只唤醒最后一张', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: true, fresh: true, body: '继续处理' })
+    expect(plan.revive).toEqual([])
     expect(plan.follow).toEqual([])
+    expect(plan.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+  })
+  it('同话题多张做完的票按正文票号分别恢复对应票', () => {
+    const tickets = [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')]
+    const first = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: 'T-1 这边还有遗留' })
+    expect(first.revive.map(item => item.ticket.id)).toEqual(['T-1'])
+    expect(first.fallback).toBeNull()
+    const second = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: 't-2 继续' })
+    expect(second.revive.map(item => item.ticket.id)).toEqual(['T-2'])
+    expect(second.fallback).toBeNull()
+  })
+  it('同话题多张做完的票被同时点名时仍有歧义，交主编排分诊', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: false, fresh: true, body: 'T-1 和 T-2 都看一下' })
+    expect(plan.revive).toEqual([])
+    expect(plan.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+  })
+  it('票号按完整词匹配，T-10 不会误指向 T-1', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: false, fresh: true, body: '看下 T-10' })
+    expect(plan.revive).toEqual([])
+    expect(plan.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+  })
+  it('聊天里引用到某张已结束票的消息时按引用来源恢复该票', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'done')], human: true, mentioned: false, fresh: true, body: '这个再改一下', pointedTicketIds: ['T-2'] })
+    expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-2'])
+    expect(plan.fallback).toBeNull()
+  })
+  it('已有活票时，明确指向另一张做完的票可以同时恢复它', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'queued')], human: true, mentioned: false, fresh: true, body: 'T-1 这条也继续' })
+    expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-1'])
+    expect(plan.follow.map(item => item.ticket.id)).toEqual(['T-2'])
+    expect(plan.fallback).toBeNull()
+  })
+  it('只 @ 但没指向某张票时，已有活票仍只跟进活票', () => {
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets: [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'queued')], human: true, mentioned: true, fresh: true, body: '@bot 继续' })
+    expect(plan.revive).toEqual([])
+    expect(plan.follow.map(item => item.ticket.id)).toEqual(['T-2'])
+    expect(plan.fallback).toBeNull()
+  })
+  it('明确指向已取消的票时不误唤醒同话题的做完票，改交主编排分诊', () => {
+    const tickets = [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'cancelled')]
+    const byBody = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: 'T-2 这边还能继续吗' })
+    expect(byBody.revive).toEqual([])
+    expect(byBody.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+    const byQuote = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: '这个呢', pointedTicketIds: ['T-2'] })
+    expect(byQuote.revive).toEqual([])
+    expect(byQuote.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+  })
+  it('同时点名做完票与已取消票时按歧义交主编排，不同时拉起做完票', () => {
+    const tickets = [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'cancelled')]
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: 'T-1 和 T-2 都看看' })
+    expect(plan.revive).toEqual([])
+    expect(plan.fallback).toEqual({ key: 'main', type: 'orchestrator', projectId: 'p1', ticketId: null })
+  })
+  it('同话题另有已取消票时，明确指向做完票仍可恢复', () => {
+    const tickets = [ticket('T-1', 'p1', 'done'), ticket('T-2', 'p1', 'cancelled')]
+    const plan = courier.recipients({ thread: thread('p1', 'claimed'), tickets, human: true, mentioned: false, fresh: true, body: 'T-1 还有遗留' })
+    expect(plan.revive.map(item => item.ticket.id)).toEqual(['T-1'])
     expect(plan.fallback).toBeNull()
   })
 })

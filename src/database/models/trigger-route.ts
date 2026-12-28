@@ -230,6 +230,14 @@ export class TriggerRoute {
     })
   }
 
+  async reset(triggerId: string): Promise<void> {
+    await this.inTransaction(async (trx) => {
+      await trx.deleteFrom('trigger_handback').where('triggerId', '=', triggerId).execute()
+      await trx.deleteFrom('trigger_fanout').where('triggerId', '=', triggerId).execute()
+      await trx.deleteFrom('trigger_route').where('triggerId', '=', triggerId).execute()
+    })
+  }
+
   async reattach(triggerId: string, ticketId: string, roleOrRelation: TriggerFanoutRole | TicketThreadRelation, at: string): Promise<TriggerRouteState> {
     return this.inTransaction(async (trx) => {
       const relation = (RELATIONS as readonly string[]).includes(roleOrRelation)

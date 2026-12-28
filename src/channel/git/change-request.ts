@@ -3,6 +3,7 @@ import type { GitPlatformId } from '@/channel/git/types'
 import type { TriggerDeliveryEntry } from '@/service/trigger-routing'
 import { now } from '@/channel/_shared/primitives'
 import { db } from '@/database'
+import { processing } from '@/service/processing'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 
 export type ChangeRequestState = 'open' | 'closed' | 'merged'
@@ -121,6 +122,10 @@ export async function recordChangeRequestCiRevision(input: ChangeRequestCiRevisi
       at,
       ref: head,
     })
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId, undefined, at)
+      return
+    }
     await triggerRouting.recordAdmitted(triggerId, 'PR 检查状态变化，进入关联工单评估', at)
     created = true
   }
