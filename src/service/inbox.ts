@@ -36,12 +36,15 @@ import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
+import { isSessionContentionError, isSessionContentionMessage } from '@/utils/session-errors'
 
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3
 const MAX_CHAT_CONTEXT_MESSAGES = 8
 const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300
+const DELIVERY_WARNING_INTERVAL_MS = 60_000
 const remindedExplicitChatTriggers = new Set<string>()
+const deliveryWarnings = new Map<string, { reason: string, at: number }>()
 let stopped = false
 
 function isBotThreadId(threadId: string | null | undefined): boolean {
@@ -554,6 +557,7 @@ export const inbox = defineService({
     if (singlet.busy('inbox:delivery') || singlet.busy('inbox:answers'))
       throw new Error('inbox_busy')
     stopped = false
+    deliveryWarnings.clear()
     return async () => {
       stopped = true
       await Promise.allSettled([singlet.drain()])
@@ -563,22 +567,38 @@ export const inbox = defineService({
     if (await processing.isPaused())
       return
     const settings = await setting.load()
-    const notified = new Set<string>()
     const woken = new Set<string>()
+    const now = new Date().toISOString()
+    const pending: Message[] = []
     for (const message of await db.inbox.listDelivery()) {
       if (stopped)
         break
-      const key = [message.type, message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, message.projectId, message.ticketId].join(':')
+      if (message.deliveryState === 'failed' && message.nextRetryAt === null && !isSessionContentionMessage(message.deliveryError))
+        continue
       if (message.ticketId && (await db.ticket.findById(message.ticketId))?.paused)
         continue
       if (message.type === 'manager' && message.projectId && !(await db.project.findById(message.projectId))?.enabled)
         continue
       if (message.kind === 'notice' && message.ticketId && message.triggerId && await triggerRouting.isContextOnly(message.triggerId, message.ticketId))
         continue
-      if (notified.has(key))
+      pending.push(message)
+    }
+    const groups = new Map<string, Message[]>()
+    for (const message of pending) {
+      const key = [message.type, message.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, message.projectId, message.ticketId].join(':')
+      const group = groups.get(key)
+      if (group)
+        group.push(message)
+      else
+        groups.set(key, [message])
+    }
+    for (const group of groups.values()) {
+      if (stopped)
+        break
+      const due = group.filter(message => !(message.nextRetryAt && message.nextRetryAt > now))
+      if (!due.length)
         continue
-      if ((message.deliveryState === 'failed' && message.nextRetryAt === null) || (message.nextRetryAt && message.nextRetryAt > new Date().toISOString()))
-        continue
+      const message = due[0]!
       try {
         const id = await recipient(message)
         if (!id)
@@ -601,19 +621,27 @@ export const inbox = defineService({
           woken.add(id)
           await inbox.notify(agent)
         }
-        notified.add(key)
-        if (message.deliveryState !== 'sent' || !message.deliveredAt)
-          await db.inbox.resetDelivery(message.id)
+        for (const row of group) {
+          if (row.status === 'pending' && (row.deliveryState !== 'sent' || !row.deliveredAt))
+            await db.inbox.resetDelivery(row.id)
+          deliveryWarnings.delete(row.id)
+        }
       }
       catch (error) {
         if (stopped)
           break
         const reason = error instanceof Error ? error.message : String(error)
-        const attempts = message.deliveryAttempts + 1
-        const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
-        await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delay).toISOString())
-        if (attempts >= settings.deliveryMaxAttempts)
-          await db.inbox.markStalled(message.id, reason)
+        const contended = isSessionContentionError(error)
+        let attempts = message.deliveryAttempts + 1
+        let delay = 0
+        for (const row of due) {
+          attempts = row.deliveryAttempts + 1
+          delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
+          await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + delay).toISOString())
+          if (!contended && attempts >= settings.deliveryMaxAttempts)
+            await db.inbox.markStalled(row.id, reason)
+        }
+        warnDeliveryFailure(message, reason, attempts, delay / 1000, error)
       }
     }
   }),
@@ -764,12 +792,27 @@ export const inbox = defineService({
         const delays = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1000
         await db.inbox.recordDeliveryFailure(message.id, reason, new Date(Date.now() + delays).toISOString())
         // 答案耗尽重试也要送到编排，不能只留在投递失败的行上。
-        if (attempts >= settings.deliveryMaxAttempts)
+        if (!isSessionContentionError(error) && attempts >= settings.deliveryMaxAttempts)
           await db.inbox.relayAnswer(message.id, `答案投递失败（${reason}）`, new Date().toISOString())
       }
     }
   }),
 })
+
+function warnDeliveryFailure(message: Message, reason: string, attempts: number, delaySeconds: number, error: unknown): void {
+  const now = Date.now()
+  const previous = deliveryWarnings.get(message.id)
+  if (previous && previous.reason === reason && now - previous.at < DELIVERY_WARNING_INTERVAL_MS)
+    return
+  if (deliveryWarnings.size >= 256) {
+    const oldest = deliveryWarnings.keys().next().value
+    if (oldest !== undefined)
+      deliveryWarnings.delete(oldest)
+  }
+  deliveryWarnings.set(message.id, { reason, at: now })
+  const kind = isSessionContentionError(error) ? 'contention' : 'failed'
+  console.warn(`[supermesh:inbox:delivery] ${kind} ${message.id} (${message.type}${message.projectId ? ` project=${message.projectId}` : ''}): ${reason}; attempt=${attempts} nextRetryAt=+${delaySeconds}s`)
+}
 
 /**
  * 把已经结束、但会话还在的 Worker 重新拉起来。

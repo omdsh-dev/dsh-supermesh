@@ -80,6 +80,24 @@ export class Worker extends Model<DB, 'worker'> {
     return failedRestores(this.db).execute()
   }
 
+  async listArchiveCandidates(): Promise<{ id: string, ticketId: string }[]> {
+    return this.db
+      .selectFrom('worker')
+      .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
+      .select(['worker.id', 'worker.ticketId'])
+      .where('worker.status', '=', 'ended')
+      .where('worker.startedAt', 'is not', null)
+      .where(eb => eb.or([
+        eb('ticket.status', 'in', ['done', 'cancelled']),
+        eb.and([
+          eb('ticket.status', '=', 'ready'),
+          eb('worker.endedReason', '=', 'completed'),
+        ]),
+      ]))
+      .orderBy('worker.endedAt', 'desc')
+      .execute()
+  }
+
   async findDirectExecution(id: string) {
     return directExecution(this.db, id).executeTakeFirst()
   }
