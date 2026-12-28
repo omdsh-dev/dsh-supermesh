@@ -80,3 +80,7 @@ const migrator = createMigrator(connection, database, migrations)
 const { error } = await migrator.migrateToLatest()
 if (error)
   throw error
+
+if (worker && process.env.SUPERMESH_TEST_DB_FILE) {
+  Reflect.set(globalThis, Symbol.for('supermesh.unit-database-close'), () => connection.destroy().catch(() => undefined))
+}
