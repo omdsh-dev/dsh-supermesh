@@ -37,7 +37,7 @@ import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
 import { defineService } from '@/utils/service'
 import { isSessionContentionError, isSessionContentionMessage, sessionErrorMessage } from '@/utils/session-errors'
-import { summarizeTicketPullRequests } from '@/utils/ticket-state'
+import { summarizeTicketPullRequests, workerAwaitingReport } from '@/utils/ticket-state'
 import { decideTransientRetry, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
 
@@ -286,10 +286,18 @@ const finish = singlet(
       return
     const now = new Date().toISOString()
     await db.worker.setBackgroundUntil(workerRow.id, null)
-    await db.worker.end(workerRow.id, reason ?? (workerRow.reportState === 'failed' ? 'failed' : 'completed'), now)
     const ticket = await db.ticket.findById(workerRow.ticketId)
+    const settledByPullRequests = Boolean(ticket && !closed(ticket) && await allPullRequestsSettled(ticket.id))
+    const endReason = reason ?? (
+      workerRow.reportState === 'failed'
+        ? 'failed'
+        : workerRow.reportState === 'ready' || workerRow.reportState === 'dropped' || settledByPullRequests || Boolean(ticket && closed(ticket))
+          ? 'completed'
+          : 'idle'
+    )
+    await db.worker.end(workerRow.id, endReason, now)
     if (ticket && !closed(ticket)) {
-      if (await allPullRequestsSettled(ticket.id)) {
+      if (settledByPullRequests) {
         await finishTicket(ticket.id, 'done', now, now)
       }
       else if (!reason && workerRow.reportState === 'dropped') {
@@ -535,8 +543,10 @@ export const worker = defineService({
       const old = [...workers].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1)
       if (old && (old.status === 'running' || old.status === 'queued'))
         return { ticketId: ticket.id, workerId: old.id, status: old.status, retried: false, already: true }
+      const pendingAsk = old ? (await db.inbox.listByTicket(ticket.id)).some(message => message.kind === 'ask' && message.workerId === old.id && isOpenAsk(message)) : false
       const failed = Boolean(old && (old.reportState === 'failed' || old.endedReason === 'failed'))
-      if (!failed && !ticket.prepareError)
+      const awaitingReport = Boolean(old && workerAwaitingReport(old) && !pendingAsk)
+      if (!failed && !awaitingReport && !ticket.prepareError)
         throw new Error('ticket_not_retryable')
       const decision = await authorization.recheck(ticket.id)
       if (!decision.allowed)
@@ -1507,7 +1517,7 @@ async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<voi
   if (!ticket || closed(ticket))
     return
   const now = new Date().toISOString()
-  await db.worker.end(current.id, 'completed', now)
+  await db.worker.end(current.id, 'idle', now)
   if (await allPullRequestsSettled(ticket.id))
     await finishTicket(ticket.id, 'done', now, now)
   else
@@ -1515,12 +1525,14 @@ async function deferWhileWaiting(current: Selectable<DB['worker']>): Promise<voi
   await notifyRouter(current, 'waiting')
 }
 
-type SettlementStopReason = 'completed' | 'aborted' | 'error' | 'waiting'
+type SettlementStopReason = 'completed' | 'idle' | 'aborted' | 'error' | 'waiting'
 
 function settlementSummary(name: string, stopReason: SettlementStopReason): string {
   const subject = `Worker ${name}`
   if (stopReason === 'waiting')
     return `${subject} paused waiting for an answer. It will automatically resume once answered.`
+  if (stopReason === 'idle')
+    return `${subject} ended its turn without reporting. The ticket is still open and the worker can receive follow-up messages.`
   if (stopReason === 'completed')
     return `${subject} finished. It cannot receive follow-up messages.`
   if (stopReason === 'aborted')
@@ -1554,7 +1566,18 @@ async function notifyRouter(current: Selectable<DB['worker']>, reason?: 'failed'
     const project = await db.project.findById(ticket.projectId)
     if (!project?.enabled)
       return
-    const stopReason: SettlementStopReason = reason === 'waiting' ? 'waiting' : reason === 'failed' ? 'error' : reason === 'stopped' ? 'aborted' : 'completed'
+    const settled = await db.worker.findById(current.id)
+    const stopReason: SettlementStopReason = reason === 'waiting'
+      ? 'waiting'
+      : reason === 'failed' || settled?.reportState === 'failed' || settled?.endedReason === 'failed'
+        ? 'error'
+        : reason === 'stopped'
+          ? 'aborted'
+          : closed(ticket) || settled?.reportState === 'ready' || settled?.reportState === 'dropped'
+            ? 'completed'
+            : settled?.endedReason === 'idle' || settled?.endedReason === 'completed'
+              ? 'idle'
+              : 'completed'
     const summary = settlementSummary(ticket.id, stopReason)
     const closing = await closingText(current.id)
     const settledAt = (await db.worker.findById(current.id))?.endedAt ?? new Date().toISOString()

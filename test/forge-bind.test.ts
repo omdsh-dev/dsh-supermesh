@@ -10,6 +10,7 @@ const url = 'https://github.com/omdsh-dev/dsh-supermesh/pull/4242'
 const replacementUrl = 'https://github.com/omdsh-dev/dsh-supermesh/pull/4243'
 const replacementThreadId = 'github:omdsh-dev/dsh-supermesh:4243'
 const at = '2026-12-03T00:00:00.000Z'
+const mergedAt = '2026-12-03T02:00:00.000Z'
 
 async function cleanup(): Promise<void> {
   const linked = [...await db.ticketThread.listByTicket(ticketId), ...await db.ticketThread.listByTicket(ownerId)]
@@ -17,6 +18,7 @@ async function cleanup(): Promise<void> {
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ticketId).execute()
   await db.deleteFrom('ticket_thread').where('ticketId', '=', ownerId).execute()
   await db.deleteFrom('source_state').where('name', 'in', threadIds.map(id => `thread_closed:${id}`)).execute()
+  await db.deleteFrom('worker').where('ticketId', 'in', [ticketId, ownerId]).execute()
   await db.deleteFrom('inbox').where('ticketId', 'in', [ticketId, ownerId]).execute()
   await db.deleteFrom('thread').where('id', 'in', threadIds).execute()
   await db.deleteFrom('ticket').where('id', 'in', [ticketId, ownerId]).execute()
@@ -91,13 +93,81 @@ describe('report 带上的变更请求地址', () => {
     expect((await db.ticketThread.listByTicket(ticketId)).length).toBe(1)
   })
 
-  it('拒绝别的票已经认领的 PR，并说明占用者', async () => {
-    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '真正的作者', description: null, status: 'done', createdAt: at, updatedAt: at, startedAt: null, endedAt: at, paused: 0, prepareError: null }).execute()
+  it.each(['running', 'ready'] as const)('原票仍为 %s 时拒绝别的票认领该 PR，并说明占用者', async (status) => {
+    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '真正的作者', description: null, status, createdAt: at, updatedAt: at, startedAt: at, endedAt: null, paused: 0, prepareError: null }).execute()
     await db.ticketRepository.attachMany(ownerId, ['repo-forge-bind'], at)
     await db.ticketRepository.setPullRequest(ownerId, 'repo-forge-bind', url, 'merged', null, at)
+    await db.sourceState.set('github', `thread_closed:${threadId}`, JSON.stringify({ at: mergedAt, outcome: 'merged' }), mergedAt)
+    await db.ticketRepository.attachMany(ticketId, ['repo-forge-bind'], at)
     expect(await forge.bind(ticketId, url)).toEqual({ ok: false, reason: 'owned', owner: ownerId })
     expect(await primaryRepoPr(ticketId)).toBeNull()
     expect(await db.ticketThread.listByTicket(ticketId)).toEqual([])
+    expect(await db.thread.findById(threadId)).toBeUndefined()
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'running' })
+    expect(await db.ticketRepository.find(ticketId, 'repo-forge-bind')).toMatchObject({ status: 'pending', prState: null })
+  })
+
+  it('原票已结束且 PR 已合并时，替代票承接真实合并与 CI 后正常 report(ready) 收口', async () => {
+    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '原票', description: null, status: 'done', createdAt: at, updatedAt: mergedAt, startedAt: at, endedAt: mergedAt, paused: 0, prepareError: null }).execute()
+    await db.ticketRepository.attachMany(ownerId, ['repo-forge-bind'], at)
+    await db.ticketRepository.setPullRequest(ownerId, 'repo-forge-bind', url, 'merged', 'passing', mergedAt)
+    await db.ticketRepository.setStatus(ownerId, 'repo-forge-bind', 'merged', mergedAt, { mergedAt, mergeMethod: 'pr', mergeError: null })
+    await db.thread.record({ id: threadId, channelId: 'github', projectId, refId: 'omdsh-dev/dsh-supermesh:4242', kind: 'pull', title: 'PR #4242', url, createdAt: at, updatedAt: mergedAt, triage: 'claimed', triagedAt: at })
+    await db.ticketThread.ownPullRequest(ownerId, threadId, at)
+    await db.sourceState.set('github', `thread_closed:${threadId}`, JSON.stringify({ at: mergedAt, outcome: 'merged' }), mergedAt)
+    await db.ticketRepository.attachMany(ticketId, ['repo-forge-bind'], at)
+    const worker = await db.worker.queue(ticketId, projectId)
+    await db.worker.start(worker.id, at)
+    await db.ticket.start(ticketId, at, at)
+
+    expect(await forge.bind(ticketId, url)).toEqual({ ok: true })
+    expect(await db.ticketRepository.find(ticketId, 'repo-forge-bind')).toMatchObject({
+      prUrl: url,
+      prState: 'merged',
+      ciState: 'passing',
+      status: 'merged',
+      mergedAt,
+    })
+    expect((await db.ticketThread.listByTicket(ticketId)).map(link => [link.threadId, link.ownsPullRequest])).toEqual([[threadId, 1]])
+    expect((await db.ticketRepository.find(ownerId, 'repo-forge-bind'))).toMatchObject({
+      prUrl: url,
+      prState: 'merged',
+      ciState: 'passing',
+      status: 'merged',
+      mergedAt,
+    })
+    expect((await db.ticketThread.listByTicket(ownerId)).map(link => [link.threadId, link.ownsPullRequest])).toEqual([[threadId, 1]])
+    expect(await db.ticket.findById(ownerId)).toMatchObject({ status: 'done', resultSummary: null })
+
+    await db.ticket.setResultSummary(ticketId, '已随原 PR #4242 合入并承接交付。', '2026-12-03T03:00:00.000Z')
+    await db.worker.reportProgress(worker.id, 'ready', '已随原 PR #4242 合入并承接交付。')
+    const closed = await db.ticket.findById(ticketId)
+    expect(closed).toMatchObject({
+      status: 'done',
+      resultSummary: '已随原 PR #4242 合入并承接交付。',
+    })
+    expect(closed?.endedAt).not.toBeNull()
+    expect(Date.parse(closed!.endedAt!)).toBeGreaterThanOrEqual(Date.parse(mergedAt))
+    expect(await db.ticketRepository.find(ticketId, 'repo-forge-bind')).toMatchObject({
+      prUrl: url,
+      prState: 'merged',
+      status: 'merged',
+      mergedAt,
+    })
+    expect(await db.ticket.findById(ownerId)).toMatchObject({ status: 'done', resultSummary: null })
+  })
+
+  it('批量绑定中有一条被活跃票占用时整体回滚，不留下半绑定', async () => {
+    await db.insertInto('ticket').values({ id: ownerId, projectId, channelId: 'github', title: '活跃占用者', description: null, status: 'running', createdAt: at, updatedAt: at, startedAt: at, endedAt: null, paused: 0, prepareError: null }).execute()
+    await db.thread.record({ id: replacementThreadId, channelId: 'github', projectId, refId: 'omdsh-dev/dsh-supermesh:4243', kind: 'pull', title: 'PR #4243', url: replacementUrl, createdAt: at, updatedAt: at, triage: 'claimed', triagedAt: at })
+    await db.ticketThread.ownPullRequest(ownerId, replacementThreadId, at)
+    await db.ticketRepository.attachMany(ticketId, ['repo-forge-bind'], at)
+
+    expect(await forge.bindMany(ticketId, [{ url }, { url: replacementUrl }])).toEqual({ ok: false, reason: 'owned', owner: ownerId })
+    expect(await db.ticketRepository.find(ticketId, 'repo-forge-bind')).toMatchObject({ prUrl: null, prState: null, status: 'pending' })
+    expect(await db.ticketThread.listByTicket(ticketId)).toEqual([])
+    expect(await db.thread.findById(threadId)).toBeUndefined()
+    expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'running' })
   })
 
   it('同一张票可以继续绑定替换或拆分的 PR，旧 PR 关闭后仍由替换 PR 决定结单', async () => {

@@ -140,7 +140,7 @@ export const stop_ticket = defineTool({
 
 export const retry_ticket = defineTool({
   name: 'retry_ticket',
-  description: '重开卡住的票：结束旧 Worker，开一个新的。只对还开着、卡在 failed 的票有效。',
+  description: '重开卡住的票：结束旧 Worker，开一个新的。对失败或未汇报就结束回合的票有效。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -166,7 +166,7 @@ export const retry_ticket = defineTool({
     catch (error) {
       const code = error instanceof Error ? error.message : ''
       if (code === 'ticket_not_retryable')
-        throw new Error('只允许重试 failed Worker')
+        throw new Error('只允许重试失败或未汇报结束的 Worker')
       if (code === 'processing_paused')
         throw new Error('全局处理已暂停，恢复处理后再重试')
       throw error

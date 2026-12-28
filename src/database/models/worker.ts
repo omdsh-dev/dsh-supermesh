@@ -170,7 +170,7 @@ export class Worker extends Model<DB, 'worker'> {
   async end(id: string, endedReason: WorkerEndReason, endedAt: string): Promise<void> {
     await this.db
       .updateTable('worker')
-      .set({ status: 'ended', endedReason, endedAt, retryAt: null, ...(endedReason === 'completed' ? { retryAttempts: 0 } : {}) })
+      .set({ status: 'ended', endedReason, endedAt, retryAt: null, ...(endedReason === 'completed' || endedReason === 'idle' ? { retryAttempts: 0 } : {}) })
       .where('id', '=', id)
       .execute()
   }

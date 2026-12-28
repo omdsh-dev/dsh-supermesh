@@ -78,12 +78,12 @@ export function Arrivals({ labels, ...records }: Records & { labels: MarkdownLab
       const ci = CI_STATES[pr[3] as keyof typeof CI_STATES]
       return `${pr[1]} ${t(state)} · CI ${t(ci)}`
     }
-    const match = /^Worker (.+?) (paused waiting for an answer\. It will automatically resume once answered\.|finished\. It cannot receive follow-up messages\.|was stopped before it finished\.|failed before it finished\.)(?:\s+Its closing message:|\s+It left no closing message\.|$)/.exec(text)
+    const match = /^Worker (.+?) (paused waiting for an answer\. It will automatically resume once answered\.|ended its turn without reporting\. The ticket is still open and the worker can receive follow-up messages\.|finished\. It cannot receive follow-up messages\.|was stopped before it finished\.|failed before it finished\.)(?:\s+Its closing message:|\s+It left no closing message\.|$)/.exec(text)
     if (!match)
       return text
     const name = match[1]!
     const action = match[2]!.split(' ')[0]
-    const label = action === 'paused' ? 'ticketWorkerWaiting' : action === 'finished.' ? 'ticketWorkerFinished' : action === 'was' ? 'ticketWorkerStopped' : 'ticketWorkerFailed'
+    const label = action === 'paused' ? 'ticketWorkerWaiting' : action === 'ended' ? 'ticketWorkerUnreported' : action === 'finished.' ? 'ticketWorkerFinished' : action === 'was' ? 'ticketWorkerStopped' : 'ticketWorkerFailed'
     const messageBody = text.slice(match[0].length).trim()
     const status = t(label, { name: isOpaqueIdentifier(name) ? '' : name })
     return messageBody ? `${status}\n\n${messageBody}` : status
