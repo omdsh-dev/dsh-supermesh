@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { Button, Modal, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { getApiSupermeshChannel, getApiSupermeshTicketId, patchApiSupermeshTicketId } from '@/client/apis'
+import { getApiSupermeshChannel, getApiSupermeshTicketId, patchApiSupermeshTicketId, postApiSupermeshTicketIdRetry } from '@/client/apis'
+import { formatActionError } from '@/client/components/action-error'
 import { Empty } from '@/client/components/empty'
 import { ActivityIcon, ArrowLeftIcon, ChannelsIcon, GitBranchIcon, GitHubIcon, SupermeshIcon } from '@/client/components/icons'
 import { InputImages } from '@/client/components/input-images'
@@ -24,6 +25,7 @@ import { PendingAskPanel } from '@/client/pages/ticket/detail/components/pending
 import { Relations } from '@/client/pages/ticket/detail/components/relations'
 import { Repositories } from '@/client/pages/ticket/detail/components/repositories'
 import { Section } from '@/client/pages/ticket/detail/components/section'
+import { Subscriptions } from '@/client/pages/ticket/detail/components/subscriptions'
 import { executionFailure, latestExecution } from '@/client/pages/ticket/model'
 
 export function TicketDetail(): ReactNode {
@@ -53,11 +55,22 @@ export function TicketDetail(): ReactNode {
     mutationFn: () => patchApiSupermeshTicketId({ id: encodeURIComponent(ticketId ?? '') }, { status: 'cancelled', reason: 'cancelled_by_user' }),
     onSettled: () => refreshTickets(client),
   })
-  const updating = pause.isPending || cancel.isPending
+  const retry = useMutation({
+    mutationFn: () => postApiSupermeshTicketIdRetry({ id: encodeURIComponent(ticketId ?? '') }),
+    onSettled: () => refreshTickets(client),
+  })
+  const updating = pause.isPending || cancel.isPending || retry.isPending
   const [confirming, setConfirming] = useState(false)
+  const [confirmingRetry, setConfirmingRetry] = useState(false)
+  const [retryReceipt, setRetryReceipt] = useState<string | null>(null)
   const confirmCancel = () => {
     cancel.reset()
     setConfirming(true)
+  }
+  const confirmRetry = () => {
+    retry.reset()
+    setRetryReceipt(null)
+    setConfirmingRetry(true)
   }
 
   const common = ctx.locale.bind('common')
@@ -129,6 +142,11 @@ export function TicketDetail(): ReactNode {
               </>
             )}
           >
+            {detail.canRetry && (
+              <Button variant="outline" size="sm" disabled={updating} onClick={confirmRetry}>
+                {t('ticketRetry')}
+              </Button>
+            )}
             {hasResultView && (
               <Button
                 variant="primary"
@@ -141,6 +159,7 @@ export function TicketDetail(): ReactNode {
           </TicketHeader>
 
           <PendingAskPanel asks={pendingAsks} labels={markdownLabels} />
+          {retryReceipt && <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-state-success-primary)">{retryReceipt}</p>}
 
           {task.prepareError && (
             <div role="alert" className="flex flex-col gap-1 rounded-xl border border-(--dsw-alias-state-error-primary) px-4 py-3 text-xs leading-5 text-(--dsw-alias-state-error-primary)">
@@ -208,7 +227,7 @@ export function TicketDetail(): ReactNode {
               {task.resultSummary?.trim()
                 ? <OverviewText key={`summary:${task.id}`} title={t('ticketDetailResultSummaryTitle')} text={task.resultSummary} labels={markdownLabels} />
                 : task.status === 'ready' && <Section title={t('ticketDetailResultSummaryTitle')}><Empty inline title={t('actionCenterNoSummary')} /></Section>}
-              <Contexts contexts={detail.contexts} labels={markdownLabels} />
+              <Subscriptions key={`subscriptions:${task.id}`} ticketId={task.id} detail={detail} />
               <Section title={t('ticketDependencies')}>
                 <Relations links={detail.dependencies.filter(link => link.kind === 'depends')} ticketId={task.id} empty={t('ticketDependenciesEmpty')} clear />
               </Section>
@@ -222,6 +241,7 @@ export function TicketDetail(): ReactNode {
               )}
             </div>
             <aside className="@container flex min-w-0 flex-col gap-4">
+              <Contexts contexts={detail.contexts} labels={markdownLabels} />
               <Authorization key={`authorization:${task.id}`} ticketId={task.id} authorizations={detail.authorizations} closed={closed} />
               <Arrivals key={task.id} triggers={detail.triggers} inbox={detail.inbox} followups={detail.followups} labels={markdownLabels} />
               {detail.repositories.length > 1 && <Repositories repositories={detail.repositories} />}
@@ -252,6 +272,32 @@ export function TicketDetail(): ReactNode {
         )}
       >
         {cancel.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{cancel.error.message || t('commonError')}</p>}
+      </Modal>
+      <Modal
+        open={confirmingRetry}
+        onClose={() => !retry.isPending && setConfirmingRetry(false)}
+        title={t('ticketRetryTitle')}
+        closeLabel={t('ticketRetryDismiss')}
+        description={t('ticketRetryDescription')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={retry.isPending} onClick={() => setConfirmingRetry(false)}>{t('ticketRetryDismiss')}</Button>
+            <Button
+              variant="primary"
+              disabled={retry.isPending || !active}
+              onClick={() => retry.mutate(undefined, {
+                onSuccess: (result) => {
+                  setConfirmingRetry(false)
+                  setRetryReceipt(result.already ? t('ticketRetryAlready') : t('ticketRetrySuccess'))
+                },
+              })}
+            >
+              {t(retry.isPending ? 'ticketRetrying' : 'ticketRetryConfirm')}
+            </Button>
+          </>
+        )}
+      >
+        {retry.error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{formatActionError(retry.error, t)}</p>}
       </Modal>
     </section>
   )

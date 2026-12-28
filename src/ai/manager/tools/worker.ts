@@ -6,6 +6,7 @@ import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
 import { askWait } from '@/service/ask-wait'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
+import { processing } from '@/service/processing'
 import { references } from '@/service/references'
 import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
@@ -99,6 +100,8 @@ export const dispatch_worker = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
+    if (await processing.isPaused())
+      throw new Error('全局处理已暂停，恢复处理后再派工')
     const isolated = args.worktree ?? true
     if (!isolated && args.branch !== undefined)
       throw new Error('worktree 为 false 时使用原仓库当前分支，不要指定 branch')
@@ -181,6 +184,8 @@ export const send = defineTool({
     const identity = await session.resolve(exec.agent?.session.id ?? '')
     if (identity?.role !== 'manager' || !identity.projectId)
       throw new Error('仅项目编排可调用')
+    if (await processing.isPaused())
+      throw new Error('全局处理已暂停，恢复处理后再发送')
     const refs = await references.load(identity)
     const worker = await db.worker.findById(refs.resolve('s', args.workerId))
     if (!worker)

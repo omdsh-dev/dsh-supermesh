@@ -63,6 +63,7 @@ import { singlet } from '@/runtime/singlet'
 import { administrator } from '@/service/administrator'
 import { courier } from '@/service/courier'
 import { inbox } from '@/service/inbox'
+import { processing } from '@/service/processing'
 import { result as resultService } from '@/service/result'
 import { setting } from '@/service/setting'
 import { triggerRouting } from '@/service/trigger-routing'
@@ -610,6 +611,10 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
     chatId: string,
     passedReason: string,
   ): Promise<void> {
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId)
+      return
+    }
     if (thread.triage === 'ignored' && !mentioned) {
       await triggerRouting.recordRejected(triggerId, 'ignored_thread', now())
       return
@@ -1260,6 +1265,8 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
   }
 
   async function publish(inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
+    if (await processing.isPaused())
+      return { ok: false, reason: 'processing_paused' }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
       if (!row)
@@ -1806,6 +1813,8 @@ export function createDsBotChannel(driver: BotDriver, deps: BotChannelDeps): Bot
 
     async flush(signal?: AbortSignal): Promise<({ id: string } & DeliveryResult)[]> {
       signal?.throwIfAborted()
+      if (await processing.isPaused())
+        return []
       if (!(await isEnabled()))
         return []
       const credentials = await deps.loadCredentials()

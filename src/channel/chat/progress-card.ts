@@ -24,6 +24,7 @@ import { resolveResultChatTarget } from '@/channel/chat/result-card'
 import { serializeByKey } from '@/channel/chat/state'
 import { db } from '@/database'
 import { courier } from '@/service/courier'
+import { processing } from '@/service/processing'
 import { result } from '@/service/result'
 import { filterValidTimelineReports, timeline } from '@/service/timeline'
 
@@ -262,6 +263,8 @@ export async function notifyFeishuTicketCreated(
   ticketId: string,
   options?: { fromApprovalMessageId?: string, credentials?: ChatCredentials },
 ): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const built = await buildProgressCardData(ticketId)
     if (!built)
@@ -311,6 +314,8 @@ export async function startFeishuProgressCard(
   workerId?: string,
   options?: { credentials?: ChatCredentials },
 ): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const built = await buildProgressCardData(ticketId, { workerId })
     if (!built)
@@ -341,6 +346,8 @@ export async function syncFeishuProgressCard(
   workerId?: string,
   options?: { credentials?: ChatCredentials },
 ): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const built = await buildProgressCardData(ticketId, { workerId })
     if (!built)
@@ -371,6 +378,8 @@ export async function syncFeishuProgressCard(
 }
 
 export async function syncRunningFeishuProgressCards(): Promise<void> {
+  if (await processing.isPaused())
+    return
   if (syncingRunning)
     return
   syncingRunning = true
@@ -397,6 +406,8 @@ export async function refreshFeishuCardKitResult(
   cardData: ChatResultCardData,
   options?: { note?: string, credentials?: ChatCredentials, messageId?: string },
 ): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket || !isFeishuChannel(ticket.channelId))
@@ -432,6 +443,8 @@ export async function refreshFeishuCardKitResult(
 }
 
 export async function reopenFeishuProgressCard(ticketId: string): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const built = await buildProgressCardData(ticketId)
     if (!built)
@@ -457,6 +470,8 @@ export async function finalizeFeishuProgressCard(
   note?: string,
   options?: { credentials?: ChatCredentials },
 ): Promise<boolean> {
+  if (await processing.isPaused())
+    return false
   return serializeByKey(ticketLocks, ticketId, async () => {
     const built = await buildProgressCardData(ticketId, { statusOverride: status, note })
     if (!built)

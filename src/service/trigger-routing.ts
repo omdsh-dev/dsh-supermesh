@@ -13,6 +13,7 @@ import { TicketThread } from '@/database/models/ticket-thread'
 import { Trigger } from '@/database/models/trigger'
 import { TriggerDisposition } from '@/database/models/trigger-disposition'
 import { TriggerRoute } from '@/database/models/trigger-route'
+import { processing } from '@/service/processing'
 import { planSubscriptionRecipients, quotedTicketIds, reviveTicketFromFollowup } from '@/service/ticket-revival'
 import { admissionReason, conciseReason } from '@/utils/disposition'
 import { defineService } from '@/utils/service'
@@ -93,19 +94,25 @@ async function deliverWithin(
   entries: TriggerDeliveryEntry[],
   evaluationReason: string,
   at: string,
+  reopen = false,
 ): Promise<{ created: number }> {
-  const pending: { entry: TriggerDeliveryEntry, inboxId: string }[] = []
+  const pending: { entry: TriggerDeliveryEntry, inboxId: string, reopened: boolean }[] = []
   for (const entry of entries) {
     const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`
-    if (await m.inbox.findById(inboxId))
+    const existing = await m.inbox.findById(inboxId)
+    if (existing) {
+      if (!reopen || (existing.status === 'pending' && existing.releasedAt === null))
+        continue
+      pending.push({ entry, inboxId, reopened: true })
       continue
-    pending.push({ entry, inboxId })
+    }
+    pending.push({ entry, inboxId, reopened: false })
   }
   if (!pending.length)
     return { created: 0 }
   await m.disposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'entered', reason: evaluationReason, at })
-  for (const { entry, inboxId } of pending) {
-    await m.inbox.enqueue({
+  for (const { entry, inboxId, reopened } of pending) {
+    const payload = {
       id: inboxId,
       type: entry.target.type,
       origin: entry.origin,
@@ -117,7 +124,11 @@ async function deliverWithin(
       ticketId: entry.target.ticketId,
       triggerId,
       threadId: entry.threadId ?? null,
-    })
+    }
+    if (reopened)
+      await m.inbox.reopenForTrigger(payload)
+    else
+      await m.inbox.enqueue(payload)
     await m.disposition.append({
       triggerId,
       stage: 'delivery',
@@ -184,6 +195,9 @@ export const triggerRouting = defineService({
   async recordRejected(triggerId: string, code: string, at = new Date().toISOString()): Promise<boolean> {
     return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at)
   },
+  async recordDeferred(triggerId: string, reason = '全局处理已暂停，恢复后重新评估', at = new Date().toISOString()): Promise<void> {
+    await db.triggerDisposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'paused', reason, at })
+  },
   async recordEvaluationSkipped(triggerId: string, reason: string, at = new Date().toISOString()): Promise<void> {
     await db.triggerDisposition.appendIfLatestDiffers({ triggerId, stage: 'evaluation', outcome: 'skipped', reason, at })
   },
@@ -215,9 +229,13 @@ export const triggerRouting = defineService({
     const normalized = entries.map((entry): FanoutInput => typeof entry === 'string' ? { ticketId: entry, role: 'follow' } : entry)
     return db.triggerRoute.ensureFanout(trigger.id, normalized, new Date().toISOString())
   },
-  async deliver(triggerId: string, entries: TriggerDeliveryEntry[], evaluationReason?: string, at = new Date().toISOString()): Promise<{ created: number }> {
+  async deliver(triggerId: string, entries: TriggerDeliveryEntry[], evaluationReason?: string, at = new Date().toISOString(), options?: { reopen?: boolean }): Promise<{ created: number }> {
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId, undefined, at)
+      return { created: 0 }
+    }
     const targets = entries.map(entry => entry.target)
-    return transact(m => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at))
+    return transact(m => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at, options?.reopen ?? false))
   },
   async isContextOnly(triggerId: string, ticketId: string): Promise<boolean> {
     return (await db.triggerRoute.relationOf(triggerId, ticketId)) === 'context'
@@ -281,6 +299,10 @@ export const triggerRouting = defineService({
     return traces
   },
   async dispatchToSubscribedTickets(triggerId: string, thread: ThreadRow, ticketsOrTitle: TicketRow[] | string, titleOrMessage: string, explicitMessage?: string): Promise<boolean> {
+    if (await processing.isPaused()) {
+      await triggerRouting.recordDeferred(triggerId)
+      return true
+    }
     const title = typeof ticketsOrTitle === 'string' ? ticketsOrTitle : titleOrMessage
     const message = typeof ticketsOrTitle === 'string' ? titleOrMessage : explicitMessage ?? title
     const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : undefined

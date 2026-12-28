@@ -25,6 +25,7 @@ import { authorization, authorizationReasonLabel } from '@/service/authorization
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { chatEnvironment } from '@/service/chat-environment'
+import { processing } from '@/service/processing'
 import { references } from '@/service/references'
 import { repository } from '@/service/repository'
 import { session } from '@/service/session'
@@ -84,6 +85,8 @@ export const inbox = defineService({
   notify: singlet(
     agent => `inbox:notify:${agent.session.id}`,
     async (agent: Agent): Promise<void> => {
+      if (await processing.isPaused())
+        return
       if (agent.status !== 'idle')
         return
       const identity = await session.resolve(agent.session.id)
@@ -557,6 +560,8 @@ export const inbox = defineService({
     }
   },
   deliver: singlet('inbox:delivery', async () => {
+    if (await processing.isPaused())
+      return
     const settings = await setting.load()
     const notified = new Set<string>()
     const woken = new Set<string>()
@@ -695,6 +700,8 @@ export const inbox = defineService({
     return row
   },
   deliverAnswers: singlet('inbox:answers', async () => {
+    if (await processing.isPaused())
+      return
     for (const message of await db.inbox.listAnswered()) {
       if (stopped)
         break
