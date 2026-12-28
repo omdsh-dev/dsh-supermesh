@@ -286,11 +286,18 @@ const finish = singlet(
       return
     const now = new Date().toISOString()
     await db.worker.setBackgroundUntil(workerRow.id, null)
-    const endReason = reason ?? (workerRow.reportState === 'failed' ? 'failed' : workerRow.reportState === null ? 'idle' : 'completed')
-    await db.worker.end(workerRow.id, endReason, now)
     const ticket = await db.ticket.findById(workerRow.ticketId)
+    const settledByPullRequests = Boolean(ticket && !closed(ticket) && await allPullRequestsSettled(ticket.id))
+    const endReason = reason ?? (
+      workerRow.reportState === 'failed'
+        ? 'failed'
+        : workerRow.reportState === 'ready' || workerRow.reportState === 'dropped' || settledByPullRequests || Boolean(ticket && closed(ticket))
+          ? 'completed'
+          : 'idle'
+    )
+    await db.worker.end(workerRow.id, endReason, now)
     if (ticket && !closed(ticket)) {
-      if (await allPullRequestsSettled(ticket.id)) {
+      if (settledByPullRequests) {
         await finishTicket(ticket.id, 'done', now, now)
       }
       else if (!reason && workerRow.reportState === 'dropped') {

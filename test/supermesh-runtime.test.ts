@@ -115,6 +115,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['replyPurposeDedupe', 'ack does not block result, same-purpose duplicates return the existing row across roles, unready results fail, and ask_user owns questions'],
     ['workerSettlement', 'a worker ending without a report wakes the manager with an idle mail notice instead of claiming delivery'],
     ['workerUnreportedEnd', 'an unreported normal turn end stays distinct from delivery across worker, ticket, derived state and notice, and can resume to an explicit ready report'],
+    ['workerSettledPullRequestWithoutReport', 'a normal turn end after every pull request settled keeps worker, ticket, derived state and notice completed'],
     ['workerPrepareErrorSettlement', 'stale preparation errors clear on complete, failed, waiting and background reclaim settlement while live conflicts stay visible'],
     ['workerReadySettlement', 'a ready report marks a ticket ready for acceptance'],
     ['answerNotice', 'an answer for the manager lands in its mailbox and wakes it with a compact notice'],

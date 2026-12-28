@@ -4025,6 +4025,32 @@ const cases = {
     assert.match(finalMail?.message ?? '', /It cannot receive follow-up messages/)
     assert.doesNotMatch(finalMail?.title ?? '', /without reporting/)
   },
+  async workerSettledPullRequestWithoutReport() {
+    const p = await project('settled-pr-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const ticketId = 'settled-pr-ticket'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    await db.ticketRepository.attachMany(ticketId, [p.repositoryId], now)
+    await db.ticketRepository.setPullRequest(ticketId, p.repositoryId, 'https://github.com/example/settled-pr/pull/1', 'merged', null, now)
+    const worker = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: worker.id, ticketId, projectId: p.id, directory: p.directory })
+    await db.worker.start(worker.id, now)
+    await db.ticket.start(ticketId, now, now)
+    await session.send(worker.id, '执行这张票', 'queue', 'settled-pr:prompt')
+    await waitFor(async () => (await db.worker.findById(worker.id)).status === 'ended')
+    await settle()
+
+    const settled = await db.worker.findById(worker.id)
+    assert.equal(settled.endedReason, 'completed', '已由全部变更请求合并结算的票不应标成待命')
+    assert.equal(settled.reportState, null)
+    assert.equal((await db.ticket.findById(ticketId)).status, 'done')
+    const derived = (await db.ticket.findManyPage(1, 10, { query: ticketId })).data[0]
+    assert.equal(derived.status, 'done')
+    assert.equal(derived.needsHuman, false)
+    assert.equal(derived.latestWorkerEndedReason, 'completed')
+    const mail = await waitFor(async () => (await db.inbox.listByTicket(ticketId)).find(row => row.id.startsWith(`supermesh:settlement:${worker.id}:`)))
+    assert.match(mail?.title ?? '', /^Worker settled-pr-ticket finished\. It cannot receive follow-up messages\.$/)
+  },
   async workerPrepareErrorSettlement() {
     const p = await project('prepare-error-project')
     await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()

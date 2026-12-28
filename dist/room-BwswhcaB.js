@@ -29555,7 +29555,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-C-ySonR1.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-D1pjohaw.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -29603,7 +29603,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-W6olKXWQ.js");
+					const { chat } = await import("./chat-ZWKPTcGe.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -29623,10 +29623,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-W6olKXWQ.js");
+			const { chat } = await import("./chat-ZWKPTcGe.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-C-ySonR1.js");
+			const { bot } = await import("./bot-D1pjohaw.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -37936,12 +37936,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-C-ySonR1.js");
+			const { bot } = await import("./bot-D1pjohaw.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-W6olKXWQ.js");
+			const { chat } = await import("./chat-ZWKPTcGe.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -38000,7 +38000,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-W6olKXWQ.js");
+	const { chat } = await import("./chat-ZWKPTcGe.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -39706,7 +39706,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-W6olKXWQ.js");
+	const { chat } = await import("./chat-ZWKPTcGe.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -39801,7 +39801,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-W6olKXWQ.js");
+		const { chat } = await import("./chat-ZWKPTcGe.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -40422,11 +40422,12 @@ const finish = singlet((current) => `worker:finish:${current.id}`, async (curren
 	if (stopped || !activity || activity.running || activity.queued) return;
 	const now = (/* @__PURE__ */ new Date()).toISOString();
 	await db.worker.setBackgroundUntil(workerRow.id, null);
-	const endReason = reason ?? (workerRow.reportState === "failed" ? "failed" : workerRow.reportState === null ? "idle" : "completed");
-	await db.worker.end(workerRow.id, endReason, now);
 	const ticket = await db.ticket.findById(workerRow.ticketId);
+	const settledByPullRequests = Boolean(ticket && !closed(ticket) && await allPullRequestsSettled(ticket.id));
+	const endReason = reason ?? (workerRow.reportState === "failed" ? "failed" : workerRow.reportState === "ready" || workerRow.reportState === "dropped" || settledByPullRequests || Boolean(ticket && closed(ticket)) ? "completed" : "idle");
+	await db.worker.end(workerRow.id, endReason, now);
 	if (ticket && !closed(ticket)) {
-		if (await allPullRequestsSettled(ticket.id)) await finishTicket(ticket.id, "done", now, now);
+		if (settledByPullRequests) await finishTicket(ticket.id, "done", now, now);
 		else if (!reason && workerRow.reportState === "dropped") await finishTicket(ticket.id, "cancelled", now, now, workerRow.report ?? "worker_dropped");
 		else if (!reason && workerRow.reportState === "ready") await settleReady(ticket, workerRow, now);
 		else {
