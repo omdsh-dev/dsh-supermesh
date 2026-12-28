@@ -204,17 +204,19 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
       { repositoryId: repoA.id, directory: repoA.directory, slug: repoA.slug, defaultBranch: repoA.defaultBranch },
       { repositoryId: repoB.id, directory: repoB.directory, slug: repoB.slug, defaultBranch: repoB.defaultBranch },
     ], { title: 'Dual repo delivery verification' })
-    expect(prepared.workspaceDir).toBe(paths.ticketWorkspaceDir(ticketId))
     expect(prepared.entries).toHaveLength(2)
 
     const entryA = prepared.entries.find(item => item.repositoryId === repoA.id)!
     const entryB = prepared.entries.find(item => item.repositoryId === repoB.id)!
-    expect(entryA.worktreePath).toBe(paths.ticketRepoWorktreeDir(ticketId, 'repo-a'))
-    expect(entryB.worktreePath).toBe(paths.ticketRepoWorktreeDir(ticketId, 'repo-b'))
+    expect(prepared.workspaceDir).toBe(entryA.worktreePath)
+    expect(entryA.worktreePath).toBe(join(dirA, '.agents', 'worktrees', 'dsh', 'dual-repo-delivery-verification'))
+    expect(entryB.worktreePath).toBe(join(dirB, '.agents', 'worktrees', 'dsh', 'dual-repo-delivery-verification'))
     expect(entryA.branch).toBe('dsh/dual-repo-delivery-verification')
     expect(entryB.branch).toBe('dsh/dual-repo-delivery-verification')
     expect(existsSync(entryA.worktreePath)).toBe(true)
     expect(existsSync(entryB.worktreePath)).toBe(true)
+    expect(existsSync(join(dirA, '.agents', 'worktrees', '.gitignore'))).toBe(true)
+    expect(existsSync(paths.ticketWorkspaceDir(ticketId))).toBe(false)
 
     await db.ticket.setWorkspaceDir(ticketId, prepared.workspaceDir)
     await db.ticketRepository.setWorktree(ticketId, repoA.id, {
@@ -469,5 +471,64 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
       },
     ])
     expect(filtered.map(item => item.id)).toEqual(['r2', 'r4'])
+  })
+
+  it('官方 .agents/worktrees 布局只接受安全分支，受管目录才可复用和清理，旧用户目录工作树可复用后回收', async () => {
+    const project = await db.project.createProject({
+      id: `proj_${randomUUID().slice(0, 8)}`,
+      name: 'Worktree Safety',
+      isGroup: 1,
+    })
+    createdProjectIds.push(project.id)
+    const dir = await createSeedRepo(join(sandboxRoot, 'safety-repo'), { 'README.md': 'safe\n' })
+    const { repository: repo } = await repository.addLocal({
+      projectId: project.id,
+      directory: dir,
+      name: 'Safety Repo',
+      slug: 'safety-repo',
+    })
+    const ticketId = `T-SAFE-${randomUUID().slice(0, 6)}`
+    createdTicketIds.push(ticketId)
+    const input = { repositoryId: repo.id, directory: dir, slug: repo.slug, defaultBranch: 'main' }
+
+    await expect(worktree.prepareTicketWorkspace(ticketId, [input], { branch: '../escape' })).rejects.toThrow('invalid_worktree_name')
+    await expect(worktree.prepareTicketWorkspace(ticketId, [input], { branch: 'dsh/../../escape' })).rejects.toThrow('invalid_worktree_name')
+    expect(existsSync(paths.ticketWorkspaceDir(ticketId))).toBe(false)
+
+    const prepared = await worktree.prepareTicketWorkspace(ticketId, [input], { branch: 'dsh/safe-reuse' })
+    const entry = prepared.entries[0]!
+    expect(entry.worktreePath).toBe(join(dir, '.agents', 'worktrees', 'dsh', 'safe-reuse'))
+    expect(prepared.workspaceDir).toBe(entry.worktreePath)
+    expect(existsSync(join(dir, '.agents', 'worktrees', '.gitignore'))).toBe(true)
+    const reused = await worktree.prepareTicketWorkspace(ticketId, [{ ...input, worktreePath: entry.worktreePath, branch: 'dsh/safe-reuse' }], { branch: 'dsh/safe-reuse' })
+    expect(reused.entries[0]!.worktreePath).toBe(entry.worktreePath)
+    expect((await git(dir, ['worktree', 'list', '--porcelain'])).split('worktree ').length - 1).toBe(2)
+
+    const outside = join(sandboxRoot, 'outside-worktree')
+    await mkdir(outside, { recursive: true })
+    expect(await worktree.removeRepoWorktree(dir, outside)).toEqual({ path: null, missing: false })
+    expect(await worktree.removeRepoWorktree(dir, dir)).toEqual({ path: null, missing: false })
+    expect(existsSync(outside)).toBe(true)
+    expect(existsSync(dir)).toBe(true)
+
+    await writeFile(join(entry.worktreePath, 'evidence.txt'), 'keep me\n', 'utf8')
+    await worktree.cleanupTicketWorkspace(ticketId, [{ directory: dir, worktreePath: entry.worktreePath, slug: repo.slug }])
+    expect(existsSync(entry.worktreePath)).toBe(true)
+    await rm(join(entry.worktreePath, 'evidence.txt'), { force: true })
+    await worktree.cleanupTicketWorkspace(ticketId, [{ directory: dir, worktreePath: entry.worktreePath, slug: repo.slug }])
+    expect(existsSync(entry.worktreePath)).toBe(false)
+
+    const legacyTicket = `T-LEGACY-${randomUUID().slice(0, 6)}`
+    createdTicketIds.push(legacyTicket)
+    const legacyPath = paths.ticketRepoWorktreeDir(legacyTicket, 'safety-repo')
+    await mkdir(paths.ticketWorkspaceDir(legacyTicket), { recursive: true })
+    await git(dir, ['worktree', 'add', '-b', 'dsh/legacy-reuse', legacyPath])
+    const legacyReused = await worktree.prepareTicketWorkspace(legacyTicket, [{ ...input, worktreePath: legacyPath, branch: 'dsh/legacy-reuse' }], { branch: 'dsh/legacy-reuse' })
+    expect(legacyReused.entries[0]!.worktreePath).toBe(legacyPath)
+    expect(legacyReused.workspaceDir).toBe(paths.ticketWorkspaceDir(legacyTicket))
+    expect(existsSync(join(dir, '.agents', 'worktrees', 'dsh', 'legacy-reuse'))).toBe(false)
+    await worktree.cleanupTicketWorkspace(legacyTicket, [{ directory: dir, worktreePath: legacyPath, slug: 'safety-repo' }])
+    expect(existsSync(legacyPath)).toBe(false)
+    expect(existsSync(paths.ticketWorkspaceDir(legacyTicket))).toBe(false)
   })
 })

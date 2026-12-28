@@ -142,9 +142,9 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
     : ''
   const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length
     ? [
-        `共享工单工作区：${input.ticket.workspaceDir ?? '.'}`,
-        '参与仓库（各子目录均为独立 Git worktree）：',
-        ...input.repositories.map(repo => `- ./${repo.slug} (${repo.name}) | branch=${repo.branch ?? '-'} | base=${repo.baseBranch ?? '-'} | mode=${repo.remoteUrl ? 'remote' : 'local'}`),
+        `工作目录：${input.ticket.workspaceDir ?? '.'}`,
+        '参与仓库（各自为独立的 Git worktree，位于仓库根目录 .agents/worktrees 下；多仓时按下列路径访问）：',
+        ...input.repositories.map(repo => `- ${repo.slug} (${repo.name}) | path=${repo.worktreePath ?? '-'} | branch=${repo.branch ?? '-'} | base=${repo.baseBranch ?? '-'} | mode=${repo.remoteUrl ? 'remote' : 'local'}`),
       ].join('\n')
     : ''
   const modeLine = !input.dispatched && input.ticket.deliveryMode === 'task'

@@ -364,10 +364,22 @@ async function finishTicketIfAllSettled(ticketId: string, now: string): Promise<
   if (!(await db.ticketRepository.areAllSettled(ticketId)))
     return false
   await db.ticket.finish(ticketId, 'done', now, now)
+  await cleanupClosedTicket(ticketId)
+  return true
+}
+
+async function cleanupClosedTicket(ticketId: string): Promise<void> {
+  await worker.archiveSessions(ticketId).catch(() => undefined)
   const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
   await worktree.cleanupTicketWorkspace(ticketId, repos)
-  await worker.archiveSessions(ticketId).catch(() => undefined)
-  return true
+  const now = new Date().toISOString()
+  for (const repo of repos) {
+    if (!repo.worktreePath)
+      continue
+    const stillExists = await access(repo.worktreePath).then(() => true, () => false)
+    if (!stillExists)
+      await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
+  }
 }
 
 export const result = defineService({
@@ -512,8 +524,9 @@ export const result = defineService({
         await db.ticketRepository.setPullRequest(ticketId, repositoryId, repo.prUrl, 'merged', repo.ciState, now)
         await db.ticketRepository.setStatus(ticketId, repositoryId, 'merged', now, { mergeMethod: method, mergedAt: now, mergeError: null })
         if (repo.worktreePath) {
-          await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => undefined)
-          await db.ticketRepository.setWorktree(ticketId, repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
+          const cleanup = await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: repo.branch }).catch(() => null)
+          if (cleanup && (cleanup.path || cleanup.missing))
+            await db.ticketRepository.setWorktree(ticketId, repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
         }
         const ticketDone = await finishTicketIfAllSettled(ticketId, now)
         await refreshResultCard(ticketId).catch(() => undefined)
@@ -659,8 +672,9 @@ export const result = defineService({
 
       await db.ticketRepository.setStatus(ticketId, repositoryId, 'merged', now, { mergeMethod: method, mergedAt: now, mergeError: null })
       if (repo.worktreePath) {
-        await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: branch }).catch(() => undefined)
-        await db.ticketRepository.setWorktree(ticketId, repositoryId, { worktreePath: null, branch, baseBranch }, now)
+        const cleanup = await worktree.removeRepoWorktree(repo.directory, repo.worktreePath, { deleteBranch: branch }).catch(() => null)
+        if (cleanup && (cleanup.path || cleanup.missing))
+          await db.ticketRepository.setWorktree(ticketId, repositoryId, { worktreePath: null, branch, baseBranch }, now)
       }
       const ticketDone = await finishTicketIfAllSettled(ticketId, now)
       await refreshResultCard(ticketId).catch(() => undefined)
@@ -801,14 +815,9 @@ export const result = defineService({
     for (const repo of repos) {
       if (repo.status !== 'merged' && repo.status !== 'closed')
         await db.ticketRepository.setStatus(ticketId, repo.repositoryId, 'closed', now, { mergeError: null })
-      if (repo.worktreePath) {
-        await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => undefined)
-        await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
-      }
     }
     await db.ticket.finish(ticketId, 'done', now, now)
-    await worktree.cleanupTicketWorkspace(ticketId, repos)
-    await worker.archiveSessions(ticketId).catch(() => undefined)
+    await cleanupClosedTicket(ticketId)
     await refreshResultCard(ticketId).catch(() => undefined)
   },
   async dismiss(ticketId: string, reason?: string): Promise<void> {
@@ -821,13 +830,8 @@ export const result = defineService({
     for (const repo of repos) {
       if (repo.status !== 'merged' && repo.status !== 'closed')
         await db.ticketRepository.setStatus(ticketId, repo.repositoryId, 'closed', now, { mergeError: null })
-      if (repo.worktreePath) {
-        await worktree.removeRepoWorktree(repo.directory, repo.worktreePath).catch(() => undefined)
-        await db.ticketRepository.setWorktree(ticketId, repo.repositoryId, { worktreePath: null, branch: repo.branch, baseBranch: repo.baseBranch }, now)
-      }
     }
-    await worktree.cleanupTicketWorkspace(ticketId, repos)
-    await worker.archiveSessions(ticketId).catch(() => undefined)
+    await cleanupClosedTicket(ticketId)
     await refreshResultCard(ticketId).catch(() => undefined)
     await finalizeFeishuProgressCard(ticketId, 'cancelled', reason).catch(() => undefined)
   },

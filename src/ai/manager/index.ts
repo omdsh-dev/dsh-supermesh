@@ -14,7 +14,7 @@ import { skill } from '@/service/skill'
 export const manager = definePreset({
   id: 'manager',
   name: '项目编排',
-  description: '一个项目一个（管理绑定的 1..N 个仓库）：派单 Worker 进共享工单工作区协同执行、看 Timeline 与汇报、收尾交付。不写代码。',
+  description: '一个项目一个（管理绑定的 1..N 个仓库）：派单 Worker 在参与仓库本地 worktree 中协同执行、看 Timeline 与汇报、收尾交付。不写代码。',
   instruction: composePrompt('manager'),
   order: 5,
   tools: [

@@ -70,7 +70,7 @@ async function resolveWorkerRepositories(
 
 export const dispatch_worker = defineTool({
   name: 'dispatch_worker',
-  description: '给本项目的一张票拉起单 Worker 进入共享工单工作区 <ticketId>/<repoSlug> 协同执行；复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
+  description: '给本项目的一张票拉起单 Worker，在参与仓库本地 .agents/worktrees 的独立 worktree 中协同执行；复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。',
   parameters: {
     ticketId: {
       type: 'string',
@@ -84,7 +84,7 @@ export const dispatch_worker = defineTool({
     },
     worktree: {
       type: 'boolean',
-      description: '默认 true，在共享工单目录 <ticketId>/<repoSlug> 下为参与仓库创建独立 worktree。仅在发布版本或用户明确要求直推当前分支时传 false。',
+      description: '默认 true，通过官方 worktree 服务在参与仓库根目录 .agents/worktrees/<branch> 创建独立 worktree。仅在发布版本或用户明确要求直推当前分支时传 false。',
     },
     branch: {
       type: 'string',
