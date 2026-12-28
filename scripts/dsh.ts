@@ -133,15 +133,18 @@ async function main(): Promise<void> {
   await ensureProfile()
   await ensureLinked()
 
+  const buildScript = join(REPO_ROOT, 'scripts', 'build.ts')
+  const tsx = join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+
   // 先完整构建一次：watch 的首轮产物要等它自己编译，实例不该在空 dist 上启动。
   if (BUILD)
-    await run(NODE, [join(REPO_ROOT, 'node_modules/tsdown/dist/run.mjs')])
+    await run(NODE, [tsx, buildScript])
   else
     console.log('[dev:dsh] --no-build: using existing watcher artifacts; no build or watcher started')
 
   if (WATCH) {
-    // tsdown --watch 之后每次源码变动都会重写 dist/，由 DSH 的 hmr / client-hmr 接手。
-    const watcher = x(NODE, [join(REPO_ROOT, 'node_modules/tsdown/dist/run.mjs'), '--watch'], {
+    // 每次源码变动都先原子发布 dist，再由 DSH 的 hmr / client-hmr 接手。
+    const watcher = x(NODE, [tsx, buildScript, '--watch'], {
       nodeOptions: { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
       persist: true,
     })
