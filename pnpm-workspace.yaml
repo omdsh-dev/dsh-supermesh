@@ -96,6 +96,7 @@ catalogs:
     '@deepseek-ai/dsh-session-projection': 0.3.0-rc.1
     '@deepseek-ai/dsh-session-query': 0.3.0-rc.1
     '@deepseek-ai/dsh-session-store': 0.3.0-rc.1
+    '@deepseek-ai/dsh-session-title': 0.3.0-rc.1
     '@deepseek-ai/dsh-shell-env': 0.3.0-rc.1
     '@deepseek-ai/dsh-skill-filesystem': 0.3.0-rc.1
     '@deepseek-ai/dsh-subprocess': 0.3.0-rc.1
