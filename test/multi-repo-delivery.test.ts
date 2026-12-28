@@ -127,7 +127,11 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
 
     const nonGitDir = join(sandboxRoot, 'not-a-repo')
     await mkdir(nonGitDir, { recursive: true })
-    await expect(repository.addLocal({ projectId: project.id, directory: nonGitDir })).rejects.toThrow('not_a_git_repository')
+    await writeFile(join(nonGitDir, 'notes.md'), 'plain directory\n')
+    const plainResult = await repository.addLocal({ projectId: project.id, directory: nonGitDir, name: 'Plain Notes', slug: 'plain-notes' })
+    expect(plainResult.repository).toMatchObject({ sourceKind: 'local', remoteUrl: null, defaultBranch: null })
+    expect(existsSync(join(nonGitDir, '.git'))).toBe(false)
+    expect(await readFile(join(nonGitDir, 'notes.md'), 'utf8')).toBe('plain directory\n')
     await expect(repository.addLocal({ projectId: project.id, directory: paths.DSH_HOME })).rejects.toThrow('forbidden_repository_path')
 
     const bareDir = join(sandboxRoot, 'remote-origin.git')

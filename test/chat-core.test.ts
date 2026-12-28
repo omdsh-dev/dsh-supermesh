@@ -68,9 +68,11 @@ import {
 } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { latestTriggerStrength, resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
+import { authorization } from '@/service/authorization'
 import { chat } from '@/service/chat'
 import { setting } from '@/service/setting'
 import { storage } from '@/storage'
+import { deleteProjectRows } from './__setup__/delete-project'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const suffix = randomUUID().slice(0, 8)
@@ -387,6 +389,46 @@ function createMemoryDriver(
       nextSendError = err
     },
   }
+}
+
+async function seedChatRevivalTicket(ticketId: string, projectId: string, channelId: 'feishu' | 'qq', threadId: string, status: 'done' | 'cancelled' = 'done') {
+  await db.ticket.create({
+    id: ticketId,
+    projectId,
+    channelId,
+    title: `历史工单 ${ticketId}`,
+    description: null,
+    status,
+    createdAt: baseIso,
+    updatedAt: baseIso,
+    startedAt: status === 'cancelled' ? null : baseIso,
+    endedAt: baseIso,
+    paused: 0,
+    prepareError: null,
+  })
+  await db.ticketThread.link(ticketId, threadId, baseIso)
+  if (status !== 'done')
+    return
+  const prepared = await authorization.prepareGrant({
+    channelId,
+    basis: 'manual',
+    projectId,
+    threadIds: [threadId],
+    triggerId: null,
+    threadId,
+    actorName: 'owner',
+    actorId: 'owner',
+  })
+  await db.ticketAuthorization.append({
+    id: randomUUID(),
+    ticketId,
+    ...prepared,
+    createdAt: baseIso,
+    recheckedAt: null,
+    recheckResult: null,
+    recheckReason: null,
+    revokedAt: null,
+  })
 }
 
 describe('chat channel config and access policy', () => {
@@ -2015,7 +2057,7 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
     await expect(channel.read(`feishu/thread/${threadId}`)).rejects.toMatchObject({ code: 'invalid_resource' })
   })
 
-  it('buffers passive QQ group messages to the orchestrator and keeps inferred strength after prior completed or cancelled tickets on a claimed thread', async () => {
+  it('keeps passive QQ group chatter from waking ended tickets, then revives the completed ticket on an addressed follow-up while cancelled stays stopped', async () => {
     const harness = createMemoryDriver('qq')
     const grpId = `grp_closed_${suffix}`
     const threadId = `qq:group:${grpId}`
@@ -2102,6 +2144,26 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
       })
       await db.ticketThread.link(completedTicketId, threadId, baseIso)
       await db.ticketThread.link(cancelledTicketId, threadId, baseIso)
+      const prepared = await authorization.prepareGrant({
+        channelId: 'qq',
+        basis: 'manual',
+        projectId,
+        threadIds: [threadId],
+        triggerId: null,
+        threadId,
+        actorName: 'owner',
+        actorId: 'owner',
+      })
+      await db.ticketAuthorization.append({
+        id: randomUUID(),
+        ticketId: completedTicketId,
+        ...prepared,
+        createdAt: baseIso,
+        recheckedAt: null,
+        recheckResult: null,
+        recheckReason: null,
+        revokedAt: null,
+      })
 
       const channel = createChatChannel(harness.driver, {
         loadCredentials: async () => ({ appId: 'qq_app', appSecret: 'qq_sec' }),
@@ -2170,14 +2232,19 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         createdAt: new Date(nowMs + 5_000).toISOString(),
       })
       expect(explicitMention.action).toBe('triggered')
-      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'done' })
-      expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:main`)).toMatchObject({
-        type: 'orchestrator',
+      expect(await db.ticket.findById(completedTicketId)).toMatchObject({ status: 'queued', endedAt: null })
+      expect(await db.ticket.findById(cancelledTicketId)).toMatchObject({ status: 'cancelled' })
+      expect(await db.worker.listByTicket(completedTicketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
+      expect(await db.worker.listByTicket(cancelledTicketId)).toEqual([])
+      expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:${projectId}:ticket:${completedTicketId}`)).toMatchObject({
+        type: 'manager',
+        ticketId: completedTicketId,
         projectId,
-        ticketId: null,
         threadId,
+        message: '上张工单还有遗留问题，重新看一下',
       })
-      expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:${projectId}`)).toBeUndefined()
+      expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:${projectId}:ticket:${cancelledTicketId}`)).toBeUndefined()
+      expect(await db.inbox.findById(`${explicitMention.triggerId}:inbox:main`)).toBeUndefined()
       const mentionTrigger = await db.trigger.findById(explicitMention.triggerId!)
       expect(await triggerStrength(mentionTrigger!)).toBe('explicit')
     }
@@ -2186,6 +2253,239 @@ describe('createChatChannel end-to-end adapter flows with real SQLite', () => {
         await storage.removeItem('chat-config:qq.json')
       else
         await storage.setItem('chat-config:qq.json', prevQqConfig)
+      await deleteProjectRows([projectId])
+    }
+  })
+
+  it('revives a completed ticket on a non-@ human follow-up in an engaged Feishu thread while bot and duplicate messages stay out', async () => {
+    const harness = createMemoryDriver('feishu')
+    Object.assign(harness.driver.facets.threading!, { engagedThreadAutoTrigger: true })
+    const tag = randomUUID().slice(0, 8)
+    const chatId = `oc_followup_${suffix}_${tag}`
+    const rootId = `om_root_followup_${suffix}_${tag}`
+    const threadId = `feishu:${chatId}:${rootId}`
+    const projectId = `proj-chat-followup-${tag}`
+    const ticketId = `T-chat-${tag}`
+    const config = normalizeChatConfig({
+      directEnabled: true,
+      passiveGroupEnabled: true,
+      access: { allowUsers: ['ou_follower'], denyUsers: [] },
+    })
+    const prevConfig = await storage.getItem('chat-config:feishu.json')
+    await storage.setItem('chat-config:feishu.json', config)
+    try {
+      await db.project.create({ id: projectId, name: 'Chat Follow-up', enabled: 1, orchestratorSessionId: null, createdAt: baseIso, updatedAt: baseIso })
+      await db.thread.record({
+        id: threadId,
+        channelId: 'feishu',
+        projectId,
+        refId: `${chatId}:${rootId}`,
+        kind: 'chat',
+        title: '已结束工单话题',
+        url: `thread/${threadId}`,
+        createdAt: baseIso,
+        updatedAt: baseIso,
+        triage: 'claimed',
+        triagedAt: baseIso,
+      })
+      await seedChatRevivalTicket(ticketId, projectId, 'feishu', threadId)
+      let wakeCalls = 0
+      const channel = createChatChannel(harness.driver, {
+        loadCredentials: async () => ({ appId: 'cli_followup', appSecret: 'sec_followup' }),
+        loadConfig: async () => config,
+        isEnabled: async () => true,
+        wakeInbox: async () => { wakeCalls += 1 },
+      })
+      const createdAt = new Date().toISOString()
+      const bot = await channel.handleInbound({
+        messageId: `om_bot_followup_${tag}`,
+        scope: 'group',
+        chatId,
+        senderId: 'ou_ci_bot',
+        senderName: 'CI Bot',
+        isBot: true,
+        mentionedBot: true,
+        text: '自动检查结果已更新',
+        rootId,
+        createdAt,
+      })
+      expect(bot).toEqual({ action: 'ignored', reason: 'bot_message' })
+      expect((await db.ticket.findById(ticketId))?.status).toBe('done')
+
+      const follow = await channel.handleInbound({
+        messageId: `om_human_followup_${tag}`,
+        scope: 'group',
+        chatId,
+        chatTitle: '研发群',
+        senderId: 'ou_follower',
+        senderName: 'Follower',
+        mentionedBot: false,
+        text: '还有遗留，继续处理一下',
+        rootId,
+        createdAt,
+      })
+      expect(follow).toMatchObject({ action: 'triggered', threadId })
+      expect(await db.ticket.findById(ticketId)).toMatchObject({ status: 'queued', endedAt: null })
+      expect(await db.worker.listByTicket(ticketId)).toMatchObject([{ status: 'queued', priority: 'human' }])
+      expect(await db.inbox.findById(`${follow.triggerId}:inbox:${projectId}:ticket:${ticketId}`)).toMatchObject({
+        type: 'manager',
+        kind: 'trigger',
+        ticketId,
+        projectId,
+        threadId,
+        message: '还有遗留，继续处理一下',
+      })
+      expect(await db.inbox.findById(`${follow.triggerId}:inbox:main`)).toBeUndefined()
+      expect(wakeCalls).toBe(1)
+
+      const duplicate = await channel.handleInbound({
+        messageId: `om_human_followup_${tag}`,
+        scope: 'group',
+        chatId,
+        senderId: 'ou_follower',
+        senderName: 'Follower',
+        mentionedBot: false,
+        text: '还有遗留，继续处理一下',
+        rootId,
+        createdAt,
+      })
+      expect(duplicate).toEqual({ action: 'deduped', reason: 'duplicate_message' })
+      expect(await db.worker.listByTicket(ticketId)).toHaveLength(1)
+      expect((await db.inbox.listByTicket(ticketId)).filter(item => item.triggerId === follow.triggerId)).toHaveLength(1)
+    }
+    finally {
+      if (prevConfig === null || prevConfig === undefined)
+        await storage.removeItem('chat-config:feishu.json')
+      else
+        await storage.setItem('chat-config:feishu.json', prevConfig)
+      await deleteProjectRows([projectId])
+    }
+  })
+
+  it('routes ambiguous chat follow-ups on multiple completed tickets to the orchestrator, then revives each ticket by ticket id or quoted result card', async () => {
+    const harness = createMemoryDriver('feishu')
+    Object.assign(harness.driver.facets.threading!, { engagedThreadAutoTrigger: true })
+    const tag = randomUUID().slice(0, 8)
+    const chatId = `oc_multi_${suffix}_${tag}`
+    const rootId = `om_root_multi_${suffix}_${tag}`
+    const threadId = `feishu:${chatId}:${rootId}`
+    const projectId = `proj-chat-multi-${tag}`
+    const firstId = `T-alpha-${suffix}-${tag}`
+    const secondId = `T-beta-${suffix}-${tag}`
+    const config = normalizeChatConfig({
+      directEnabled: true,
+      passiveGroupEnabled: true,
+      access: { allowUsers: ['ou_member'], denyUsers: [] },
+    })
+    const prevConfig = await storage.getItem('chat-config:feishu.json')
+    await storage.setItem('chat-config:feishu.json', config)
+    try {
+      await db.project.create({ id: projectId, name: 'Chat Multi Ticket', enabled: 1, orchestratorSessionId: null, createdAt: baseIso, updatedAt: baseIso })
+      await db.thread.record({
+        id: threadId,
+        channelId: 'feishu',
+        projectId,
+        refId: `${chatId}:${rootId}`,
+        kind: 'chat',
+        title: '两张结束票共用话题',
+        url: `thread/${threadId}`,
+        createdAt: baseIso,
+        updatedAt: baseIso,
+        triage: 'claimed',
+        triagedAt: baseIso,
+      })
+      await seedChatRevivalTicket(firstId, projectId, 'feishu', threadId)
+      await seedChatRevivalTicket(secondId, projectId, 'feishu', threadId)
+      const channel = createChatChannel(harness.driver, {
+        loadCredentials: async () => ({ appId: 'cli_multi', appSecret: 'sec_multi' }),
+        loadConfig: async () => config,
+        isEnabled: async () => true,
+        wakeInbox: async () => {},
+      })
+      const base = {
+        scope: 'group' as const,
+        chatId,
+        chatTitle: '研发群',
+        senderId: 'ou_member',
+        senderName: 'Member',
+        mentionedBot: false,
+        rootId,
+      }
+      const createdAt = new Date().toISOString()
+      const ambiguous = await channel.handleInbound({
+        ...base,
+        messageId: `om_multi_ambiguous_${tag}`,
+        text: '两张票的后续都继续处理一下',
+        createdAt,
+      })
+      expect(ambiguous).toMatchObject({ action: 'triggered', threadId })
+      expect((await db.ticket.findById(firstId))?.status).toBe('done')
+      expect((await db.ticket.findById(secondId))?.status).toBe('done')
+      expect(await db.worker.listByTicket(firstId)).toEqual([])
+      expect(await db.worker.listByTicket(secondId)).toEqual([])
+      expect(await db.inbox.findById(`${ambiguous.triggerId}:inbox:main`)).toMatchObject({
+        type: 'orchestrator',
+        ticketId: null,
+        projectId,
+        threadId,
+        message: '两张票的后续都继续处理一下',
+      })
+      expect(await db.inbox.findById(`${ambiguous.triggerId}:inbox:${projectId}:ticket:${firstId}`)).toBeUndefined()
+      expect(await db.inbox.findById(`${ambiguous.triggerId}:inbox:${projectId}:ticket:${secondId}`)).toBeUndefined()
+
+      const first = await channel.handleInbound({
+        ...base,
+        messageId: `om_multi_first_${tag}`,
+        text: `${firstId} 这边继续处理`,
+        createdAt,
+      })
+      expect(first).toMatchObject({ action: 'triggered', threadId })
+      expect(await db.ticket.findById(firstId)).toMatchObject({ status: 'queued', endedAt: null })
+      expect((await db.ticket.findById(secondId))?.status).toBe('done')
+      expect(await db.worker.listByTicket(firstId)).toMatchObject([{ status: 'queued', priority: 'human' }])
+      expect(await db.worker.listByTicket(secondId)).toEqual([])
+      expect(await db.inbox.findById(`${first.triggerId}:inbox:${projectId}:ticket:${firstId}`)).toMatchObject({ ticketId: firstId, type: 'manager' })
+      expect(await db.inbox.findById(`${first.triggerId}:inbox:main`)).toBeUndefined()
+
+      const cardRemoteId = `remote-result-card-${tag}`
+      const card = await db.inbox.enqueue({
+        id: `seed-result-card-${tag}`,
+        type: 'user',
+        origin: 'orchestrator',
+        kind: 'notice',
+        replyPurpose: 'result',
+        ticketId: secondId,
+        projectId,
+        threadId,
+        message: `工单 ${secondId} 的交付结果`,
+      })
+      await db.inbox.setExternalMessageId(card.id, cardRemoteId)
+      const quoted = await channel.handleInbound({
+        ...base,
+        messageId: `om_multi_quoted_${tag}`,
+        replyToMessageId: cardRemoteId,
+        text: '这个再改一下',
+        createdAt,
+      })
+      expect(quoted).toMatchObject({ action: 'triggered', threadId })
+      expect(await db.ticket.findById(firstId)).toMatchObject({ status: 'queued' })
+      expect(await db.ticket.findById(secondId)).toMatchObject({ status: 'queued', endedAt: null })
+      expect(await db.worker.listByTicket(secondId)).toMatchObject([{ status: 'queued', priority: 'human' }])
+      expect(await db.inbox.findById(`${quoted.triggerId}:inbox:${projectId}:ticket:${secondId}`)).toMatchObject({ ticketId: secondId, type: 'manager', message: '这个再改一下' })
+      expect(await db.inbox.findById(`${quoted.triggerId}:inbox:${projectId}:ticket:${firstId}`)).toMatchObject({ ticketId: firstId, type: 'manager' })
+      expect(await db.inbox.findById(`${quoted.triggerId}:inbox:main`)).toBeUndefined()
+      const route = await db.triggerRoute.find(quoted.triggerId!)
+      expect(route?.fanouts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ ticketId: secondId, role: 'revive' }),
+        expect.objectContaining({ ticketId: firstId, role: 'follow' }),
+      ]))
+    }
+    finally {
+      if (prevConfig === null || prevConfig === undefined)
+        await storage.removeItem('chat-config:feishu.json')
+      else
+        await storage.setItem('chat-config:feishu.json', prevConfig)
+      await deleteProjectRows([projectId])
     }
   })
 

@@ -28,6 +28,7 @@ temp
 prisma/database
 
 .temp
+.dist.*
 data.db
 data.worker-*.db*
 data.db-*

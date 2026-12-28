@@ -69,8 +69,8 @@
   },
   "scripts": {
     "genapi": "genapi",
-    "build": "tsdown",
-    "dev": "tsdown --watch",
+    "build": "tsx scripts/build.ts",
+    "dev": "tsx scripts/build.ts --watch",
     "dev:dsh": "tsx scripts/dsh.ts",
     "lint": "eslint",
     "prepack": "nr build",

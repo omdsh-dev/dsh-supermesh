@@ -20,19 +20,19 @@ import { Session } from "@deepseek-ai/dsh-session-store";
 import { WorkspaceId, realpathNormalize } from "@deepseek-ai/dsh-workspace";
 import { defineWebServer } from "dsh-h3";
 import { HTTPError, defineHandler, getQuery, getRouterParam, readBody } from "h3";
+import { createStorage } from "unstorage";
+import fs from "unstorage/drivers/fs";
+import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
+import { StringDecoder } from "node:string_decoder";
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
+import { fetch as fetch$1 } from "undici";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Buffer } from "node:buffer";
 import { ApiError, MemoryRefIndexStore, MsgType, QQBot, contentSanitizer, errorHandler, messageFilter, quoteRef } from "@tencent-connect/qqbot-nodejs";
 import { parseRefIndices } from "@tencent-connect/qqbot-nodejs/protocol";
 import { startQrConnect } from "@tencent-connect/qqbot-connector";
 import { toString } from "qrcode";
 import { ApiError as ApiError$1, MediaDownloader, MediaType, MemoryStorage, MessageItemType, MessageType, NoContextError, WeChatBot, createLogger } from "@wechatbot/wechatbot";
-import { createStorage } from "unstorage";
-import fs from "unstorage/drivers/fs";
-import { createRouteDispatcher, proxyEnvironmentForChild } from "@deepseek-ai/dsh-http-proxy";
-import { StringDecoder } from "node:string_decoder";
-import { fetch as fetch$1 } from "undici";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { Readable } from "node:stream";
 import { validateArgs } from "@deepseek-ai/dsh-tools";
 // src/channel/_shared/answers.ts
@@ -10782,959 +10782,6 @@ async function readChatKnownMembers(channelId) {
 	}
 	return [...byId.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt) || a.senderId.localeCompare(b.senderId));
 }
-// src/utils/disposition.ts
-const ADMISSION_REASONS = {
-	self_actor: "我方账号发出的消息不作为外部触发",
-	bot_actor: "机器人消息只作上下文，不唤醒代理",
-	bot_message: "机器人消息只作上下文，不唤醒代理",
-	historical: "早于采集基线的历史消息，已跳过",
-	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
-	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
-	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
-	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
-	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
-	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
-	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
-	passive_disabled: "未 @ 提及且未开启群聊旁听；请 @ 提及机器人或开启旁听",
-	group_unsupported: "该渠道不支持群聊",
-	direct_disabled: "该会话的私聊触发已关闭；请在渠道设置中开启",
-	direct_not_mentioned: "私聊未提及机器人",
-	empty_message: "消息没有可处理的正文",
-	self_message: "机器人自己的消息不触发",
-	wrong_thread: "消息不属于当前机器人或会话",
-	unmatched_answer: "未匹配到待回答的问题",
-	already_answered: "问题已回答，不再重复处理",
-	channel_disabled: "渠道未开启监听",
-	duplicate_event: "重复事件，不重复处理",
-	duplicate_message: "重复消息，不重复处理",
-	observer_ignored: "群聊旁听判定为无需处理",
-	observer_error: "群聊旁听评估失败，消息已暂存",
-	hourly_budget_exceeded: "群聊旁听达到每小时预算，消息已暂存",
-	rejected: "未通过来源准入"
-};
-function admissionReason(code) {
-	return ADMISSION_REASONS[code] ?? "未通过来源准入";
-}
-function conciseReason(value, fallback, maxLength = 160) {
-	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
-}
-// src/service/trigger-routing.ts
-const CLOSED_STATUS$1 = ["done", "cancelled"];
-function isLiveTicket(ticket) {
-	return !CLOSED_STATUS$1.includes(ticket.status);
-}
-function ticketTarget(ticket) {
-	return {
-		key: `${ticket.projectId}:ticket:${ticket.id}`,
-		type: "manager",
-		projectId: ticket.projectId,
-		ticketId: ticket.id
-	};
-}
-function models(trx) {
-	return {
-		inbox: new Inbox(trx),
-		thread: new Thread(trx),
-		ticket: new Ticket(trx),
-		trigger: new Trigger(trx),
-		route: new TriggerRoute(trx),
-		disposition: new TriggerDisposition(trx),
-		links: new TicketThread(trx)
-	};
-}
-function transact(work) {
-	return db.transaction().execute((trx) => work(models(trx)));
-}
-function readModels() {
-	return models(db);
-}
-async function ownersWithin(m, trigger) {
-	if (!trigger.human) return [];
-	return (await m.route.owners(trigger.id)).map((owner) => owner.ticketId);
-}
-async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
-	const pending = [];
-	for (const entry of entries) {
-		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
-		if (await m.inbox.findById(inboxId)) continue;
-		pending.push({
-			entry,
-			inboxId
-		});
-	}
-	if (!pending.length) return { created: 0 };
-	await m.disposition.appendIfLatestDiffers({
-		triggerId,
-		stage: "evaluation",
-		outcome: "entered",
-		reason: evaluationReason,
-		at
-	});
-	for (const { entry, inboxId } of pending) {
-		await m.inbox.enqueue({
-			id: inboxId,
-			type: entry.target.type,
-			origin: entry.origin,
-			kind: entry.kind,
-			mainAgentId: entry.target.mainAgentId ?? null,
-			message: entry.message,
-			title: entry.title ?? null,
-			projectId: entry.target.projectId,
-			ticketId: entry.target.ticketId,
-			triggerId,
-			threadId: entry.threadId ?? null
-		});
-		await m.disposition.append({
-			triggerId,
-			stage: "delivery",
-			outcome: "queued",
-			reason: entry.reason,
-			at,
-			ticketId: entry.target.ticketId
-		});
-	}
-	return { created: pending.length };
-}
-async function queueReassessmentWithin(m, trigger, at) {
-	const state = await m.route.find(trigger.id);
-	if (!state || state.requeued) return false;
-	const thread = await m.thread.findById(trigger.threadId);
-	const reasons = state.handbacks.map((item) => `${item.ticketId}：${item.reason}`).join("\n");
-	await m.inbox.enqueue({
-		id: `${trigger.id}:inbox:main:reassess`,
-		type: "orchestrator",
-		origin: "channel",
-		kind: "trigger",
-		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
-		title: thread?.title ?? null,
-		projectId: thread?.projectId ?? null,
-		ticketId: null,
-		triggerId: trigger.id,
-		threadId: trigger.threadId
-	});
-	await m.route.markRequeued(trigger.id, at);
-	return true;
-}
-function evaluationLabel(targets) {
-	const labels = targets.map((target) => {
-		if (target.type === "orchestrator") return "主编排";
-		if (target.ticketId) return `工单 ${target.ticketId}`;
-		return "项目编排";
-	});
-	return `进入评估：${[...new Set(labels)].join("、")}`;
-}
-const triggerRouting = defineService({
-	ticketTarget,
-	isLiveTicket,
-	async state(triggerId) {
-		const trigger = await db.trigger.findById(triggerId);
-		return trigger ? {
-			trigger,
-			state: await db.triggerRoute.find(trigger.id)
-		} : void 0;
-	},
-	async recordAdmission(triggerId, outcome, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		if (!await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "admission",
-			outcome,
-			reason,
-			at
-		})) return false;
-		if (outcome !== "admitted") await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "evaluation",
-			outcome: "skipped",
-			reason: "未通过来源准入，未进入评估",
-			at
-		});
-		return true;
-	},
-	async recordAdmitted(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		return triggerRouting.recordAdmission(triggerId, "admitted", reason, at);
-	},
-	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
-	},
-	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		await db.triggerDisposition.appendIfLatestDiffers({
-			triggerId,
-			stage: "evaluation",
-			outcome: "skipped",
-			reason,
-			at
-		});
-	},
-	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
-		const detail = note ? conciseReason(note, "", 120) : "";
-		await db.triggerDisposition.append({
-			triggerId,
-			stage: "ticket",
-			outcome: "created",
-			reason: detail ? `已创建工单 ${ticketId}：${detail}` : `已创建工单 ${ticketId}`,
-			at,
-			ticketId
-		});
-	},
-	async recordApprovalDenied(triggerId, code, actorName, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const actor = actorName?.trim();
-		await db.triggerDisposition.append({
-			triggerId,
-			stage: "approval",
-			outcome: code,
-			reason: actor ? `${actor} 不是管理员，不能审批建单；请由管理员确认` : `${admissionReason(code)}；审批未通过`,
-			at
-		});
-	},
-	async recordFanout(triggerId, entries) {
-		const trigger = await db.trigger.findById(triggerId);
-		if (!trigger) return void 0;
-		const normalized = entries.map((entry) => typeof entry === "string" ? {
-			ticketId: entry,
-			role: "follow"
-		} : entry);
-		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const targets = entries.map((entry) => entry.target);
-		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at));
-	},
-	async isContextOnly(triggerId, ticketId) {
-		return await db.triggerRoute.relationOf(triggerId, ticketId) === "context";
-	},
-	async deliverToTicket(triggerId, thread, ticket, title, message, relation) {
-		const context = relation === "context";
-		await triggerRouting.deliver(triggerId, [{
-			target: ticketTarget(ticket),
-			origin: "channel",
-			kind: context ? "notice" : "trigger",
-			title: context ? `仅上下文 · ${title}` : title,
-			message,
-			threadId: thread.id,
-			reason: context ? `仅上下文投递：${ticket.id}` : `发给工单 ${ticket.id} 的项目编排`
-		}], context ? `仅上下文投递：工单 ${ticket.id}` : evaluationLabel([ticketTarget(ticket)]));
-	},
-	async owners(triggerId) {
-		const trigger = await db.trigger.findById(triggerId);
-		return trigger ? ownersWithin(readModels(), trigger) : [];
-	},
-	async traces(triggerIds) {
-		const ids = triggerIds ?? (await db.trigger.listRecent(1e3)).map((row) => row.id);
-		if (!ids.length) return [];
-		const [routes, dispositions] = await Promise.all([db.triggerRoute.listStates(ids), db.triggerDisposition.listByTriggers(ids)]);
-		const dispositionsByTrigger = /* @__PURE__ */ new Map();
-		for (const row of dispositions) {
-			const entry = {
-				id: row.id,
-				triggerId: row.triggerId,
-				stage: row.stage,
-				outcome: row.outcome,
-				reason: row.reason,
-				at: row.at,
-				ticketId: row.ticketId
-			};
-			const list = dispositionsByTrigger.get(row.triggerId);
-			if (list) list.push(entry);
-			else dispositionsByTrigger.set(row.triggerId, [entry]);
-		}
-		const traces = [];
-		for (const triggerId of ids) {
-			const route = routes.get(triggerId);
-			const rows = dispositionsByTrigger.get(triggerId) ?? [];
-			if (!route && !rows.length) continue;
-			traces.push({
-				triggerId,
-				requeued: route?.requeued ?? false,
-				requeuedAt: route?.requeuedAt ?? null,
-				fanout: route?.fanouts ?? [],
-				handbacks: route?.handbacks ?? [],
-				dispositions: rows
-			});
-		}
-		return traces;
-	},
-	async dispatchToSubscribedTickets(triggerId, thread, ticketsOrTitle, titleOrMessage, explicitMessage) {
-		const title = typeof ticketsOrTitle === "string" ? ticketsOrTitle : titleOrMessage;
-		const message = typeof ticketsOrTitle === "string" ? titleOrMessage : explicitMessage ?? title;
-		const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : void 0;
-		return transact(async (m) => {
-			const trigger = await m.trigger.findById(triggerId);
-			if (!trigger || !trigger.human) return false;
-			const state = await m.route.find(trigger.id);
-			if (state?.requeued) return true;
-			const links = await m.links.listByThread(thread.id);
-			const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
-			const live = (passedTickets ?? (await Promise.all(links.map((link) => m.ticket.findById(link.ticketId)))).filter((ticket) => ticket !== void 0)).filter((ticket) => isLiveTicket(ticket));
-			if (!live.length) return false;
-			const full = live.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
-			const context = live.filter((ticket) => relationByTicket.get(ticket.id) === "context");
-			let allowedFull;
-			let allowedContext = [];
-			if (state) {
-				const returned = new Set(state.handbacks.map((item) => item.ticketId));
-				allowedFull = full.filter((ticket) => state.fanout.includes(ticket.id) && !returned.has(ticket.id));
-			} else {
-				allowedFull = full;
-				allowedContext = context;
-				await m.route.ensureFanout(trigger.id, [...allowedFull.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: relationByTicket.get(ticket.id) ?? "followed"
-				})), ...allowedContext.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: "context"
-				}))], (/* @__PURE__ */ new Date()).toISOString());
-			}
-			const at = (/* @__PURE__ */ new Date()).toISOString();
-			const entries = [...allowedFull.map((ticket) => ({
-				target: ticketTarget(ticket),
-				origin: "channel",
-				kind: "trigger",
-				title,
-				message,
-				threadId: thread.id,
-				reason: `发给工单 ${ticket.id} 的项目编排`
-			})), ...allowedContext.map((ticket) => ({
-				target: ticketTarget(ticket),
-				origin: "channel",
-				kind: "notice",
-				title: `仅上下文 · ${title}`,
-				message,
-				threadId: thread.id,
-				reason: `仅上下文投递：${ticket.id}`
-			}))];
-			if (entries.length) await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map((entry) => entry.target)), at);
-			if (state) return state.entries.some((item) => item.relation !== "context") || allowedFull.length > 0;
-			return allowedFull.length > 0;
-		});
-	},
-	async handback(ticketId, triggerId, reason, actor) {
-		const trimmed = reason.trim();
-		if (!trimmed) throw new Error("交回触发必须说明原因");
-		const clean = conciseReason(trimmed, trimmed, 200);
-		return transact(async (m) => {
-			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
-			if (!ticket || !trigger) throw new Error("工单或触发不存在");
-			if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
-			if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
-			const mails = (await m.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
-			if (await m.route.relationOf(trigger.id, ticketId) === "context") throw new Error("仅上下文订阅不能接手或交回触发");
-			let state = await m.route.find(trigger.id);
-			if (!state) {
-				if (!mails.length) throw new Error("该触发未投递给此工单");
-				state = await m.route.ensureFanout(trigger.id, [{
-					ticketId,
-					role: "follow"
-				}], (/* @__PURE__ */ new Date()).toISOString());
-			}
-			if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
-			const now = (/* @__PURE__ */ new Date()).toISOString();
-			if (await m.route.handbackOf(trigger.id, ticketId)) return {
-				handedBack: false,
-				alreadyHandedBack: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			if (mails.some((mail) => mail.releasedAt)) return {
-				handedBack: false,
-				alreadyReleased: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			if (!(await m.route.recordHandback(trigger.id, ticketId, clean, now)).added) return {
-				handedBack: false,
-				alreadyHandedBack: true,
-				queued: false,
-				owners: await ownersWithin(m, trigger)
-			};
-			await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "handback",
-				outcome: "handed_back",
-				reason: clean,
-				at: now,
-				ticketId
-			});
-			for (const mail of mails) if (mail.status === "pending") await m.inbox.markDone(mail.id, now);
-			if (actor?.role === "worker") await m.inbox.enqueue({
-				id: `supermesh:handback:${trigger.id}:${ticketId}`,
-				type: "manager",
-				projectId: ticket.projectId,
-				origin: "worker",
-				kind: "notice",
-				ticketId,
-				threadId: trigger.threadId,
-				triggerId: trigger.id,
-				title: "触发已交回",
-				message: `${ticketId} 已交回触发 ${trigger.id}：${clean}。这条通知只做收尾，不需要据此派工或回复。`
-			});
-			const owners = await ownersWithin(m, trigger);
-			if (owners.length) {
-				await m.disposition.append({
-					triggerId: trigger.id,
-					stage: "reassess",
-					outcome: "waiting",
-					reason: `仍有其他工单在处理：${owners.join("、")}，暂不重新评估`,
-					at: now
-				});
-				return {
-					handedBack: true,
-					queued: false,
-					owners
-				};
-			}
-			const queued = await queueReassessmentWithin(m, trigger, now);
-			if (queued) await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "reassess",
-				outcome: "queued",
-				reason: "相关工单已全部交回，已交主编排重新评估",
-				at: now
-			});
-			return {
-				handedBack: true,
-				queued,
-				owners: []
-			};
-		});
-	},
-	async attach(ticketId, triggerId, note) {
-		return transact(async (m) => {
-			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
-			if (!ticket || !trigger) throw new Error("工单或触发不存在");
-			if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
-			const now = (/* @__PURE__ */ new Date()).toISOString();
-			const currentRelation = await m.links.findRelation(ticket.id, trigger.threadId);
-			if (currentRelation === "context") await m.links.setRelation(ticket.id, trigger.threadId, "followed");
-			else if (!currentRelation) await m.links.link(ticket.id, trigger.threadId, now, "followed");
-			const state = await m.route.reattach(trigger.id, ticket.id, "attach", now);
-			const thread = await m.thread.findById(trigger.threadId);
-			const trimmed = note?.trim() ?? "";
-			const message = trimmed ? `${trimmed}\n\n${trigger.text}` : trigger.text;
-			const reopened = await m.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null, ticket.projectId, `${trigger.id}:inbox:${ticketTarget(ticket).key}`);
-			if (!reopened) {
-				const target = ticketTarget(ticket);
-				await m.inbox.enqueue({
-					id: `${trigger.id}:inbox:${target.key}`,
-					type: "manager",
-					origin: "channel",
-					kind: "trigger",
-					message,
-					title: thread?.title ?? null,
-					projectId: ticket.projectId,
-					ticketId: ticket.id,
-					triggerId: trigger.id,
-					threadId: trigger.threadId
-				});
-			}
-			const detail = trimmed ? conciseReason(trimmed, "", 120) : "";
-			await m.disposition.append({
-				triggerId: trigger.id,
-				stage: "attach",
-				outcome: "reattached",
-				reason: detail ? `重新挂到该工单：${detail}` : "重新挂到该工单并恢复待处理",
-				at: now,
-				ticketId: ticket.id
-			});
-			return {
-				ticketId: ticket.id,
-				triggerId: trigger.id,
-				fanout: state.fanout,
-				reopened: Boolean(reopened)
-			};
-		});
-	},
-	async claim(ticketId, triggerId) {
-		return db.triggerRoute.claim(ticketId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async claimPendingForTicket(ticketId) {
-		return db.triggerRoute.claimPendingForTicket(ticketId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async claimForReply(projectId, triggerId) {
-		return db.triggerRoute.claimForProject(projectId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
-	},
-	async reconcileClosed(at = (/* @__PURE__ */ new Date()).toISOString()) {
-		const rows = await db.selectFrom("inbox").innerJoin("ticket", "ticket.id", "inbox.ticketId").select(["inbox.ticketId", "ticket.status"]).distinct().where("inbox.kind", "=", "trigger").where("inbox.triggerId", "is not", null).where("inbox.status", "=", "pending").where("inbox.releasedAt", "is", null).where("ticket.status", "in", [...CLOSED_STATUS$1]).execute();
-		for (const row of rows) {
-			if (!row.ticketId) continue;
-			await db.transaction().execute((trx) => new TriggerRoute(trx).releaseTicket(row.ticketId, row.status, at));
-		}
-		return rows.length;
-	},
-	async followup(row, role) {
-		if (!row.triggerId) return void 0;
-		const relation = row.ticketId ? await db.triggerRoute.relationOf(row.triggerId, row.ticketId) : void 0;
-		if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) return void 0;
-		const [handback, ownerRows, route] = await Promise.all([
-			row.ticketId ? db.triggerRoute.handbackOf(row.triggerId, row.ticketId) : Promise.resolve(void 0),
-			db.triggerRoute.owners(row.triggerId),
-			db.triggerRoute.route(row.triggerId)
-		]);
-		const owners = ownerRows.map((owner) => ({
-			ticketId: owner.ticketId,
-			role: "manager",
-			read: owner.read,
-			claimed: owner.claimed
-		}));
-		const read = row.readAt !== null;
-		const claimed = row.claimedAt !== null;
-		let state;
-		if (relation === "context" && row.kind !== "trigger") state = row.releasedAt ? "released" : row.status === "done" ? "resolved" : "context";
-		else if (handback) state = "handed-back";
-		else if (row.releasedAt) state = row.type === "orchestrator" && row.releasedTo === "orchestrator" && row.status === "pending" ? "returned" : "released";
-		else if (row.claimedAt) state = "claimed";
-		else if (row.readAt) state = "read";
-		else if (row.status === "pending") state = "delivered";
-		else state = "resolved";
-		let owner = null;
-		if (owners.length === 1) owner = {
-			role: "manager",
-			ticketId: owners[0].ticketId
-		};
-		else if (owners.length === 0 && (row.type === "orchestrator" || row.releasedTo === "orchestrator" || Boolean(route?.requeuedAt))) owner = {
-			role: "orchestrator",
-			ticketId: null
-		};
-		let needsAction = false;
-		const active = row.status === "pending";
-		if (active && !row.releasedAt && !handback) {
-			if (role === "manager") needsAction = row.type === "manager" && Boolean(row.ticketId) && relation !== "context";
-			else if (role === "orchestrator" && row.type === "orchestrator") needsAction = owners.length === 0;
-		} else if (active && row.type === "orchestrator" && row.releasedAt && row.releasedTo === "orchestrator" && role === "orchestrator") needsAction = owners.length === 0;
-		return {
-			relation: relation ?? null,
-			state,
-			read,
-			claimed,
-			owners,
-			owner,
-			ownerRole: owner?.role ?? null,
-			ownerTicketId: owner?.ticketId ?? null,
-			needsAction
-		};
-	},
-	async ticketFollowups(ticketId) {
-		const rows = await db.inbox.listByTicket(ticketId);
-		const result = [];
-		for (const row of rows) {
-			if (!row.triggerId) continue;
-			const relation = await db.triggerRoute.relationOf(row.triggerId, ticketId);
-			if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) continue;
-			const followup = await triggerRouting.followup(row, "manager");
-			if (followup) result.push({
-				...row,
-				followup
-			});
-		}
-		return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.seq - left.seq);
-	},
-	async ticketFollowupsCompact(ticketId) {
-		return (await triggerRouting.ticketFollowups(ticketId)).filter((row) => row.followup.state !== "resolved").map((row) => ({
-			triggerId: row.triggerId,
-			threadId: row.threadId,
-			relation: row.followup.relation,
-			state: row.followup.state,
-			read: row.followup.read,
-			claimed: row.followup.claimed,
-			ownerRole: row.followup.ownerRole,
-			ownerTicketId: row.followup.ownerTicketId,
-			owners: row.followup.owners,
-			needsAction: row.followup.needsAction
-		}));
-	}
-});
-const OWN_MESSAGES_STATE_KEY$1 = "own_messages";
-const SEEN_INBOUND_STATE_KEY$1 = "seen_inbound";
-const PARTICIPATED_THREADS_STATE_KEY = "participated_threads";
-const ASK_MSG_PREFIX$1 = "ask_msg:";
-const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
-const OBSERVER_LAST_SKIP_PREFIX = "observer_last_skip:";
-const OBSERVER_LAST_ERROR_PREFIX = "observer_last_error:";
-const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6e3;
-function normalizeIsoTimestamp$1(value) {
-	if (!value) return now();
-	const numeric = Number(value);
-	if (Number.isFinite(numeric) && numeric > 0) {
-		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
-		return new Date(ms).toISOString();
-	}
-	const parsed = Date.parse(value);
-	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : now();
-}
-function sameCredentials$1(left, right) {
-	if (!left || !right) return left === right;
-	return left.appId === right.appId && left.appSecret === right.appSecret && (left.domain ?? "") === (right.domain ?? "");
-}
-function serializeByKey(locks, key, fn) {
-	const next = (locks.get(key) ?? Promise.resolve()).then(fn);
-	const barrier = next.then(() => void 0, () => void 0);
-	locks.set(key, barrier);
-	return next.finally(() => {
-		if (locks.get(key) === barrier) locks.delete(key);
-	});
-}
-var BoundedFifoSet$1 = class {
-	channelId;
-	stateKey;
-	capacity;
-	list = [];
-	set = /* @__PURE__ */ new Set();
-	hydrated = false;
-	hydrating = null;
-	constructor(channelId, stateKey, capacity = 256) {
-		this.channelId = channelId;
-		this.stateKey = stateKey;
-		this.capacity = capacity;
-	}
-	async hydrate() {
-		if (this.hydrated) return;
-		if (this.hydrating) return this.hydrating;
-		this.hydrating = (async () => {
-			const row = await db.sourceState.find(this.channelId, this.stateKey);
-			if (row) try {
-				const parsed = JSON.parse(row.value);
-				if (Array.isArray(parsed)) {
-					for (const entry of parsed) if (typeof entry === "string" && entry && !this.set.has(entry)) {
-						this.list.push(entry);
-						this.set.add(entry);
-					}
-					while (this.list.length > this.capacity) {
-						const oldest = this.list.shift();
-						this.set.delete(oldest);
-					}
-				}
-			} catch {}
-			this.hydrated = true;
-		})().finally(() => {
-			this.hydrating = null;
-		});
-		return this.hydrating;
-	}
-	has(id) {
-		return this.set.has(id);
-	}
-	async add(id) {
-		await this.hydrate();
-		if (!id) return false;
-		if (this.set.has(id)) return false;
-		this.list.push(id);
-		this.set.add(id);
-		while (this.list.length > this.capacity) {
-			const oldest = this.list.shift();
-			this.set.delete(oldest);
-		}
-		await db.sourceState.set(this.channelId, this.stateKey, JSON.stringify(this.list), now());
-		return true;
-	}
-};
-function defaultTitle(driverName, scope, label, body) {
-	const snippet = sanitizeChatText(body).replace(/\s+/g, " ").trim().slice(0, 40);
-	const prefix = `${driverName}${scope === "direct" ? "私聊" : "群聊"}`;
-	const cleanLabel = formatActorDisplay(label);
-	return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
-}
-function formatDirectRef(driver, chatId) {
-	return driver.facets.threading?.formatDirectRef(chatId) ?? `c2c:${chatId}`;
-}
-function formatGroupRef(driver, chatId, rootId) {
-	const threading = driver.facets.threading;
-	if (threading) return threading.formatGroupRef(chatId, threading.perMessageRoot ? rootId : void 0);
-	return `group:${chatId}`;
-}
-function parseRootId(driver, refId) {
-	const threading = driver.facets.threading;
-	if (threading) return threading.parseRef(refId).rootId;
-}
-function resolveThreadRef(driver, message) {
-	const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : "";
-	const threading = driver.facets.threading;
-	if (threading?.resolveThreadRef) {
-		const resolved = threading.resolveThreadRef(message);
-		const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : "";
-		return {
-			refId: resolved.refId,
-			title: resolvedTitle || cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
-			url: resolved.url ?? message.url
-		};
-	}
-	if (message.refId) return {
-		refId: message.refId,
-		title: cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
-		url: message.url
-	};
-	if (message.scope === "direct") return {
-		refId: formatDirectRef(driver, message.chatId),
-		title: cleanChatTitle || defaultTitle(driver.name, "direct", message.senderName || message.chatId, message.text),
-		url: message.url
-	};
-	const anchor = threading?.perMessageRoot ? message.rootId || message.messageId : void 0;
-	return {
-		refId: formatGroupRef(driver, message.chatId, anchor),
-		title: cleanChatTitle || defaultTitle(driver.name, "group", message.chatId, message.text),
-		url: message.url
-	};
-}
-function chatTriggerId(threadId, kind, messageId) {
-	return `${threadId}:${kind}:${messageId}`;
-}
-async function lookupAskMessageRef(channelId, remoteIds) {
-	for (const remoteId of remoteIds) {
-		if (!remoteId) continue;
-		const row = await db.sourceState.find(channelId, `${ASK_MSG_PREFIX$1}${remoteId}`);
-		if (!row) continue;
-		try {
-			const parsed = JSON.parse(row.value);
-			if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.askId === "string") return parsed;
-		} catch {}
-	}
-}
-async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
-	if (existingProjectId) return existingProjectId;
-	const candidate = defaultProjectId?.trim();
-	if (!candidate) return null;
-	const project = await db.project.findById(candidate);
-	return project ? project.id : null;
-}
-async function landInboundAttachments(ctx, message, signal) {
-	if (!message.attachments?.length) return {
-		imagePaths: [],
-		files: []
-	};
-	const credentials = await ctx.deps.loadCredentials();
-	const download = ctx.driver.facets.media?.download;
-	const landed = await landChatAttachments({
-		channelId: ctx.driver.id,
-		attachments: message.attachments,
-		uploadDir: ctx.deps.uploadDir,
-		downloadAttachment: download && credentials ? (attachment, sig) => download(attachment, credentials, sig) : void 0,
-		signal
-	});
-	return {
-		imagePaths: landed.images.map((item) => item.localPath),
-		files: landed.files,
-		...landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}
-	};
-}
-function formatInboundAttachmentLines(landed) {
-	return [
-		formatLandedImageLines(landed.imagePaths),
-		formatFailedImageLines(landed.imageErrors),
-		formatAttachmentLines(landed.files)
-	].filter(Boolean).join("\n");
-}
-async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, newInboxId, doneAt) {
-	const pending = await db.inbox.listPending(ctx.targetRole);
-	for (const prior of pending) {
-		if (prior.id === newInboxId || prior.kind !== "trigger" || prior.readAt !== null) continue;
-		const sameThread = prior.threadId === threadId;
-		const sameGroupChat = !sameThread && Boolean(chatId && prior.threadId?.startsWith(`${ctx.driver.id}:`)) && (() => {
-			const extracted = extractChatScopeAndId(ctx.driver.id, prior.threadId);
-			return extracted.scope === "group" && extracted.chatId === chatId;
-		})();
-		if (!sameThread && !sameGroupChat) continue;
-		const priorTrigger = prior.triggerId ? await db.trigger.findById(prior.triggerId) : void 0;
-		if (priorTrigger && priorTrigger.channelId === ctx.driver.id && priorTrigger.mentioned === 0 && priorTrigger.ref === "passive_batch") await db.inbox.markDone(prior.id, doneAt);
-	}
-}
-async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
-	if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
-		await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
-		return;
-	}
-	await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? "群聊旁听聚合，进入评估" : mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入"), now());
-	if (!isPassiveBatch && await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, body)) {
-		await ctx.wakeMailboxes();
-		return;
-	}
-	const mainAgentId = thread.mainAgentId ?? await ctx.resolveMainAgentId();
-	const inboxId = `${triggerId}:inbox:${ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole}`;
-	if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(ctx, thread.id, chatId ?? "", inboxId, createdAt);
-	await triggerRouting.deliver(triggerId, [{
-		target: {
-			key: ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole,
-			type: ctx.targetRole,
-			...mainAgentId ? { mainAgentId } : {},
-			projectId: thread.projectId,
-			ticketId: null
-		},
-		inboxId,
-		origin: "channel",
-		kind: "trigger",
-		message: body,
-		title: thread.title,
-		threadId: thread.id,
-		reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
-	}], "进入评估：主编排", now());
-	await ctx.wakeMailboxes();
-}
-// src/channel/_shared/admission.ts
-/**
-* 准入只回答「这条消息能不能进流程」，强度回答「它算不算开工请求」。
-* 订阅话题上的消息按官方语义绕过准入：不查 @、不查发送者、不受 inferred 档位影响，只排除我们自己发的那条。
-* 没 @ bot 的消息最多是 inferred 候选，只有管理员点名或已订阅话题上的跟进才是 explicit。
-* 自己新开的 issue 是 self：只说明这是自己在别的仓库开的活，不表示有人批准过。
-*/
-function channelTriggerStrength(input) {
-	const outcome = evaluate(input);
-	return "strength" in outcome ? outcome.strength : null;
-}
-/** 被准入拒绝的原因码，用于把「消息被静默丢弃」变成可诊断的痕迹。 */
-function channelTriggerRejection(input) {
-	const outcome = evaluate(input);
-	return "reason" in outcome ? outcome.reason : null;
-}
-function evaluate(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
-	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
-	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
-	if (!input.human) return { reason: "bot_actor" };
-	if (input.historical) return { reason: "historical" };
-	if (!input.admin) return { reason: "not_administrator" };
-	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
-	if (input.mentioned) return { strength: "explicit" };
-	return input.kind === "open" && input.inferred !== "off" ? { strength: "inferred" } : { reason: "not_mentioned" };
-}
-/** 已投递的触发按当前事实判强度，供收件箱与建票闸使用；机器人不授予开工权限，只有自己新开的 issue 例外（self）。 */
-function triggerStrengthOf(input) {
-	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? "self" : "inferred";
-	return input.human && input.admin && (input.mentioned || input.subscribed) ? "explicit" : "inferred";
-}
-/**
-* 建票闸挑触发：先按发生时间，同一时刻优先真正点名的那条。
-* issue 正文和它的评论可能落在同一秒，不点名的那条不是开工请求。
-*/
-function latestTrigger(rows) {
-	const human = rows.filter((row) => row.human === 1);
-	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
-}
-/**
-* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
-* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
-* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
-*/
-function ticketAllowed(strength, inferred, authorized = false) {
-	if (authorized) return true;
-	return strength !== "inferred" || inferred === "auto";
-}
-/**
-* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
-* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
-*/
-function ticketAuthorizationRequired(strength, inferred) {
-	return strength !== void 0 && !ticketAllowed(strength, inferred);
-}
-/**
-* 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
-* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
-*/
-function addressedToBot(input) {
-	return input.mentioned || input.subscribed && !input.mentionedOthers;
-}
-// src/channel/_shared/repository-answers.ts
-function repositoryQuestion(message, login) {
-	return `${message}\n\n请在本话题评论开头 @${login} 直接回答。${questionReplyHint}`;
-}
-function repositoryReplies(body, login) {
-	const direct = new RegExp(`^ {0,3}@${escapeRegex$1(login)}(?=[\\s:：,，]|$)[\\s:：,，]*`, "i").exec(body);
-	const content = direct ? body.slice(direct[0].length).trim() : body;
-	const replies = [];
-	for (const line of answerLines(content)) {
-		if (!/^answer(?:[ \t:：]|$)/i.test(line)) continue;
-		const rest = line.slice(6).trim();
-		const explicit = /^(?:\[([\w:-]+)\]|([\w-]+))\s*[:：]/u.exec(rest);
-		if (explicit) {
-			replies.push({
-				id: explicit[1] ?? explicit[2],
-				text: rest.slice(explicit[0].length).trim()
-			});
-			continue;
-		}
-		if (!rest.startsWith("[")) replies.push({ text: rest.replace(/^[:：]/, "").trim() });
-	}
-	if (!replies.length && direct && content && !/^answer(?:[ \t:：]|$)|^(?:>|```|~~~)/i.test(content)) replies.push({ text: content });
-	return replies.filter((reply) => reply.text);
-}
-function repositoryAnswers(replies, pending) {
-	const answers = /* @__PURE__ */ new Map();
-	const conflicts = /* @__PURE__ */ new Set();
-	for (const reply of replies) {
-		const resolved = reply.id ? {
-			ask: pending.find((ask) => ask.id === reply.id),
-			answer: reply.text
-		} : resolveQuestionReply(reply.text, pending);
-		if (!resolved?.ask) continue;
-		const id = resolved.ask.id;
-		if (answers.has(id) && answers.get(id) !== resolved.answer) conflicts.add(id);
-		answers.set(id, resolved.answer);
-	}
-	for (const id of conflicts) answers.delete(id);
-	return answers;
-}
-const POLL_INTERVAL_MAX = 3600;
-function clampInterval(seconds) {
-	if (!Number.isFinite(seconds)) return 60;
-	return Math.min(POLL_INTERVAL_MAX, Math.max(60, Math.trunc(seconds)));
-}
-/** 服务端只要求「不早于这个间隔」轮询：比配置短的忽略，长的照办。 */
-function pollInterval(configured, requested) {
-	return Math.max(clampInterval(configured), clampInterval(requested ?? 60));
-}
-/** 距离上次采集是否已到点。last 是上次采集开始的毫秒时间戳，0 表示还没采过。 */
-function pollDue(last, intervalSeconds, now = Date.now()) {
-	return now - last >= intervalSeconds * 1e3;
-}
-// src/channel/git/binding.ts
-function createGitBinding(provider, channel) {
-	const answerer = {
-		channel: provider.id,
-		admin: (row) => provider.admin(row),
-		scope: async (thread) => provider.source(provider.parse(thread.url, await channel.site()))
-	};
-	const ingestor = {
-		channel: provider.id,
-		bots: async () => (await db.channelAccount.findByChannel(provider.id)).filter((account) => account.role === "bot"),
-		actor: (row) => provider.actor(row),
-		human: (row, bots) => provider.human(row, bots),
-		body: (row) => provider.body(row),
-		url: (row, sourceKind, thread) => provider.ingestUrl(row, sourceKind, thread),
-		ref: (row) => provider.ref(row),
-		at: (row, kind) => provider.at(row, kind),
-		createdAt: (row) => provider.createdAt(row),
-		mentioned: (body, bots) => provider.mentioned(body, bots),
-		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
-		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
-	};
-	return {
-		delivery: {
-			channel: provider.id,
-			detail: provider.detailErrors,
-			parse: async (value) => provider.parse(value, await channel.site()),
-			scope: (target) => provider.source(target),
-			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
-			probe: (projectId, signal) => channel.probe(projectId, signal),
-			comments: async (target, signal) => (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
-			authorId: (row) => provider.authorId(row),
-			body: (row) => provider.deliveryBody(row),
-			post: async (target, body, signal) => record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body })),
-			commentUrl: (row, target) => provider.commentUrl(row, target),
-			skipReasons: provider.skipReasons
-		},
-		collector: {
-			channel: provider.id,
-			detail: provider.detailErrors,
-			status: true,
-			scopes: (project) => channel.scopesOf(project),
-			project: (projectId) => channel.project(projectId),
-			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
-			collect: (context, signal) => channel.collectProject(context, signal),
-			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
-			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
-		},
-		ingestor,
-		answerer
-	};
-}
 // src/channel/_shared/question.ts
 const questionParameters = {
 	question: {
@@ -12061,6 +11108,6645 @@ async function relayChatAskToReception(input) {
 		mainAgentId
 	};
 }
+const POLL_INTERVAL_MAX = 3600;
+function clampInterval(seconds) {
+	if (!Number.isFinite(seconds)) return 60;
+	return Math.min(POLL_INTERVAL_MAX, Math.max(60, Math.trunc(seconds)));
+}
+/** 服务端只要求「不早于这个间隔」轮询：比配置短的忽略，长的照办。 */
+function pollInterval(configured, requested) {
+	return Math.max(clampInterval(configured), clampInterval(requested ?? 60));
+}
+/** 距离上次采集是否已到点。last 是上次采集开始的毫秒时间戳，0 表示还没采过。 */
+function pollDue(last, intervalSeconds, now = Date.now()) {
+	return now - last >= intervalSeconds * 1e3;
+}
+// src/channel/git/binding.ts
+function createGitBinding(provider, channel) {
+	const answerer = {
+		channel: provider.id,
+		admin: (row) => provider.admin(row),
+		scope: async (thread) => provider.source(provider.parse(thread.url, await channel.site()))
+	};
+	const ingestor = {
+		channel: provider.id,
+		bots: async () => (await db.channelAccount.findByChannel(provider.id)).filter((account) => account.role === "bot"),
+		actor: (row) => provider.actor(row),
+		human: (row, bots) => provider.human(row, bots),
+		body: (row) => provider.body(row),
+		url: (row, sourceKind, thread) => provider.ingestUrl(row, sourceKind, thread),
+		ref: (row) => provider.ref(row),
+		at: (row, kind) => provider.at(row, kind),
+		createdAt: (row) => provider.createdAt(row),
+		mentioned: (body, bots) => provider.mentioned(body, bots),
+		mentionedOthers: (body, bots) => provider.mentionedOthers(body, bots),
+		...provider.onSubscribedTicket ? { onSubscribedTicket: (ticket) => provider.onSubscribedTicket(ticket) } : {}
+	};
+	return {
+		delivery: {
+			channel: provider.id,
+			detail: provider.detailErrors,
+			parse: async (value) => provider.parse(value, await channel.site()),
+			scope: (target) => provider.source(target),
+			projectFor: (target, ticketProjectId) => channel.projectForRepository(provider.source(target), target.site, ticketProjectId),
+			probe: (projectId, signal) => channel.probe(projectId, signal),
+			comments: async (target, signal) => provider.deliveryComments ? provider.deliveryComments(channel, target, signal) : (await channel.pages(target.site, provider.commentsPath(target), signal)).rows,
+			authorId: (row) => provider.authorId(row),
+			body: (row) => provider.deliveryBody(row),
+			post: async (target, body, signal, reply) => {
+				if (reply && provider.postReply) return record$2(await provider.postReply(channel, target, body, reply, signal));
+				return record$2(await channel.request(target.site, provider.commentsPath(target).split("?")[0], signal, "POST", { body }));
+			},
+			commentUrl: (row, target) => provider.commentUrl(row, target),
+			skipReasons: provider.skipReasons
+		},
+		collector: {
+			channel: provider.id,
+			detail: provider.detailErrors,
+			status: true,
+			scopes: (project) => channel.scopesOf(project),
+			project: (projectId) => channel.project(projectId),
+			probe: (projectId, scope, signal) => channel.probeRepository(projectId, scope, signal),
+			collect: (context, signal) => channel.collectProject(context, signal),
+			collectBranch: (projectId, branch, signal) => provider.collectBranchCi(channel, projectId, branch, signal),
+			onFailure: (project, reason) => console.error(`[${provider.id}:collect] ${project.name} (${project.id}) -> ${reason}`)
+		},
+		ingestor,
+		answerer
+	};
+}
+// src/channel/_shared/admission.ts
+/**
+* 准入只回答「这条消息能不能进流程」，强度回答「它算不算开工请求」。
+* 订阅话题上的消息按官方语义绕过准入：不查 @、不查发送者、不受 inferred 档位影响，只排除我们自己发的那条。
+* 没 @ bot 的消息最多是 inferred 候选，只有管理员点名或已订阅话题上的跟进才是 explicit。
+* 自己新开的 issue 是 self：只说明这是自己在别的仓库开的活，不表示有人批准过。
+*/
+function channelTriggerStrength(input) {
+	const outcome = evaluate(input);
+	return "strength" in outcome ? outcome.strength : null;
+}
+/** 被准入拒绝的原因码，用于把「消息被静默丢弃」变成可诊断的痕迹。 */
+function channelTriggerRejection(input) {
+	const outcome = evaluate(input);
+	return "reason" in outcome ? outcome.reason : null;
+}
+function evaluate(input) {
+	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? { strength: "self" } : { reason: "self_actor" };
+	if (input.kind === "comment" && input.human && input.mentionedOthers && !input.mentioned) return { reason: "addressed_elsewhere" };
+	if (input.subscribed) return { strength: input.human && input.admin ? "explicit" : "inferred" };
+	if (!input.human) return { reason: "bot_actor" };
+	if (input.historical) return { reason: "historical" };
+	if (!input.admin) return { reason: "not_administrator" };
+	if (input.ignored && !input.mentioned) return { reason: "ignored_thread" };
+	if (input.mentioned) return { strength: "explicit" };
+	return input.kind === "open" && input.inferred !== "off" ? { strength: "inferred" } : { reason: "not_mentioned" };
+}
+/** 已投递的触发按当前事实判强度，供收件箱与建票闸使用；机器人不授予开工权限，只有自己新开的 issue 例外（self）。 */
+function triggerStrengthOf(input) {
+	if (input.self) return input.kind === "open" && input.issue && !input.subscribed ? "self" : "inferred";
+	return input.human && input.admin && (input.mentioned || input.subscribed) ? "explicit" : "inferred";
+}
+/**
+* 建票闸挑触发：先按发生时间，同一时刻优先真正点名的那条。
+* issue 正文和它的评论可能落在同一秒，不点名的那条不是开工请求。
+*/
+function latestTrigger(rows) {
+	const human = rows.filter((row) => row.human === 1);
+	return [...human.length ? human : rows].sort((left, right) => right.at.localeCompare(left.at) || right.mentioned - left.mentioned || right.id.localeCompare(left.id))[0];
+}
+/**
+* 建票闸：没有触发来源（人工建票）放行，inferred 候选只有 auto 模式才允许开票；
+* self 是自己开的活，不等于 explicit，也不受 inferred 档位限制。
+* authorized 表示调用方带来了经数据校验的管理员开工指令，按 explicit 处理。
+*/
+function ticketAllowed(strength, inferred, authorized = false) {
+	if (authorized) return true;
+	return strength !== "inferred" || inferred === "auto";
+}
+/**
+* authorizedBy 只在「当前闸门本来会拒绝」时才需要校验：
+* explicit、self、inferred=auto 与无触发本来就放行，多传的名字直接忽略，不能让建票失败。
+*/
+function ticketAuthorizationRequired(strength, inferred) {
+	return strength !== void 0 && !ticketAllowed(strength, inferred);
+}
+/**
+* 进流程不等于被点名。没 @ bot 的消息只是时间线记录：可以分诊，但不建票、不派工、也不在渠道上发言。
+* 只有明确 @、或者这条话题已经被票订阅（人在跟进已有任务）且没有只 @ 其他人，才算在跟 bot 说话。
+*/
+function addressedToBot(input) {
+	return input.mentioned || input.subscribed && !input.mentionedOthers;
+}
+// src/channel/_shared/repository-answers.ts
+function repositoryQuestion(message, login) {
+	return `${message}\n\n请在本话题评论开头 @${login} 直接回答。${questionReplyHint}`;
+}
+function repositoryReplies(body, login) {
+	const direct = new RegExp(`^ {0,3}@${escapeRegex$1(login)}(?=[\\s:：,，]|$)[\\s:：,，]*`, "i").exec(body);
+	const content = direct ? body.slice(direct[0].length).trim() : body;
+	const replies = [];
+	for (const line of answerLines(content)) {
+		if (!/^answer(?:[ \t:：]|$)/i.test(line)) continue;
+		const rest = line.slice(6).trim();
+		const explicit = /^(?:\[([\w:-]+)\]|([\w-]+))\s*[:：]/u.exec(rest);
+		if (explicit) {
+			replies.push({
+				id: explicit[1] ?? explicit[2],
+				text: rest.slice(explicit[0].length).trim()
+			});
+			continue;
+		}
+		if (!rest.startsWith("[")) replies.push({ text: rest.replace(/^[:：]/, "").trim() });
+	}
+	if (!replies.length && direct && content && !/^answer(?:[ \t:：]|$)|^(?:>|```|~~~)/i.test(content)) replies.push({ text: content });
+	return replies.filter((reply) => reply.text);
+}
+function repositoryAnswers(replies, pending) {
+	const answers = /* @__PURE__ */ new Map();
+	const conflicts = /* @__PURE__ */ new Set();
+	for (const reply of replies) {
+		const resolved = reply.id ? {
+			ask: pending.find((ask) => ask.id === reply.id),
+			answer: reply.text
+		} : resolveQuestionReply(reply.text, pending);
+		if (!resolved?.ask) continue;
+		const id = resolved.ask.id;
+		if (answers.has(id) && answers.get(id) !== resolved.answer) conflicts.add(id);
+		answers.set(id, resolved.answer);
+	}
+	for (const id of conflicts) answers.delete(id);
+	return answers;
+}
+// src/service/model-catalog.ts
+const modelCatalog = defineService({ async list() {
+	const ctx = getServerContext(server);
+	const llm = ctx.get("llm");
+	const defaultModel = ctx.get("agentDefaultModel");
+	if (!llm || !defaultModel) throw new Error("llm_unavailable");
+	const entries = await Promise.all(llm.listProviders().map(async (provider) => {
+		try {
+			const models = await llm.listModels(provider.id);
+			return { group: {
+				id: provider.id,
+				name: provider.name,
+				models: await Promise.all(models.map(async (model) => {
+					const resolved = await llm.resolveModelInfo(provider.id, model.id);
+					const reasoning = resolved.reasoning === void 0 ? void 0 : {
+						efforts: resolved.reasoning.efforts.map((effort) => ({
+							id: effort.id,
+							name: effort.name,
+							...effort.description === void 0 ? {} : { description: effort.description }
+						})),
+						...resolved.reasoning.defaultEffort === void 0 ? {} : { defaultEffort: resolved.reasoning.defaultEffort }
+					};
+					return {
+						id: model.id,
+						name: model.name,
+						...model.description === void 0 ? {} : { description: model.description },
+						...reasoning === void 0 ? {} : { reasoning },
+						...model.badge === void 0 ? {} : { badge: model.badge }
+					};
+				}))
+			} };
+		} catch (error) {
+			return { failure: {
+				id: provider.id,
+				name: provider.name,
+				message: error instanceof Error ? error.message : String(error)
+			} };
+		}
+	}));
+	const groups = entries.flatMap((entry) => "group" in entry ? entry.group.models.length > 0 ? [entry.group] : [] : []);
+	return {
+		default: { ...defaultModel.currentSelection() },
+		routableProviders: groups.map((group) => group.id),
+		groups,
+		failures: entries.flatMap((entry) => "failure" in entry ? [entry.failure] : [])
+	};
+} });
+// src/service/memory.types.ts
+const DEFAULT_MEMORY_LIMITS = {
+	maxEntries: 40,
+	maxEntryChars: 500,
+	maxTotalChars: 8e3
+};
+const MEMORY_LIMIT_BOUNDS = {
+	maxEntries: [5, 200],
+	maxEntryChars: [50, 1e3],
+	maxTotalChars: [1e3, 32e3]
+};
+// src/storage/index.ts
+const RETRYABLE_WRITE_CODES = /* @__PURE__ */ new Set([
+	"EACCES",
+	"EBUSY",
+	"EPERM"
+]);
+async function retryWindowsWrite(operation) {
+	let attempt = 0;
+	for (;;) try {
+		return await operation();
+	} catch (error) {
+		const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+		if (process.platform !== "win32" || !RETRYABLE_WRITE_CODES.has(code) || attempt >= 5) throw error;
+		await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
+		attempt += 1;
+	}
+}
+const driver = fs({
+	atomic: true,
+	base: DSH_PLUGIN_HOME
+});
+if (driver.setItem) {
+	const setItem = driver.setItem.bind(driver);
+	driver.setItem = (key, value, options) => retryWindowsWrite(() => Promise.resolve(setItem(key, value, options)));
+}
+const storage = createStorage({ driver });
+// src/service/setting.ts
+const DEFAULT_OFF_EFFORT_MODEL = {
+	provider: "",
+	model: "",
+	reasoningEffort: "off"
+};
+const defaults = {
+	defaultModel: null,
+	models: {
+		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
+		orchestrator: null,
+		manager: null,
+		worker: null,
+		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
+	},
+	memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
+	workerPreset: null,
+	publicBaseUrl: null,
+	administrators: [],
+	inferred: "observe",
+	maxWorkers: 10,
+	humanReservedSlots: 1,
+	backgroundLimitMinutes: 30,
+	autoMerge: false,
+	autoMergeMaxLines: 200,
+	autoArchiveWorkers: false,
+	inboxPush: true,
+	uiVideoDemo: false,
+	deliveryMaxAttempts: 3,
+	deliveryRetryCeilingSeconds: 60,
+	collectIntervalSeconds: 60,
+	updatedAt: ""
+};
+const limits = {
+	maxWorkers: [1, 16],
+	humanReservedSlots: [0, 16],
+	backgroundLimitMinutes: [1, 1440],
+	autoMergeMaxLines: [1, 1e4],
+	deliveryMaxAttempts: [1, 20],
+	deliveryRetryCeilingSeconds: [2, 3600],
+	collectIntervalSeconds: [60, 3600]
+};
+const roles$1 = Object.keys(defaults.models);
+const storedRoles = [
+	...roles$1,
+	"main",
+	"project",
+	"supervisor"
+];
+let writing$3 = Promise.resolve();
+let cachedPublicBaseUrl = null;
+const setting = defineService({
+	publicBaseUrl() {
+		return cachedPublicBaseUrl;
+	},
+	resolveUiVideoDemo(projectRow, current) {
+		if (projectRow?.uiVideoDemo === null || projectRow?.uiVideoDemo === void 0) return current.uiVideoDemo;
+		return Boolean(projectRow.uiVideoDemo);
+	},
+	async load() {
+		const value = await storage.getItem("setting.json");
+		if (value === null) {
+			cachedPublicBaseUrl = null;
+			return {
+				...defaults,
+				administrators: [],
+				defaultModel: null,
+				models: cloneDefaultModels(),
+				memoryLimits: { ...DEFAULT_MEMORY_LIMITS }
+			};
+		}
+		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_stored_settings");
+		const { updatedAt, ...patch } = value;
+		if (updatedAt !== void 0 && typeof updatedAt !== "string" || !valid(patch, true)) throw new Error("invalid_stored_settings");
+		const publicBaseUrl = normalizePublicBaseUrl(patch.publicBaseUrl);
+		cachedPublicBaseUrl = publicBaseUrl;
+		return {
+			...defaults,
+			...patch,
+			defaultModel: normalizeDefaultModel(patch.defaultModel),
+			workerPreset: normalizeWorkerPreset(patch.workerPreset),
+			publicBaseUrl,
+			administrators: normalizeAdministrators(patch.administrators ?? []),
+			models: normalizeModels(patch.models),
+			memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
+			...updatedAt === void 0 ? {} : { updatedAt }
+		};
+	},
+	save(patch) {
+		if (!valid(patch)) return Promise.reject(/* @__PURE__ */ new TypeError("invalid_config"));
+		const { memoryLimits: rawMemoryLimits, models: rawModels, defaultModel: rawDefaultModel, workerPreset: rawWorkerPreset, publicBaseUrl: rawPublicBaseUrl, administrators: rawAdmins, ...rest } = patch;
+		const snapshotDefaultModel = rawDefaultModel === void 0 ? void 0 : normalizeDefaultModel(rawDefaultModel);
+		const snapshotWorkerPreset = rawWorkerPreset === void 0 ? void 0 : normalizeWorkerPreset(rawWorkerPreset);
+		const snapshotPublicBaseUrl = rawPublicBaseUrl === void 0 ? void 0 : normalizePublicBaseUrl(rawPublicBaseUrl);
+		const snapshotAdmins = rawAdmins === void 0 ? void 0 : normalizeAdministrators(rawAdmins);
+		const snapshotModels = rawModels === void 0 ? void 0 : { ...rawModels };
+		const snapshotMemoryLimits = rawMemoryLimits === void 0 ? void 0 : { ...rawMemoryLimits };
+		const operation = writing$3.then(async () => {
+			const current = await setting.load();
+			const next = {
+				...current,
+				...rest,
+				defaultModel: snapshotDefaultModel === void 0 ? current.defaultModel : snapshotDefaultModel,
+				workerPreset: snapshotWorkerPreset === void 0 ? current.workerPreset : snapshotWorkerPreset,
+				publicBaseUrl: snapshotPublicBaseUrl === void 0 ? current.publicBaseUrl : snapshotPublicBaseUrl,
+				administrators: snapshotAdmins === void 0 ? current.administrators : snapshotAdmins,
+				models: snapshotModels === void 0 ? current.models : normalizeModels(snapshotModels, current.models),
+				memoryLimits: snapshotMemoryLimits === void 0 ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
+				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+			};
+			await storage.setItem("setting.json", next);
+			cachedPublicBaseUrl = next.publicBaseUrl;
+			return next;
+		});
+		writing$3 = operation.then(() => void 0, () => void 0);
+		return operation;
+	}
+});
+function valid(value, allowEmpty = false) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const entries = Object.entries(value);
+	if (!allowEmpty && entries.length === 0) return false;
+	return entries.every(([key, entry]) => {
+		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
+		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush" || key === "uiVideoDemo") return typeof entry === "boolean";
+		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
+		if (key === "defaultModel") return validDefaultModel(entry);
+		if (key === "models") return validModels(entry, allowEmpty);
+		if (key === "memoryLimits") return validMemoryLimits(entry);
+		if (key === "workerPreset") return entry === null || typeof entry === "string" && entry.trim().length > 0;
+		if (key === "publicBaseUrl") return validPublicBaseUrl(entry);
+		if (!Object.hasOwn(limits, key)) return false;
+		const [min, max] = limits[key];
+		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
+	});
+}
+function validModels(value, allowLegacy = false) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const entries = Object.entries(value);
+	const accepted = allowLegacy ? storedRoles : roles$1;
+	return (allowLegacy || entries.length > 0) && entries.every(([role, model]) => accepted.includes(role) && validModel(model));
+}
+function validDefaultModel(value) {
+	if (value === null) return true;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { provider, model, reasoningEffort } = value;
+	return Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort") && typeof provider === "string" && provider.trim().length > 0 && typeof model === "string" && model.trim().length > 0 && (reasoningEffort === void 0 || typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0);
+}
+function validModel(value) {
+	if (value === null) return true;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { provider, model, reasoningEffort } = value;
+	if (!Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort")) return false;
+	if (typeof provider !== "string" || typeof model !== "string") return false;
+	const hasProvider = provider.trim().length > 0;
+	const hasModel = model.trim().length > 0;
+	const hasEffort = typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0;
+	if (reasoningEffort !== void 0 && !hasEffort) return false;
+	if (hasProvider && hasModel) return true;
+	return !hasProvider && !hasModel && hasEffort;
+}
+function validMemoryLimits(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const entries = Object.entries(value);
+	if (entries.length === 0) return false;
+	return entries.every(([key, entry]) => {
+		if (!Object.hasOwn(MEMORY_LIMIT_BOUNDS, key)) return false;
+		const [min, max] = MEMORY_LIMIT_BOUNDS[key];
+		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
+	});
+}
+function cloneDefaultModels() {
+	return {
+		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
+		orchestrator: null,
+		manager: null,
+		worker: null,
+		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
+	};
+}
+function normalizeDefaultModel(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const { provider, model, reasoningEffort } = value;
+	const p = provider?.trim() ?? "";
+	const m = model?.trim() ?? "";
+	if (!p || !m) return null;
+	const effort = reasoningEffort?.trim();
+	return {
+		provider: p,
+		model: m,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+}
+function normalizeRoleModelEntry(model) {
+	if (!model) return null;
+	const provider = model.provider?.trim() ?? "";
+	const name = model.model?.trim() ?? "";
+	const effort = model.reasoningEffort?.trim();
+	if (provider && name) return {
+		provider,
+		model: name,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+	if (!provider && !name && effort) return {
+		provider: "",
+		model: "",
+		reasoningEffort: effort
+	};
+	return null;
+}
+function normalizeModels(value, base) {
+	const source = value ?? {};
+	const fallback = base ?? cloneDefaultModels();
+	const resolvedSource = {
+		...source,
+		...source.orchestrator === void 0 && source.main !== void 0 ? { orchestrator: source.main } : {},
+		...source.manager === void 0 && source.project !== void 0 ? { manager: source.project } : {}
+	};
+	return Object.fromEntries(roles$1.map((role) => {
+		return [role, normalizeRoleModelEntry(Object.hasOwn(resolvedSource, role) ? resolvedSource[role] : fallback[role])];
+	}));
+}
+function normalizeMemoryLimits(value, base) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return { ...base };
+	const obj = value;
+	const clamp = (raw, fallback, [min, max]) => {
+		if (typeof raw !== "number" || !Number.isInteger(raw)) return fallback;
+		return Math.max(min, Math.min(max, raw));
+	};
+	return {
+		maxEntries: clamp(obj.maxEntries, base.maxEntries, MEMORY_LIMIT_BOUNDS.maxEntries),
+		maxEntryChars: clamp(obj.maxEntryChars, base.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
+		maxTotalChars: clamp(obj.maxTotalChars, base.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars)
+	};
+}
+function validPublicBaseUrl(value) {
+	if (value === null) return true;
+	if (typeof value !== "string") return false;
+	const trimmed = value.trim();
+	if (!trimmed) return true;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "http:" || parsed.protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+function normalizePublicBaseUrl(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim().replace(/\/+$/, "");
+	return trimmed.length > 0 ? trimmed : null;
+}
+function normalizeWorkerPreset(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+function normalizeAdministrators(names) {
+	const unique = /* @__PURE__ */ new Map();
+	for (const entry of names) {
+		const name = entry.trim();
+		if (!unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
+	}
+	return [...unique.values()];
+}
+// src/storage/orchestrator.ts
+let access = Promise.resolve();
+/** 主编排会话 ID 只有一个键：并发的原子写入在 Windows 上会互相撞 rename，串行化它的读写。 */
+function orchestratorId(operation) {
+	const result = access.then(operation, operation);
+	access = result.then(() => void 0, () => void 0);
+	return result;
+}
+// src/service/role-model.ts
+const OFF_EFFORT_IDS = /* @__PURE__ */ new Set([
+	"off",
+	"none",
+	"disabled",
+	"minimal",
+	"0"
+]);
+const ALL_ROLES = [
+	"reception",
+	"orchestrator",
+	"manager",
+	"worker",
+	"observer"
+];
+function isEffortOnlyRoleModel(value) {
+	return Boolean(value && !value.provider.trim() && !value.model.trim() && value.reasoningEffort?.trim());
+}
+function findCatalogModel(catalog, provider, modelId) {
+	if (!catalog) return void 0;
+	return catalog.groups.find((group) => group.id === provider)?.models.find((item) => item.id === modelId);
+}
+function resolveEffortForCatalogModel(modelInfo, desiredEffort) {
+	const effort = desiredEffort?.trim();
+	if (!effort) return void 0;
+	const efforts = modelInfo?.reasoning?.efforts;
+	if (!efforts || efforts.length === 0) return modelInfo ? void 0 : OFF_EFFORT_IDS.has(effort.toLowerCase()) ? effort : effort;
+	const lower = effort.toLowerCase();
+	const exact = efforts.find((item) => item.id.toLowerCase() === lower);
+	if (exact) return exact.id;
+	if (OFF_EFFORT_IDS.has(lower)) return efforts.find((item) => OFF_EFFORT_IDS.has(item.id.toLowerCase()))?.id ?? efforts[0]?.id;
+	if (lower === "max") return efforts.at(-1)?.id;
+}
+function findAutoDeepseekFlash(catalog) {
+	if (!catalog?.groups?.length) return null;
+	const matches = [];
+	for (const group of catalog.groups) for (const model of group.models) {
+		const idLower = model.id.toLowerCase();
+		const nameLower = model.name.toLowerCase();
+		const exactId = idLower === "deepseek-flash" || idLower.endsWith("/deepseek-flash");
+		const looseMatch = !exactId && (idLower.includes("deepseek-flash") || nameLower.includes("deepseek-flash"));
+		if (!exactId && !looseMatch) continue;
+		const providerBonus = group.id.toLowerCase().includes("deepseek") ? 2 : 0;
+		const score = (exactId ? 10 : 5) + providerBonus;
+		matches.push({
+			provider: group.id,
+			model,
+			score
+		});
+	}
+	if (matches.length === 0) return null;
+	matches.sort((a, b) => b.score - a.score);
+	const best = matches[0];
+	const effort = resolveEffortForCatalogModel(best.model, "max");
+	return {
+		provider: best.provider,
+		model: best.model.id,
+		...effort ? { reasoningEffort: effort } : {}
+	};
+}
+function resolveDefaultModel(configuredDefault, catalog) {
+	if (configuredDefault?.provider && configuredDefault.model) {
+		const info = findCatalogModel(catalog, configuredDefault.provider, configuredDefault.model);
+		const effort = configuredDefault.reasoningEffort ? info ? resolveEffortForCatalogModel(info, configuredDefault.reasoningEffort) : configuredDefault.reasoningEffort : void 0;
+		return {
+			model: {
+				provider: configuredDefault.provider,
+				model: configuredDefault.model,
+				...effort ? { reasoningEffort: effort } : {}
+			},
+			source: "configured"
+		};
+	}
+	const autoFlash = findAutoDeepseekFlash(catalog);
+	if (autoFlash) return {
+		model: autoFlash,
+		source: "auto_deepseek_flash"
+	};
+	const dshDefault = catalog?.default;
+	if (dshDefault?.provider && dshDefault.model) return {
+		model: {
+			provider: dshDefault.provider,
+			model: dshDefault.model,
+			...dshDefault.reasoningEffort ? { reasoningEffort: dshDefault.reasoningEffort } : {}
+		},
+		source: "dsh_default"
+	};
+	return {
+		model: null,
+		source: "none"
+	};
+}
+function resolveEffectiveRoleModel(input) {
+	const { model: baseDefault } = resolveDefaultModel(input.configuredDefault, input.catalog);
+	const applyEntry = (entry) => {
+		if (!entry) return baseDefault;
+		if (entry.provider && entry.model) {
+			const info = findCatalogModel(input.catalog, entry.provider, entry.model);
+			const effort = entry.reasoningEffort ? info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort : void 0;
+			return {
+				provider: entry.provider,
+				model: entry.model,
+				...effort ? { reasoningEffort: effort } : {}
+			};
+		}
+		if (entry.reasoningEffort && baseDefault) {
+			const info = findCatalogModel(input.catalog, baseDefault.provider, baseDefault.model);
+			const effort = info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort;
+			return {
+				provider: baseDefault.provider,
+				model: baseDefault.model,
+				...effort ? { reasoningEffort: effort } : {}
+			};
+		}
+		return baseDefault;
+	};
+	if (input.overrideEntry !== void 0 && input.overrideEntry !== null) return applyEntry(input.overrideEntry);
+	return applyEntry(input.roleEntry);
+}
+const roleModel = defineService({
+	async getState(catalogOverride) {
+		const current = await setting.load();
+		const catalog = catalogOverride !== void 0 ? catalogOverride : await modelCatalog.list().catch(() => null);
+		const { model: resolvedDefault, source: defaultSource } = resolveDefaultModel(current.defaultModel, catalog);
+		const effectiveModels = Object.fromEntries(ALL_ROLES.map((role) => [role, resolveEffectiveRoleModel({
+			role,
+			configuredDefault: current.defaultModel,
+			roleEntry: current.models[role],
+			catalog
+		})]));
+		return {
+			defaultModel: current.defaultModel,
+			resolvedDefault,
+			defaultSource,
+			models: current.models,
+			effectiveModels
+		};
+	},
+	async resolveEffective(role, options) {
+		const current = await setting.load();
+		const catalog = options?.catalog !== void 0 ? options.catalog : await modelCatalog.list().catch(() => null);
+		let overrideEntry;
+		if (role === "reception" || role === "orchestrator") {
+			const targetId = (options?.mainAgentId ?? "").trim() || "default";
+			const agentRow = await db.mainAgent.findById(targetId).catch(() => void 0);
+			if (agentRow?.modelOverrides) try {
+				const parsed = JSON.parse(agentRow.modelOverrides);
+				overrideEntry = role === "orchestrator" ? parsed.orchestrator !== void 0 ? parsed.orchestrator : parsed.main : parsed.reception;
+			} catch {}
+		}
+		return resolveEffectiveRoleModel({
+			role,
+			configuredDefault: current.defaultModel,
+			roleEntry: current.models[role],
+			overrideEntry,
+			catalog
+		});
+	},
+	async resolve(model) {
+		const llm = getServerContext(server).get("llm");
+		if (!llm) throw new Error("llm_unavailable");
+		const value = await llm.resolveCallConfig({
+			provider: model.provider,
+			model: model.model,
+			...model.reasoningEffort ? { reasoningEffort: ReasoningEffortId(model.reasoningEffort) } : {}
+		});
+		return {
+			provider: value.provider,
+			model: value.model,
+			...value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}
+		};
+	},
+	async initialize(agent, model) {
+		if (!model) return;
+		if (agent.session.requestHeader() || agent.session.snapshotEvents().some((event) => event.type === "model/selection")) return;
+		const ctx = getServerContext(server);
+		const selected = await roleModel.resolve(model);
+		agent.session.append("model/selection", selected);
+		let initial = true;
+		let assembled;
+		agent.ctx.effect(() => {
+			const disposers = [
+				agent.ctx.on("system-prompt/assemble", async (_assembly, _context, next) => {
+					const selection = initial ? selected : void 0;
+					const result = await next();
+					assembled = selection;
+					return selection ? {
+						...result,
+						variables: {
+							...result.variables,
+							provider: selection.provider,
+							model: selection.model
+						}
+					} : result;
+				}, { prepend: true }),
+				agent.ctx.on("agent/request", async (_payload, next) => {
+					const result = await next();
+					if (!assembled) return result;
+					const { reasoningEffort: _inherited, ...rest } = result;
+					return {
+						...rest,
+						...assembled
+					};
+				}, { prepend: true }),
+				ctx.on("session/event", (session, event) => {
+					if (session === agent.session && (event.type === "request/header" || event.type === "model/selection")) initial = false;
+				})
+			];
+			return () => disposers.forEach((dispose) => dispose());
+		});
+		await getServerContext(server).get("sessionPersistence")?.flush();
+	},
+	async apply(role, model) {
+		const effective = model && model.provider && model.model ? model : await roleModel.resolveEffective(role);
+		if (!effective) return;
+		const ctx = getServerContext(server);
+		const selected = await roleModel.resolve(effective);
+		let changed = false;
+		for (const id of await roleSessionIds(role)) {
+			const sessionId = SessionId(id);
+			if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) continue;
+			try {
+				let agent = ctx.agents.get(sessionId);
+				if (!agent) {
+					const resolved = await ctx.sessionController.resolveAgent(sessionId);
+					if ("error" in resolved) continue;
+					agent = resolved.agent;
+				}
+				const current = agent.model.current();
+				if (current && current.provider === selected.provider && current.model === selected.model && current.reasoningEffort === selected.reasoningEffort) continue;
+				agent.model.select(selected);
+				changed = true;
+			} catch (error) {
+				ctx.logger.warn("supermesh: role model apply skipped for %s: %s", id, error instanceof Error ? error.message : String(error));
+			}
+		}
+		if (changed) await ctx.get("sessionPersistence")?.flush();
+	},
+	async applyDefault() {
+		const current = await setting.load();
+		for (const role of ALL_ROLES) {
+			if (role === "observer") continue;
+			const entry = current.models[role];
+			if (!entry || isEffortOnlyRoleModel(entry)) await roleModel.apply(role, null).catch(() => void 0);
+		}
+	}
+});
+async function roleSessionIds(role) {
+	if (role === "observer") return [];
+	if (role === "reception") {
+		const agents = await db.mainAgent.listAll();
+		const ids = [];
+		for (const item of agents) {
+			if (!item.receptionSessionId) continue;
+			if ((item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0)?.reception) continue;
+			ids.push(item.receptionSessionId);
+		}
+		return ids;
+	}
+	if (role === "orchestrator") {
+		const agents = await db.mainAgent.listAll();
+		const ids = /* @__PURE__ */ new Set();
+		for (const item of agents) {
+			if (!item.orchestratorSessionId) continue;
+			const overrides = item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0;
+			if (overrides?.orchestrator || overrides?.main) continue;
+			ids.add(item.orchestratorSessionId);
+		}
+		const legacy = await orchestratorId(() => storage.getItem("orchestrator.id"));
+		if (legacy) ids.add(legacy);
+		return [...ids];
+	}
+	if (role === "manager") return (await db.project.listAll()).flatMap((project) => project.orchestratorSessionId ? [project.orchestratorSessionId] : []);
+	return db.worker.listCurrentSessionIds();
+}
+// src/service/main-agent.ts
+const MAIN_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const MAX_NAME_LENGTH = 80;
+const MAX_DESCRIPTION_LENGTH = 1e3;
+const MAX_PERSONA_LENGTH = 2e3;
+const CLASSIFIER_MAX_TOKENS = 256;
+function parseModelOverrides(raw) {
+	if (!raw) return {};
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+		const obj = parsed;
+		const result = {};
+		const readEntry = (candidate) => {
+			if (candidate === null) return null;
+			if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+				const modelObj = candidate;
+				if (typeof modelObj.provider === "string" && modelObj.provider.trim() && typeof modelObj.model === "string" && modelObj.model.trim()) return {
+					provider: modelObj.provider.trim(),
+					model: modelObj.model.trim(),
+					...typeof modelObj.reasoningEffort === "string" && modelObj.reasoningEffort.trim() ? { reasoningEffort: modelObj.reasoningEffort.trim() } : {}
+				};
+			}
+		};
+		const reception = readEntry(obj.reception);
+		if (reception !== void 0) result.reception = reception;
+		const orchestrator = readEntry(obj.orchestrator !== void 0 ? obj.orchestrator : obj.main);
+		if (orchestrator !== void 0) result.orchestrator = orchestrator;
+		return result;
+	} catch {
+		return {};
+	}
+}
+function serializeModelOverrides(value) {
+	if (!value) return null;
+	const normalized = {};
+	for (const key of ["reception", "orchestrator"]) {
+		const entry = value[key];
+		if (entry === void 0) continue;
+		if (entry === null) {
+			normalized[key] = null;
+			continue;
+		}
+		const provider = entry.provider.trim();
+		const model = entry.model.trim();
+		if (!provider || !model) throw new TypeError("invalid_model_override");
+		normalized[key] = {
+			provider,
+			model,
+			...entry.reasoningEffort?.trim() ? { reasoningEffort: entry.reasoningEffort.trim() } : {}
+		};
+	}
+	return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : null;
+}
+function slugifyId(name) {
+	const ascii = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+	const suffix = randomBytes(3).toString("hex");
+	return ascii ? `${ascii}-${suffix}` : `agent-${suffix}`;
+}
+function toView$1(row, channelIds) {
+	return {
+		id: row.id,
+		name: row.name,
+		description: row.description,
+		isDefault: Boolean(row.isDefault),
+		enabled: Boolean(row.enabled),
+		persona: row.persona,
+		orchestratorSessionId: row.orchestratorSessionId,
+		receptionSessionId: row.receptionSessionId,
+		modelOverrides: parseModelOverrides(row.modelOverrides),
+		channelIds,
+		createdAt: row.createdAt,
+		updatedAt: row.updatedAt
+	};
+}
+async function syncLegacyOrchestratorId(defaultAgent) {
+	if (defaultAgent.orchestratorSessionId) return defaultAgent;
+	const legacyId = await orchestratorId(() => storage.getItem("orchestrator.id")).catch(() => null);
+	if (!legacyId) return defaultAgent;
+	await db.mainAgent.setOrchestratorSession(defaultAgent.id, legacyId);
+	return await db.mainAgent.findById(defaultAgent.id) ?? defaultAgent;
+}
+function extractJson(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	const first = trimmed.indexOf("{");
+	const last = trimmed.lastIndexOf("}");
+	const candidate = first >= 0 && last > first ? trimmed.slice(first, last + 1) : trimmed;
+	try {
+		const parsed = JSON.parse(candidate);
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+const mainAgent = defineService({
+	async ensureDefault() {
+		return syncLegacyOrchestratorId(await db.mainAgent.ensureDefault());
+	},
+	async list() {
+		await mainAgent.ensureDefault();
+		const [rows, channels] = await Promise.all([db.mainAgent.listAll(), db.channel.listAll()]);
+		const channelsByAgent = /* @__PURE__ */ new Map();
+		for (const ch of channels) {
+			if (!ch.mainAgentId) continue;
+			const list = channelsByAgent.get(ch.mainAgentId) ?? [];
+			list.push(ch.id);
+			channelsByAgent.set(ch.mainAgentId, list);
+		}
+		return rows.map((row) => toView$1(row, channelsByAgent.get(row.id) ?? []));
+	},
+	async find(id) {
+		const targetId = (id ?? "").trim() || "default";
+		if (targetId === "default") await mainAgent.ensureDefault();
+		const row = await db.mainAgent.findById(targetId);
+		if (!row) return null;
+		return toView$1(row, (await db.channel.listByMainAgent(row.id)).map((item) => item.id));
+	},
+	async create(input) {
+		await mainAgent.ensureDefault();
+		const name = input.name.trim();
+		if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
+		const id = input.id?.trim() ? input.id.trim().toLowerCase() : slugifyId(name);
+		if (!MAIN_AGENT_ID_RE.test(id)) throw new TypeError("invalid_main_agent_id");
+		if (await db.mainAgent.findById(id)) throw new Error("main_agent_already_exists");
+		const description = (input.description ?? "").trim().slice(0, MAX_DESCRIPTION_LENGTH);
+		const persona = (input.persona ?? "").trim().slice(0, MAX_PERSONA_LENGTH);
+		const modelOverrides = serializeModelOverrides(input.modelOverrides);
+		return toView$1(await db.mainAgent.createAgent({
+			id,
+			name,
+			description,
+			persona,
+			enabled: input.enabled === false ? 0 : 1,
+			modelOverrides
+		}), []);
+	},
+	async update(id, input) {
+		if (id === "default") await mainAgent.ensureDefault();
+		const existing = await db.mainAgent.findById(id);
+		if (!existing) throw new Error("main_agent_not_found");
+		if (existing.isDefault && input.enabled === false) throw new Error("cannot_disable_default_main_agent");
+		const patch = {};
+		if (input.name !== void 0) {
+			const name = input.name.trim();
+			if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
+			patch.name = name;
+		}
+		if (input.description !== void 0) patch.description = input.description.trim().slice(0, MAX_DESCRIPTION_LENGTH);
+		if (input.persona !== void 0) patch.persona = input.persona.trim().slice(0, MAX_PERSONA_LENGTH);
+		if (input.enabled !== void 0) patch.enabled = input.enabled ? 1 : 0;
+		if (input.modelOverrides !== void 0) patch.modelOverrides = serializeModelOverrides({
+			...parseModelOverrides(existing.modelOverrides),
+			...input.modelOverrides
+		});
+		const updated = await db.mainAgent.save(id, patch);
+		const channels = await db.channel.listByMainAgent(id);
+		return toView$1(updated ?? existing, channels.map((item) => item.id));
+	},
+	async remove(id) {
+		await mainAgent.ensureDefault();
+		if ((await db.channel.listByMainAgent(id)).length > 0) throw new Error("main_agent_has_channels");
+		return db.mainAgent.removeAgent(id);
+	},
+	async resolveEffectiveModel(role, mainAgentId) {
+		return roleModel.resolveEffective(role, { mainAgentId });
+	},
+	async resolveChannelOwner(channelId) {
+		const row = await db.channel.findById(channelId);
+		if (row?.mainAgentId) return row.mainAgentId;
+		return (await mainAgent.ensureDefault()).id;
+	},
+	/**
+	* Git 渠道（GitHub / GitLab）新事件自动归属分类器：
+	* 1. 项目显式绑定 defaultMainAgentId → 直通；
+	* 2. 仅存在 1 个启用主代理 → 零 LLM 开销直通；
+	* 3. 多个主代理并存 → 用轻量无状态 LLM 按主代理职责说明分类，失败回退默认主代理。
+	*/
+	async classifyGitTrigger(input) {
+		const defaultRow = await mainAgent.ensureDefault();
+		if (input.projectId) {
+			const proj = await db.project.findById(input.projectId);
+			if (proj?.defaultMainAgentId) {
+				const bound = await db.mainAgent.findById(proj.defaultMainAgentId);
+				if (bound?.enabled) return {
+					mainAgentId: bound.id,
+					source: "project_default",
+					reason: `项目 ${proj.name} 已绑定默认主代理 ${bound.name}`
+				};
+			}
+		}
+		const candidates = await db.mainAgent.listEnabled();
+		if (candidates.length <= 1) return {
+			mainAgentId: candidates[0]?.id ?? defaultRow.id,
+			source: "single",
+			reason: "仅有一个启用的主代理"
+		};
+		let ctx;
+		try {
+			ctx = getServerContext(server);
+		} catch {
+			return {
+				mainAgentId: defaultRow.id,
+				source: "fallback",
+				reason: "宿主 LLM 上下文不可用，回退默认主代理"
+			};
+		}
+		const llm = ctx.get("llm");
+		if (!llm) return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "LLM 服务不可用，回退默认主代理"
+		};
+		const pickedModel = await roleModel.resolveEffective("observer").catch(() => null);
+		const fallbackSel = ctx.get("agentDefaultModel")?.currentSelection();
+		const route = pickedModel?.provider && pickedModel.model ? {
+			provider: pickedModel.provider,
+			model: pickedModel.model,
+			effort: pickedModel.reasoningEffort
+		} : fallbackSel?.provider && fallbackSel.model ? {
+			provider: fallbackSel.provider,
+			model: fallbackSel.model
+		} : null;
+		if (!route) return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "未配置分类模型，回退默认主代理"
+		};
+		const configure = (controls, modelInfo) => {
+			const efforts = modelInfo.reasoning?.efforts;
+			const explicit = route.effort ? ReasoningEffortId(route.effort) : void 0;
+			const selectedEffort = explicit && efforts?.some((item) => item.id === explicit) ? explicit : efforts?.[0]?.id;
+			return {
+				...controls,
+				...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
+				maxTokens: CLASSIFIER_MAX_TOKENS
+			};
+		};
+		const system = [
+			"你是 Supermesh 的无状态业务主代理路由器。",
+			"根据候选主代理的职责说明与当前 Git 事件内容，选择最匹配的一位主代理负责该话题。",
+			"若无法明确区分，返回默认主代理 id。",
+			"严格只输出 JSON：{\"mainAgentId\":\"<id>\",\"reason\":\"简短理由\"}"
+		].join("\n");
+		const user = [
+			"[候选主代理]",
+			...candidates.map((item) => `- id=${item.id} | 名称=${item.name}${item.isDefault ? " (默认)" : ""} | 职责=${item.description || "未填写"}`),
+			"",
+			"[Git 事件]",
+			`仓库: ${input.repository ?? "未知"} | 项目: ${input.projectName ?? "未知"}`,
+			`标题: ${input.threadTitle.slice(0, 200)}`,
+			`摘要: ${input.body.replace(/\s+/g, " ").trim().slice(0, 600)}`
+		].join("\n");
+		try {
+			const prepared = await llm.prepareCall({
+				provider: route.provider,
+				model: route.model
+			}, input.signal, configure);
+			let rawText = "";
+			for await (const chunk of prepared.stream({
+				...prepared.config,
+				system,
+				messages: [{
+					role: "user",
+					content: [{
+						type: "text",
+						text: user
+					}]
+				}],
+				...input.signal ? { signal: input.signal } : {}
+			})) if (chunk.type === "text-delta") rawText += chunk.text;
+			else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) throw LlmError.fromFailure(chunk.reason.failure);
+			const parsed = extractJson(rawText);
+			const chosenId = typeof parsed?.mainAgentId === "string" ? parsed.mainAgentId.trim() : "";
+			const matched = candidates.find((item) => item.id === chosenId);
+			if (matched) return {
+				mainAgentId: matched.id,
+				source: "classifier",
+				reason: typeof parsed?.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : `自动归属至 ${matched.name}`
+			};
+		} catch {}
+		return {
+			mainAgentId: defaultRow.id,
+			source: "fallback",
+			reason: "自动分类未命中，回退默认主代理"
+		};
+	}
+});
+// src/service/courier.ts
+/** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
+const POLL_HORIZON_MS = 12096e5;
+const orchestratorDeliveryKey = "main";
+/** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
+const publishing = /* @__PURE__ */ new Map();
+const courier = defineService({
+	async state(channel, scope, name) {
+		const row = await db.sourceState.find(channel, `${scope}:${name}`);
+		return row ? JSON.parse(row.value) : void 0;
+	},
+	async record(channel, scope, name, value) {
+		await db.sourceState.set(channel, `${scope}:${name}`, JSON.stringify(value), now());
+	},
+	async pages(fetchPage) {
+		const rows = [];
+		let etag = null;
+		for (let page = 1;; page++) {
+			const value = await fetchPage(page);
+			if (page === 1) {
+				if (value.notModified) return {
+					rows: [],
+					notModified: true,
+					etag: value.etag ?? null
+				};
+				etag = value.etag ?? null;
+			}
+			rows.push(...value.rows);
+			if (value.rows.length < 100) return {
+				rows,
+				notModified: false,
+				etag
+			};
+		}
+	},
+	page(items, offset, limit) {
+		if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ChannelError("invalid_pagination");
+		return {
+			items: items.slice(offset, offset + limit),
+			next_offset: offset + limit < items.length ? offset + limit : null
+		};
+	},
+	async stream(input) {
+		const cursor = await courier.state(input.channel, input.scope, `cursor:${input.name}`) ?? input.initial;
+		const startedAt = now();
+		const value = await input.read(cursor);
+		if (value.notModified) return;
+		const revisions = [];
+		let firstError;
+		for (const row of value.rows) {
+			input.signal?.throwIfAborted();
+			try {
+				await input.accept(row);
+			} catch (error) {
+				if (input.signal?.aborted) throw error;
+				firstError ??= error;
+			}
+			revisions.push(digest(row));
+		}
+		if (firstError) throw firstError;
+		const signature = digest(revisions.sort());
+		const next = {
+			...input.advance(cursor, value.rows, startedAt),
+			signature,
+			through: startedAt
+		};
+		if (value.etag !== void 0) next.etag = value.etag;
+		await courier.record(input.channel, input.scope, `cursor:${input.name}`, next);
+	},
+	/**
+	* 触发邮件的收件人：有票跟着就投给票所在项目；没有票时按话题分诊结论投给主编排或项目。
+	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
+	*/
+	route(thread, ticket) {
+		if (ticket) {
+			const owner = ticket.mainAgentId ?? thread.mainAgentId;
+			return {
+				...ticketTarget(ticket),
+				...owner ? { mainAgentId: owner } : {}
+			};
+		}
+		const claimed = thread.triage === "claimed" ? thread.projectId : null;
+		return {
+			key: claimed ?? orchestratorDeliveryKey,
+			type: claimed ? "manager" : "orchestrator",
+			...thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {},
+			projectId: thread.projectId,
+			ticketId: null
+		};
+	},
+	/**
+	* 一条触发在订阅里该投给谁。
+	*
+	* 人叫停的票保留订阅，但那条线已经停了：既不投递，也不借订阅把票拉回来。
+	* 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
+	* 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
+	*
+	* 一条话题可以先后跟过多张票。活票照旧跟进；已结束票保留订阅，
+	* 人在话题上的新消息会恢复它。只有一张结束票时直接恢复；多张结束票需要
+	* 正文票号或引用消息明确指出一张且不牵涉已取消票，否则交主编排分诊，
+	* 不默认忽略也不乱拉起。
+	*/
+	recipients(input) {
+		const plan = planSubscriptionRecipients({
+			tickets: input.tickets,
+			human: input.human,
+			fresh: input.fresh,
+			body: input.body,
+			pointedTicketIds: input.pointedTicketIds
+		});
+		const revive = plan.revive.map((ticket) => ({
+			ticket,
+			target: courier.route(input.thread, ticket)
+		}));
+		const follow = plan.follow.map((ticket) => ({
+			ticket,
+			target: courier.route(input.thread, ticket)
+		}));
+		const ignored = input.thread.triage === "ignored" && !input.mentioned;
+		const fallback = input.fresh && input.human && !ignored ? {
+			key: orchestratorDeliveryKey,
+			type: "orchestrator",
+			...input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {},
+			projectId: input.thread.projectId,
+			ticketId: null
+		} : null;
+		if (input.tickets.some((ticket) => ticket.status !== "cancelled") && !plan.triage) return {
+			revive,
+			follow,
+			fallback: null
+		};
+		return {
+			revive,
+			follow,
+			fallback
+		};
+	},
+	async ingest(port, thread, row, kind, baseline, sourceKind) {
+		const bots = await port.bots();
+		const actorName = port.actor(row);
+		const self = actorName !== "" && bots.some((bot) => bot.name.toLowerCase() === actorName.toLowerCase());
+		const human = port.human(row, bots);
+		const body = port.body(row);
+		const mentioned = port.mentioned(body, bots);
+		const mentionedOthers = port.mentionedOthers(body, bots);
+		const at = port.at(row, kind);
+		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
+		const previous = await db.trigger.findById(id);
+		const fresh = !previous || previous.mentioned === 0 && mentioned;
+		await db.trigger.ingest({
+			id,
+			channelId: port.channel,
+			threadId: thread.id,
+			kind,
+			actorName,
+			human: Number(human),
+			mentioned: Number(mentioned),
+			text: body,
+			url: port.url(row, sourceKind, thread),
+			at,
+			ref: port.ref(row)
+		});
+		const links = await db.ticketThread.listByThread(thread.id);
+		const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
+		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
+		const historical = port.createdAt(row) < baseline;
+		const { inferred } = await setting.load();
+		const admin = await administrator.isAdministrator(port.channel, actorName);
+		const admission = {
+			self,
+			human,
+			historical,
+			subscribed: subscriptions.length > 0,
+			admin,
+			mentioned,
+			mentionedOthers,
+			kind,
+			issue: thread.kind === "issue",
+			ignored: thread.triage === "ignored",
+			inferred
+		};
+		const strength = channelTriggerStrength(admission);
+		if (!strength) {
+			const rejection = channelTriggerRejection(admission) ?? "rejected";
+			await triggerRouting.recordRejected(id, rejection, now());
+			if (mentioned && rejection === "not_administrator") console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
+			return;
+		}
+		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
+		await triggerRouting.recordAdmitted(id, passedReason, now());
+		let resolvedMainAgentId = thread.mainAgentId ?? null;
+		if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
+			const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
+			const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
+			resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
+				projectId: thread.projectId,
+				projectName: boundProject?.name ?? null,
+				repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
+				threadTitle: thread.title,
+				body
+			})).mainAgentId;
+			await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
+			thread = {
+				...thread,
+				mainAgentId: resolvedMainAgentId
+			};
+		}
+		const deliveries = /* @__PURE__ */ new Map();
+		const offer = (target, reason, extra) => {
+			if (!deliveries.has(target.key)) deliveries.set(target.key, {
+				target: {
+					...target,
+					...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
+				},
+				origin: "channel",
+				kind: extra?.kind ?? "trigger",
+				message: body,
+				title: extra?.title ?? thread.title,
+				threadId: thread.id,
+				reason
+			});
+		};
+		const pendingClaims = [];
+		const contextTickets = [];
+		for (const link of links) {
+			if (link.relation !== "context") continue;
+			const ticket = await db.ticket.findById(link.ticketId);
+			if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
+		}
+		const offerContext = () => {
+			for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
+				kind: "notice",
+				title: `仅上下文 · ${thread.title}`
+			});
+		};
+		let requeued = false;
+		if (subscriptions.length) {
+			const tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
+			const plan = courier.recipients({
+				thread,
+				tickets,
+				human,
+				mentioned,
+				fresh,
+				body
+			});
+			const state = (await triggerRouting.state(id))?.state;
+			requeued = Boolean(state?.requeued);
+			if (!state) {
+				const fanout = [
+					...plan.revive.map((item) => ({
+						ticketId: item.ticket.id,
+						role: "revive",
+						relation: relationByTicket.get(item.ticket.id) ?? "followed"
+					})),
+					...plan.follow.map((item) => ({
+						ticketId: item.ticket.id,
+						role: "follow",
+						relation: relationByTicket.get(item.ticket.id) ?? "followed"
+					})),
+					...contextTickets.map((ticket) => ({
+						ticketId: ticket.id,
+						role: "follow",
+						relation: "context"
+					}))
+				];
+				if (fanout.length) await triggerRouting.recordFanout(id, fanout);
+			}
+			const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
+			const allowed = (ticketId) => {
+				if (state?.requeued) return false;
+				return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
+			};
+			for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
+				if (!await reviveTicketFromFollowup({
+					ticket,
+					triggerId: id,
+					body,
+					at,
+					human
+				})) continue;
+				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
+				pendingClaims.push(ticket.id);
+			}
+			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
+				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
+					sourceTriggerId: id,
+					createdAt: at
+				}).catch(() => void 0);
+				if (fresh && human && kind === "comment") {
+					await port.onSubscribedTicket?.(ticket);
+					if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
+				}
+				offer(target, `发给工单 ${ticket.id} 的项目编排`);
+			}
+			if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
+			if (!state) offerContext();
+		} else {
+			const state = (await triggerRouting.state(id))?.state;
+			requeued = Boolean(state?.requeued);
+			if (!state && contextTickets.length) {
+				await triggerRouting.recordFanout(id, contextTickets.map((ticket) => ({
+					ticketId: ticket.id,
+					role: "follow",
+					relation: "context"
+				})));
+				offerContext();
+			}
+			const target = strength === "self" ? {
+				key: orchestratorDeliveryKey,
+				type: "orchestrator",
+				mainAgentId: resolvedMainAgentId,
+				projectId: thread.projectId,
+				ticketId: null
+			} : courier.route(thread, null);
+			offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
+		}
+		if (deliveries.size) {
+			await triggerRouting.deliver(id, [...deliveries.values()], void 0, now());
+			for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, id);
+		} else if (fresh) await triggerRouting.recordEvaluationSkipped(id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
+	},
+	async answers(port, thread, row, environment, sourceKind) {
+		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
+		const replies = repositoryReplies(row.body, environment.login);
+		if (!replies.length || !await port.admin(row)) return;
+		if ((await db.trigger.findById(`${thread.id}:${sourceKind}:${identity(row.id)}`))?.text === row.body) return;
+		const at = timestamp(row.created_at ?? row.submitted_at);
+		const scope = await port.scope(thread);
+		const pending = [];
+		for (const ask of await db.inbox.listPendingAsk()) {
+			if (ask.createdAt > at || ask.threadId && ask.threadId !== thread.id) continue;
+			const trigger = ask.triggerId && await db.trigger.findById(ask.triggerId);
+			if (!trigger || trigger.threadId !== thread.id) continue;
+			if ((await courier.state(port.channel, scope, `comment:${ask.id}`))?.providerId !== environment.providerId) continue;
+			if (ask.ticketId) {
+				const ticket = await db.ticket.findById(ask.ticketId);
+				if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
+			}
+			pending.push(ask);
+		}
+		for (const [id, answer] of repositoryAnswers(replies, pending)) await db.inbox.answerByUser(id, answer, now());
+	},
+	async publish(port, inboxId, signal) {
+		const destination = async (row) => {
+			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
+			const trigger = await db.trigger.findById(row.triggerId);
+			const thread = trigger && await db.thread.findById(trigger.threadId);
+			if (!trigger || !thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
+			const target = await port.parse(thread.url);
+			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
+			const project = await projectFor(port, thread, target, ticket?.projectId);
+			if (row.ticketId) {
+				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
+				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
+				if (ticket.paused) throw new ChannelError("human_paused");
+				if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id)) throw new ChannelError("unsubscribed_thread");
+			}
+			return {
+				thread,
+				target,
+				project,
+				trigger
+			};
+		};
+		const deliver = async () => {
+			let row = await db.inbox.findById(inboxId);
+			if (!row) return {
+				ok: false,
+				reason: "unknown_delivery"
+			};
+			if (row.status === "done") return { ok: true };
+			if (row.status === "cancelled") return {
+				ok: false,
+				reason: "delivery_superseded"
+			};
+			let posting = false;
+			try {
+				const { thread, target, project } = await destination(row);
+				const environment = await port.probe(project.id, signal);
+				const scope = port.scope(target);
+				const legacyMarker = `<!-- supermesh:${row.id} -->`;
+				let marker = row.kind === "ask" ? `<!-- supermesh:${digest(row.id)} -->` : legacyMarker;
+				const receipt = await courier.state(port.channel, scope, `comment:${row.id}`);
+				if (receipt) {
+					if (receipt.providerId !== environment.providerId || receipt.marker !== marker && receipt.marker !== legacyMarker) throw new ChannelError("managed_comment_mismatch");
+					await db.inbox.resetDelivery(row.id, now());
+					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
+					return {
+						ok: true,
+						remoteId: receipt.remoteId
+					};
+				}
+				if (row.nextRetryAt && row.nextRetryAt > now()) return {
+					ok: false,
+					reason: "retry_pending"
+				};
+				for (const previous of await db.inbox.listOutgoing()) {
+					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
+					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(port.channel, scope, `comment:${previous.id}`)) {
+						await courier.blocked(row, "earlier_delivery_pending");
+						return {
+							ok: false,
+							reason: "earlier_delivery_pending"
+						};
+					}
+				}
+				const existing = (await port.comments(target, signal)).filter((comment) => port.authorId(comment) === environment.providerId && (port.body(comment).includes(marker) || port.body(comment).includes(legacyMarker)));
+				if (existing.length > 1) throw new ChannelError("ambiguous_delivery");
+				let remote = existing[0];
+				if (remote && port.body(remote).includes(legacyMarker)) marker = legacyMarker;
+				if (!remote) {
+					if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
+						await db.inbox.markStalled(row.id, "transport_unknown");
+						return {
+							ok: false,
+							reason: "transport_unknown"
+						};
+					}
+					const current = await db.inbox.findById(row.id);
+					if (!current || current.status !== "pending" || current.type !== row.type || current.kind !== row.kind) return {
+						ok: false,
+						reason: "delivery_superseded"
+					};
+					const { trigger } = await destination(current);
+					await db.inbox.markSending(row.id);
+					posting = true;
+					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
+					if (row.replyPurpose === "result" && row.ticketId) {
+						const ticketId = row.ticketId;
+						const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "");
+						if (publicOrigin) {
+							const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`;
+							const extraLines = [];
+							if (!body.includes(resultLink)) extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`);
+							const imageLinks = (await db.ticketMedia.listByTicket(ticketId).catch(() => [])).filter((item) => item.kind === "image").slice(0, 4).map((item) => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`);
+							if (imageLinks.length) extraLines.push(...imageLinks);
+							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
+						}
+					}
+					remote = await port.post(target, `${body}\n\n${marker}`, signal, {
+						triggerId: trigger.id,
+						triggerUrl: trigger.url
+					});
+				}
+				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
+				const result = {
+					remoteId: identity(remote.id),
+					providerId: environment.providerId,
+					marker,
+					url: port.commentUrl(remote, target)
+				};
+				await courier.record(port.channel, scope, `comment:${row.id}`, result);
+				await db.inbox.resetDelivery(row.id, now());
+				if (row.kind === "notice") await db.inbox.markDone(row.id, now());
+				return {
+					ok: true,
+					remoteId: result.remoteId
+				};
+			} catch (error) {
+				const code = courier.failureCode(error);
+				const reason = courier.failure(error, port.detail);
+				if (posting && ![
+					"rate_limited",
+					"forbidden",
+					"not_found",
+					"not_logged_in",
+					"remote_rejected"
+				].includes(code)) await courier.stall(row, reason);
+				else if (![
+					"human_paused",
+					"project_disabled",
+					"channel_disabled",
+					"retry_pending",
+					...port.skipReasons
+				].includes(code)) {
+					row = await db.inbox.findById(row.id);
+					const settings = await setting.load();
+					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
+					if (attempts >= settings.deliveryMaxAttempts) await courier.stall(row, reason);
+					else {
+						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
+						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
+						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
+						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
+					}
+				}
+				if (signal?.aborted) throw error;
+				return {
+					ok: false,
+					reason: posting && code === "interrupted" ? "transport_unknown" : reason
+				};
+			}
+		};
+		return singlet.immediate(`${port.channel}:exclusive:publish:${inboxId}`, async () => {
+			const row = await db.inbox.findById(inboxId);
+			const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
+			const key = `${port.channel}:${trigger ? trigger.threadId : inboxId}`;
+			const task = (publishing.get(key) ?? Promise.resolve()).then(deliver);
+			const barrier = task.then(() => void 0, () => void 0);
+			publishing.set(key, barrier);
+			try {
+				return await task;
+			} finally {
+				if (publishing.get(key) === barrier) publishing.delete(key);
+			}
+		});
+	},
+	/**
+	* 被同话题更早的在途回复挡住：记一次失败，到上限就 stall 并通知编排。
+	*
+	* 排队保护自己不能静默：排在前面那条一旦永远送不出去，后面的回复必须让编排知道没到，
+	* 否则工具早就回过 queued，人却一直等一条永远不来的消息。
+	*/
+	async blocked(row, reason) {
+		if (row.status !== "pending") return;
+		const settings = await setting.load();
+		const attempts = row.deliveryAttempts + 1;
+		if (attempts >= settings.deliveryMaxAttempts) {
+			await courier.stall(row, reason);
+			return;
+		}
+		const seconds = Math.min(2 ** attempts, settings.deliveryRetryCeilingSeconds);
+		await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1e3).toISOString());
+	},
+	/**
+	* reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
+	*/
+	async stall(row, reason) {
+		await db.inbox.markStalled(row.id, reason);
+		if (row.type !== "user") return;
+		const target = await deliveryTargetSuffix(row);
+		const stallTarget = row.origin === "reception" && !row.projectId ? "reception" : row.projectId ? "manager" : "orchestrator";
+		await db.inbox.enqueue({
+			id: `supermesh:reply-failed:${row.id}`,
+			type: stallTarget,
+			mainAgentId: row.mainAgentId,
+			projectId: row.projectId,
+			origin: "system",
+			kind: "notice",
+			ticketId: row.ticketId,
+			threadId: row.threadId,
+			triggerId: row.triggerId,
+			title: "回复没有送达",
+			message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`
+		}).catch(() => void 0);
+	},
+	async flush(port, signal) {
+		signal?.throwIfAborted();
+		if (!(await db.channel.findById(port.channel))?.enabled) return [];
+		const results = [];
+		for (const row of await db.inbox.listOutgoing()) {
+			signal?.throwIfAborted();
+			if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
+			const trigger = row.triggerId && await db.trigger.findById(row.triggerId);
+			if (trigger && trigger.channelId === port.channel) results.push({
+				id: row.id,
+				...await courier.publish(port, row.id, signal)
+			});
+		}
+		return results;
+	},
+	async harvest(port, signal) {
+		signal?.throwIfAborted();
+		if (!(await db.channel.findById(port.channel))?.enabled) return [];
+		const results = [];
+		for (const project of await db.project.listAll()) {
+			signal?.throwIfAborted();
+			if (!project.enabled || !(await port.scopes(project)).length) continue;
+			const outcome = await courier.collect(port, project.id, void 0, signal);
+			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
+			results.push(outcome);
+		}
+		return results;
+	},
+	async collect(port, projectId, branch, signal) {
+		if (branch) {
+			await port.collectBranch(projectId, branch, signal);
+			return {
+				projectId,
+				ok: true
+			};
+		}
+		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
+			const errors = [];
+			let project;
+			const fail = (error, step) => {
+				if (signal?.aborted) throw error;
+				errors.push(courier.reason(error, port.detail, step));
+			};
+			const attempt = async (step, operation) => {
+				signal?.throwIfAborted();
+				try {
+					await operation();
+				} catch (error) {
+					fail(error, step);
+				}
+			};
+			await attempt("probe", async () => {
+				project = await port.project(projectId);
+				const scopes = await port.scopes(project);
+				if (!scopes.length) throw new ChannelError("unknown_repository");
+				for (const requested of scopes) await attempt("probe", async () => {
+					const { scope, environment } = await port.probe(projectId, requested, signal);
+					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
+					await courier.record(port.channel, scope, "baseline", baseline);
+					await attempt("collect", () => port.collect({
+						channel: port.channel,
+						projectId,
+						scope,
+						baseline,
+						environment,
+						attempt,
+						fail
+					}, signal));
+				});
+			});
+			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
+				ok: !errors.length,
+				reasons: [...new Set(errors)],
+				collectedAt: now()
+			});
+			return errors.length ? {
+				projectId,
+				ok: false,
+				reason: [...new Set(errors)].join(",")
+			} : {
+				projectId,
+				ok: true
+			};
+		});
+	},
+	async polled(ticketIds, updatedAt, at = Date.now()) {
+		if (!ticketIds.length) return true;
+		const tickets = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
+		if (tickets.some((ticket) => !!ticket && !["done", "cancelled"].includes(ticket.status))) return true;
+		const times = [updatedAt ?? "", ...tickets.map((ticket) => ticket?.endedAt ?? "")].map((value) => Date.parse(value)).filter(Number.isFinite);
+		return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS;
+	},
+	/** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
+	failureCode(error) {
+		if (error instanceof ChannelError) return error.code;
+		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : "transport_unknown";
+		return "transport_unknown";
+	},
+	failure(error, detail) {
+		if (error instanceof ChannelError) return formatChannelFailure(error);
+		if (error instanceof Error) {
+			if (error.name === "AbortError") return "interrupted";
+			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
+			return message ? `transport_unknown(${message})` : "transport_unknown";
+		}
+		return "transport_unknown";
+	},
+	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
+	reason(error, detail, step) {
+		const code = courier.failure(error, detail);
+		const located = (error instanceof ChannelError ? error.location : void 0) ?? step;
+		return located ? `${code}:${located}` : code;
+	},
+	retryDelay(error, attempts, ceiling) {
+		return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)));
+	}
+});
+/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
+function formatChannelFailure(error) {
+	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
+	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
+	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
+}
+/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
+async function deliveryTargetSuffix(row) {
+	const thread = row.threadId ? await db.thread.findById(row.threadId) : row.triggerId ? await db.trigger.findById(row.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
+	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
+}
+/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
+async function projectFor(port, thread, target, ticketProjectId) {
+	let project;
+	try {
+		project = await port.projectFor(target, ticketProjectId);
+	} catch (error) {
+		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
+	}
+	if (project) return project;
+	const remoteList = (thread.projectId ? await db.repository.listByProject(thread.projectId) : []).map((repo) => repo.remoteUrl).filter(Boolean).join(", ");
+	const scope = port.scope(target);
+	throw new ChannelError("unknown_repository", void 0, void 0, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`);
+}
+// src/utils/branch.ts
+/**
+* 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
+* 标题本身没有可用的 ASCII 时用任务号的短摘要兜底。
+* PR 归哪张票只看会话证据，分支名不参与匹配。
+*/
+function worktreeBranch(title, ticketId) {
+	const slug = title.normalize("NFKD").replace(/[\u0300-\u036F]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "");
+	if (slug.length >= 3) return `dsh/${slug}`;
+	const digest = createHash("sha256").update(ticketId).digest("hex").slice(0, 6);
+	return `dsh/${slug ? `${slug}-${digest}` : `task-${digest}`}`;
+}
+// src/service/worktree.ts
+const execute$1 = promisify(execFile);
+const repoQueues = /* @__PURE__ */ new Map();
+const TRANSIENT_MAX_ATTEMPTS = 3;
+const TRANSIENT_BACKOFF_MS = [150, 400];
+const TRANSIENT_ERROR_CODES = /* @__PURE__ */ new Set([
+	"EPERM",
+	"EBUSY",
+	"EACCES",
+	"EMFILE",
+	"ENFILE",
+	"EAGAIN"
+]);
+const TRANSIENT_ERROR_PATTERNS = [
+	/permission denied/i,
+	/cannot lock ref/i,
+	/sharing violation/i,
+	/used by another process/i,
+	/access is denied/i,
+	/resource temporarily unavailable/i,
+	/unable to create .*\.lock/i,
+	/\b(?:eperm|ebusy|eacces)\b/i
+];
+const OFFICIAL_POOL = [".agents", "worktrees"];
+let controller$2 = new AbortController();
+const worktree = defineService({
+	start() {
+		if (singlet.busy() || repoQueues.size) throw new Error("worktree_busy");
+		controller$2 = new AbortController();
+		return async () => {
+			controller$2.abort(/* @__PURE__ */ new Error("worktree_stopped"));
+			while (singlet.busy() || repoQueues.size) await Promise.allSettled([singlet.drain(), ...repoQueues.values()]);
+		};
+	},
+	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, (directory) => peekGitFacts(directory)),
+	identify: singlet((directory) => `worktree:identify:${process.platform === "win32" ? resolve(directory).toLowerCase() : resolve(directory)}`, async (directory) => {
+		let root;
+		try {
+			root = await realpath(directory);
+		} catch (error) {
+			if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+			throw error;
+		}
+		if (!(await lstat(root).catch(() => void 0))?.isDirectory()) return null;
+		const facts = await peekGitFacts(root).catch((error) => {
+			if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === 128)) return null;
+			throw error;
+		});
+		return facts ? {
+			...facts,
+			isGit: true
+		} : {
+			directory: root,
+			remoteUrl: null,
+			defaultBranch: null,
+			isWorktree: false,
+			isGit: false
+		};
+	}),
+	async isGitRepository(directory) {
+		return Boolean(await peekGitFacts(directory).catch(() => null));
+	},
+	async detectDefaultBranch(directory) {
+		return detectDefaultBranch(directory);
+	},
+	clone: singlet((remoteUrl, target) => `worktree:clone:${process.platform === "win32" ? resolve(target).toLowerCase() : resolve(target)}:${remoteUrl}`, async (remoteUrl, target, gitlabHost, signal) => {
+		signal?.throwIfAborted();
+		const parsed = /^file:\/\//i.test(remoteUrl) || isAbsolute(remoteUrl) ? null : parseCloneRemote(remoteUrl, gitlabHost);
+		const cloneSource = parsed ? parsed.remoteUrl : remoteUrl;
+		if (!isAbsolute(target) || isForbiddenRepoPath(target)) throw new Error("invalid_repository_path");
+		const existing = await existingClonedRepository(target, parsed?.webUrl ?? null, cloneSource);
+		if (existing) return existing;
+		await mkdir(dirname(target), { recursive: true });
+		const realParent = await realpath(dirname(target));
+		const normalizedTarget = join(realParent, target.slice(dirname(target).length).replace(/^[/\\]+/, ""));
+		const temporary = await mkdtemp(join(realParent, ".supermesh-clone-"));
+		try {
+			await git$2(temporary, [
+				"clone",
+				"--",
+				cloneSource,
+				temporary
+			], signal, 12e4);
+			const facts = await worktree.peek(temporary);
+			if (!facts) throw new Error("repository_clone_failed");
+			signal?.throwIfAborted();
+			controller$2.signal.throwIfAborted();
+			const raced = await existingClonedRepository(normalizedTarget, parsed?.webUrl ?? null, cloneSource);
+			if (raced) return raced;
+			await rename(temporary, normalizedTarget);
+			const finalDir = await realpath(normalizedTarget);
+			const defaultBranch = facts.defaultBranch ?? await detectDefaultBranch(finalDir);
+			return {
+				directory: finalDir,
+				remoteUrl: facts.remoteUrl ?? cloneSource,
+				defaultBranch
+			};
+		} finally {
+			await removeTree$1(temporary).catch(() => void 0);
+		}
+	}),
+	async init(target, defaultBranch = "main", signal) {
+		signal?.throwIfAborted();
+		if (!isAbsolute(target) || isForbiddenRepoPath(target)) throw new Error("invalid_repository_path");
+		const branch = defaultBranch.trim() || "main";
+		if (await pathExists(target)) {
+			if (await worktree.peek(target).catch(() => null)) throw new Error("repository_path_conflict");
+		}
+		await mkdir(target, { recursive: true });
+		const root = await realpath(target);
+		try {
+			await git$2(root, [
+				"init",
+				"-b",
+				branch
+			], signal);
+		} catch {
+			await git$2(root, ["init"], signal);
+			await git$2(root, [
+				"symbolic-ref",
+				"HEAD",
+				`refs/heads/${branch}`
+			], signal);
+		}
+		if (!await git$2(root, [
+			"rev-parse",
+			"--verify",
+			"HEAD"
+		], signal).then(() => true, () => false)) await git$2(root, [
+			"-c",
+			"user.name=SuperMesh",
+			"-c",
+			"user.email=supermesh@local",
+			"commit",
+			"--allow-empty",
+			"-m",
+			"Initial commit"
+		], signal);
+		return {
+			directory: root,
+			defaultBranch: branch
+		};
+	},
+	async assertPreparable(ticketId, repos, options) {
+		for (const repo of repos) {
+			const root = await realpath(repo.directory);
+			await requireGitWorktreeRoot(root);
+			const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
+			if (!isSafeWorktreeName(options?.branch?.trim() || repo.branch?.trim() || worktreeBranch(options?.title ?? "", ticketId))) throw new Error("invalid_worktree_name");
+			await git$2(root, [
+				"rev-parse",
+				"--verify",
+				`${await resolveBaseRef$1(root, baseBranch)}^{commit}`
+			]);
+			if (repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0) continue;
+			const ancestor = await existingAncestor(join(root, ...OFFICIAL_POOL));
+			if (ancestor) {
+				const realRoot = await realpath(root);
+				const realAncestor = await realpath(ancestor);
+				if (!samePath$3(realRoot, realAncestor) && !isInside$2(realRoot, realAncestor)) throw new Error("worktree_pool_conflict");
+			}
+		}
+	},
+	async prepareTicketWorkspace(ticketId, repos, options) {
+		if (!repos.length) throw new Error("no_repositories");
+		const entries = [];
+		for (const repo of repos) {
+			controller$2.signal.throwIfAborted();
+			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? "", options?.agent, options?.enterReused === true);
+			entries.push(prepared);
+		}
+		const legacyRoot = await realpath(ticketWorkspaceDir(ticketId)).catch(() => void 0);
+		const workspaceDir = Boolean(legacyRoot) && entries.every((entry) => isInside$2(legacyRoot, entry.worktreePath)) ? legacyRoot : entries[0].worktreePath;
+		if (options?.agent) {
+			const wd = getServerContext(server).workingDirectory;
+			if (wd && !samePath$3(wd.get(options.agent.session), workspaceDir)) await wd.set(options.agent, workspaceDir, controller$2.signal);
+		}
+		return {
+			workspaceDir,
+			entries
+		};
+	},
+	async removeRepoWorktree(repoDir, worktreePath, options) {
+		const root = await worktreeRoot(repoDir);
+		const actual = resolve(worktreePath);
+		if (!await pathExists(actual)) return {
+			path: null,
+			missing: true
+		};
+		const entryStat = await lstat(actual).catch(() => void 0);
+		if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isDirectory()) return {
+			path: null,
+			missing: false
+		};
+		const realActual = await realpath(actual).catch(() => void 0);
+		if (!realActual || !await isManagedExistingWorktree(root, realActual)) return {
+			path: null,
+			missing: false
+		};
+		return serializeRepo(root || realActual, async () => {
+			const registration = root && !samePath$3(root, realActual) ? await worktreeEntry(root, realActual).catch(() => void 0) : void 0;
+			if (registration && registration.some((field) => field === "locked" || field.startsWith("locked "))) return {
+				path: null,
+				missing: false
+			};
+			if (root) {
+				let removed = false;
+				if (registration) removed = await git$2(root, [
+					"worktree",
+					"remove",
+					"--",
+					realActual
+				]).then(() => true, () => false);
+				if (!removed) removed = await removeEmptyDirectoryTree(realActual);
+				if (!removed) return {
+					path: null,
+					missing: false
+				};
+				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+				if (options?.deleteBranch?.trim()) {
+					const branch = options.deleteBranch.trim();
+					if (await git$2(root, ["branch", "--show-current"]).catch(() => "") !== branch && await refExists(root, branch)) await git$2(root, [
+						"branch",
+						"-D",
+						branch
+					]).catch(() => void 0);
+				}
+				return {
+					path: realActual,
+					missing: !registration
+				};
+			}
+			return {
+				path: await removeEmptyDirectoryTree(realActual) ? realActual : null,
+				missing: false
+			};
+		});
+	},
+	async cleanupTicketWorkspace(ticketId, repos = []) {
+		const ctx = serverContext();
+		const candidates = [];
+		const seen = /* @__PURE__ */ new Set();
+		const addCandidate = (directory, path) => {
+			if (!path) return;
+			const resolved = resolve(path);
+			const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+			if (seen.has(key)) return;
+			seen.add(key);
+			candidates.push({
+				directory,
+				path: resolved
+			});
+		};
+		for (const repo of repos) {
+			addCandidate(repo.directory, repo.worktreePath);
+			const slug = repo.repositorySlug ?? repo.slug;
+			if (slug) try {
+				addCandidate(repo.directory, ticketRepoWorktreeDir(ticketId, slug));
+			} catch {}
+		}
+		let retained = false;
+		if (ctx) {
+			const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
+			retained = (await db.worker.listByTicket(ticketId).catch(() => [])).some((worker) => worker.status === "running" || worker.status === "queued" || Boolean(worker.startedAt) && !archived.has(worker.id));
+			if (!retained) for (const candidate of candidates) {
+				if (!await pathExists(candidate.path)) continue;
+				if (await isWorktreeReferenced(ctx, candidate.path)) continue;
+				await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
+			}
+		} else for (const candidate of candidates) {
+			if (!await pathExists(candidate.path)) continue;
+			await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
+		}
+		const legacyRoot = ticketWorkspaceDir(ticketId);
+		const realLegacy = await realpath(legacyRoot).catch(() => void 0);
+		const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
+		if (!retained && realLegacy && realLegacyHome && isInside$2(realLegacyHome, realLegacy)) await removeEmptyDirectoryTree(realLegacy);
+	},
+	async waitForCleanup(id) {
+		const { worktrees } = getServerContext(server);
+		if (!worktrees?.cleanupOf) return;
+		const cleanup = await worktrees.cleanupOf(id, null).catch(() => null);
+		if (cleanup?.status === "scheduled") await worktrees.cleanupOf(id, cleanup.revision).catch(() => void 0);
+	},
+	async legacyTicketDirectories() {
+		return (await readdir(DSH_TICKET_WORKSPACES_HOME, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()).map((entry) => entry.name);
+	},
+	verify: singlet((_directory, target) => `worktree:verify:${resolve(target)}`, async (directory, target, branch) => {
+		const root = await realpath(directory);
+		const actual = await realpath(target);
+		if (samePath$3(root, actual)) throw new Error("worktree_path_conflict");
+		if (!await isManagedExistingWorktree(root, actual)) throw new Error("worktree_path_conflict");
+		const registered = await worktreeEntry(root, actual);
+		if (!registered || registered.some((field) => field === "locked" || field.startsWith("locked "))) throw new Error("worktree_registration_conflict");
+		if (!samePath$3(resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"])), resolve(actual, await git$2(actual, ["rev-parse", "--git-common-dir"])))) throw new Error("worktree_registration_conflict");
+		if (await git$2(actual, ["branch", "--show-current"]) !== branch) throw new Error("worktree_branch_conflict");
+	}),
+	reclaim: singlet((_directory, target) => `worktree:reclaim:${resolve(target)}`, async (directory, target) => {
+		return worktree.removeRepoWorktree(directory, target);
+	})
+});
+async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "", agent, enterReused = false) {
+	const root = await realpath(repo.directory);
+	await requireGitWorktreeRoot(root);
+	const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
+	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId);
+	if (!isSafeWorktreeName(desiredBranch)) throw new Error("invalid_worktree_name");
+	const baseRef = await resolveBaseRef$1(root, baseBranch);
+	return serializeRepo(root, async () => {
+		controller$2.signal.throwIfAborted();
+		const recorded = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0;
+		if (recorded) {
+			const reused = await reuseExistingWorktree(repo, root, recorded, desiredBranch, baseBranch, agent, enterReused);
+			if (reused) return reused;
+		}
+		const official = serverContext()?.worktrees;
+		if (agent && official && typeof official.create === "function" && typeof official.restore === "function" && typeof official.enter === "function") return createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef);
+		return createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef);
+	});
+}
+async function reuseExistingWorktree(repo, root, targetPath, desiredBranch, baseBranch, agent, enterReused = false) {
+	const actual = await realpath(resolve(targetPath)).catch(() => void 0);
+	if (!actual || !await isManagedExistingWorktree(root, actual)) return null;
+	const entry = await worktreeEntry(root, actual).catch(() => void 0);
+	if (!entry) return null;
+	if (entry.some((field) => field === "detached" || field.startsWith("prunable"))) return null;
+	let branch = await git$2(actual, ["branch", "--show-current"]).catch(() => "");
+	if (!branch) return null;
+	if (branch !== desiredBranch && desiredBranch) {
+		if (await refExists(root, desiredBranch)) {
+			if (!await isBranchCheckedOutElsewhere(root, desiredBranch, actual)) {
+				controller$2.signal.throwIfAborted();
+				await git$2(actual, ["switch", desiredBranch], controller$2.signal).catch(() => void 0);
+				if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
+			}
+		} else {
+			controller$2.signal.throwIfAborted();
+			await git$2(actual, [
+				"switch",
+				"-c",
+				desiredBranch
+			], controller$2.signal).catch(() => void 0);
+			if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
+		}
+	}
+	if (enterReused) await enterExistingWorktree(agent, root, actual);
+	return {
+		repositoryId: repo.repositoryId,
+		worktreePath: actual,
+		branch,
+		baseBranch
+	};
+}
+async function enterExistingWorktree(agent, root, target) {
+	if (!agent) return;
+	const ctx = getServerContext(server);
+	const wd = ctx.workingDirectory;
+	if (!wd) return;
+	const current = wd.get(agent.session);
+	if (samePath$3(current, target)) return;
+	const pool = await realpath(join(root, ...OFFICIAL_POOL)).catch(() => void 0);
+	if (pool && isInside$2(pool, target) && ctx.worktrees.enter) {
+		if (!samePath$3(current, root)) await wd.set(agent, root, controller$2.signal);
+		const name = relative(pool, target).split("\\").join("/");
+		try {
+			await ctx.worktrees.enter(agent, { name }, controller$2.signal);
+			return;
+		} catch (error) {
+			if (controller$2.signal.aborted) throw error;
+		}
+	}
+	if (!samePath$3(wd.get(agent.session), target)) await wd.set(agent, target, controller$2.signal);
+}
+async function createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef) {
+	const ctx = getServerContext(server);
+	const wd = ctx.workingDirectory;
+	if (wd && !samePath$3(wd.get(agent.session), root)) await wd.set(agent, root, controller$2.signal);
+	let lastError;
+	for (let suffix = 1; suffix <= 5; suffix++) {
+		controller$2.signal.throwIfAborted();
+		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
+		if (!isSafeWorktreeName(branchName)) break;
+		const poolPath = officialWorktreePath(root, branchName);
+		if (await pathExists(poolPath)) {
+			lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${poolPath}`);
+			continue;
+		}
+		const branchExists = await refExists(root, branchName);
+		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, poolPath)) {
+			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
+			continue;
+		}
+		try {
+			if (branchExists) {
+				const tip = await git$2(root, [
+					"rev-parse",
+					"--verify",
+					`${branchName}^{commit}`
+				], controller$2.signal);
+				await ctx.worktrees.restore(agent, {
+					path: poolPath,
+					branch: branchName,
+					baseCommit: tip,
+					repositoryRoot: root
+				}, controller$2.signal);
+				return {
+					repositoryId: repo.repositoryId,
+					worktreePath: await realpath(poolPath),
+					branch: branchName,
+					baseBranch
+				};
+			}
+			const created = await ctx.worktrees.create(agent, {
+				name: branchName,
+				from: baseRef
+			}, controller$2.signal);
+			return {
+				repositoryId: repo.repositoryId,
+				worktreePath: created.path,
+				branch: created.branch,
+				baseBranch
+			};
+		} catch (error) {
+			lastError = error;
+			if (controller$2.signal.aborted) throw error;
+			if (isAlreadyExistsError(error)) continue;
+			throw worktreeCreateFailure(branchName, baseRef, root, poolPath, ["worktrees.create", branchName], error, 1);
+		}
+	}
+	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
+}
+async function createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef) {
+	const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
+	await ensureManualPool(root);
+	let lastError;
+	for (let suffix = 1; suffix <= 5; suffix++) {
+		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
+		if (!isSafeWorktreeName(branchName)) break;
+		const targetPath = officialWorktreePath(root, branchName);
+		if (await pathExists(targetPath)) {
+			if (!await removeEmptyDirectoryTree(targetPath)) {
+				lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${targetPath}`);
+				continue;
+			}
+		}
+		const branchExists = await refExists(root, branchName);
+		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, targetPath)) {
+			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
+			continue;
+		}
+		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+		const args = branchExists ? [
+			"worktree",
+			"add",
+			targetPath,
+			branchName
+		] : [
+			"worktree",
+			"add",
+			"-b",
+			branchName,
+			targetPath,
+			baseRef
+		];
+		for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
+			controller$2.signal.throwIfAborted();
+			try {
+				await git$2(root, args, controller$2.signal);
+				return {
+					repositoryId: repo.repositoryId,
+					worktreePath: await realpath(targetPath),
+					branch: branchName,
+					baseBranch: baseRef === "HEAD" ? baseBranch : baseRef
+				};
+			} catch (error) {
+				lastError = error;
+				if (controller$2.signal.aborted) throw error;
+				if (isTransientError(error)) {
+					const lockPath = `${join(gitCommonDir, "refs", "heads", ...branchName.split("/"))}.lock`;
+					await rm(lockPath, {
+						force: true,
+						maxRetries: 3,
+						retryDelay: 50
+					}).catch(() => void 0);
+					await removeEmptyDirectoryTree(targetPath);
+					await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+					if (attempt < TRANSIENT_MAX_ATTEMPTS) {
+						await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
+						continue;
+					}
+					throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
+				}
+				if (isAlreadyExistsError(error)) break;
+				await removeEmptyDirectoryTree(targetPath);
+				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
+				throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
+			}
+		}
+	}
+	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
+}
+async function ensureManualPool(root) {
+	const pool = join(root, ...OFFICIAL_POOL);
+	const existing = await lstat(pool).catch(() => void 0);
+	if (existing) {
+		if (existing.isSymbolicLink() || !existing.isDirectory()) throw new Error("worktree_pool_conflict");
+		if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
+		return;
+	}
+	await mkdir(pool, { recursive: true });
+	if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
+	await writeFile(join(pool, ".gitignore"), "*\n", { flag: "wx" }).catch(() => void 0);
+}
+function worktreePoolDir(root) {
+	return join(root, ...OFFICIAL_POOL);
+}
+function officialWorktreePath(root, name) {
+	if (!isSafeWorktreeName(name)) throw new Error("invalid_worktree_name");
+	return join(worktreePoolDir(root), ...name.split("/"));
+}
+function isSafeWorktreeName(name) {
+	if (!name || name.startsWith("-") || name.includes("\\") || name.includes(":")) return false;
+	return name.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+function isManagedWorktreePath(repoRoot, candidate) {
+	if (isInside$2(DSH_TICKET_WORKSPACES_HOME, candidate)) return true;
+	if (repoRoot && isInside$2(worktreePoolDir(repoRoot), candidate)) return true;
+	return false;
+}
+async function isManagedExistingWorktree(repoRoot, candidate) {
+	if (!repoRoot || samePath$3(repoRoot, candidate)) return false;
+	const realRoot = await realpath(repoRoot).catch(() => void 0);
+	if (realRoot && isInside$2(worktreePoolDir(realRoot), candidate)) return true;
+	const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
+	return Boolean(realLegacyHome && isInside$2(realLegacyHome, candidate));
+}
+function worktreeCreateFailure(branch, baseRef, repoRoot, targetPath, argv, error, attempts) {
+	const message = error instanceof Error ? error.message.trim() : String(error);
+	const stderr = error instanceof Error && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
+	const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
+	const parts = [
+		message,
+		`argv=${argv.join(" ")}`,
+		`request=${JSON.stringify({
+			name: branch,
+			from: baseRef,
+			cwd: repoRoot,
+			path: targetPath
+		})}`,
+		...stderr && !message.includes(stderr) ? [`stderr=${stderr}`] : []
+	];
+	return new Error(`worktree.create(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(" | ")}`, { cause: error });
+}
+async function isWorktreeReferenced(ctx, candidate) {
+	const realTarget = await realpath(candidate).catch(() => void 0);
+	if (!realTarget) return false;
+	const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
+	const contains = (cwd) => {
+		if (!cwd) return false;
+		const resolved = resolve(cwd);
+		return samePath$3(resolved, realTarget) || isInside$2(realTarget, resolved);
+	};
+	for (const agent of ctx.agents.list()) {
+		if (archived.has(agent.session.id)) continue;
+		if (contains(ctx.workingDirectory?.get?.(agent.session) ?? agent.session.header.cwd)) return true;
+	}
+	if (ctx.sessionQuery?.listSessions) {
+		let records = [];
+		try {
+			records = await ctx.sessionQuery.listSessions(controller$2.signal);
+		} catch {
+			records = [];
+		}
+		for (const record of records) {
+			const id = record.header.id;
+			if (archived.has(id) || record.header.origin === "subagent" || record.header.parentSession) continue;
+			let observation;
+			try {
+				observation = await ctx.sessionQuery.observeSession(id, {
+					signal: controller$2.signal,
+					projectionMode: "all"
+				});
+			} catch {
+				continue;
+			}
+			try {
+				const values = observation.projections?.values ?? {};
+				if (contains(typeof values.workingDirectory === "string" ? values.workingDirectory : void 0)) return true;
+				const creationState = values.worktree;
+				if (creationState?.created?.some((item) => item.worktree?.path && samePath$3(resolve(item.worktree.path), realTarget))) return true;
+				if (creationState?.entered?.some((item) => item.path && samePath$3(resolve(item.path), realTarget))) return true;
+			} finally {
+				try {
+					observation[Symbol.dispose]?.();
+				} catch {}
+			}
+		}
+	}
+	return false;
+}
+function serverContext() {
+	try {
+		return getServerContext(server);
+	} catch {
+		return;
+	}
+}
+async function removeEmptyDirectoryTree(target) {
+	const entry = await lstat(target).catch(() => void 0);
+	if (!entry) return true;
+	if (entry.isSymbolicLink()) return false;
+	if (!entry.isDirectory()) return false;
+	let entries;
+	try {
+		entries = await readdir(target);
+	} catch {
+		return false;
+	}
+	for (const child of entries) if (!await removeEmptyDirectoryTree(join(target, child))) return false;
+	try {
+		await rmdir(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
+async function existingAncestor(candidate) {
+	let current = resolve(candidate);
+	while (true) {
+		if (await pathExists(current)) return current;
+		const parent = dirname(current);
+		if (parent === current) return void 0;
+		current = parent;
+	}
+}
+async function resolveBaseRef$1(root, baseBranch) {
+	if (await refExists(root, baseBranch)) return baseBranch;
+	if (await git$2(root, [
+		"show-ref",
+		"--verify",
+		"--quiet",
+		`refs/remotes/origin/${baseBranch}`
+	]).then(() => true, () => false)) return `origin/${baseBranch}`;
+	if (!await git$2(root, [
+		"rev-parse",
+		"--verify",
+		"HEAD"
+	]).then(() => true, () => false)) throw new Error("repository_has_no_commits");
+	return "HEAD";
+}
+async function peekGitFacts(directory) {
+	const root = await realpath(directory);
+	let gitEntry;
+	try {
+		gitEntry = await lstat(join(root, ".git"));
+	} catch (error) {
+		if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+		throw error;
+	}
+	const isWorktree = gitEntry.isFile();
+	if (gitEntry.isDirectory()) {
+		const parsed = await readOriginFromConfig(join(root, ".git", "config"));
+		if (parsed !== void 0) return {
+			directory: root,
+			remoteUrl: parsed,
+			defaultBranch: await detectBranchFast(root),
+			isWorktree: false
+		};
+	}
+	let gitRoot;
+	try {
+		gitRoot = await git$2(root, ["rev-parse", "--show-toplevel"]);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === 128 && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("not a git repository")) return null;
+		throw error;
+	}
+	if (!samePath$3(gitRoot, root)) return null;
+	return {
+		directory: root,
+		remoteUrl: (await git$2(root, ["remote"])).split("\n").filter(Boolean).includes("origin") ? await git$2(root, [
+			"config",
+			"--get",
+			"remote.origin.url"
+		]).catch(() => null) : null,
+		defaultBranch: await detectDefaultBranch(root),
+		isWorktree
+	};
+}
+async function requireGitWorktreeRoot(root) {
+	if (await peekGitFacts(root).then(Boolean, () => false)) return;
+	throw new Error(`git_required: 目录 ${root} 不是 Git 仓库，不能创建 Git worktree；普通目录项目请改用原目录直接执行（worktree: false），或在目录中自行执行 git init 后再使用独立工作树。`);
+}
+async function detectBranchFast(root) {
+	const headText = await readFile(join(root, ".git", "HEAD"), "utf8").catch(() => "");
+	return /^ref:\s*refs\/heads\/(.+)$/.exec(headText.trim())?.[1]?.trim() || null;
+}
+async function detectDefaultBranch(root) {
+	const originHead = await git$2(root, [
+		"symbolic-ref",
+		"--short",
+		"refs/remotes/origin/HEAD"
+	]).catch(() => "");
+	if (originHead.startsWith("origin/")) return originHead.slice(7);
+	const current = await git$2(root, [
+		"symbolic-ref",
+		"--short",
+		"HEAD"
+	]).catch(() => "");
+	if (current) return current;
+	for (const candidate of ["main", "master"]) if (await refExists(root, candidate)) return candidate;
+	return "main";
+}
+async function isBranchCheckedOutElsewhere(root, branch, allowedPath) {
+	const raw = await git$2(root, [
+		"worktree",
+		"list",
+		"--porcelain",
+		"-z"
+	]).catch(() => "");
+	if (!raw) return false;
+	for (const block of raw.split("\0\0")) {
+		const fields = block.split("\0");
+		const wt = fields.find((field) => field.startsWith("worktree "))?.slice(9);
+		if (fields.find((field) => field.startsWith("branch "))?.slice(7) === `refs/heads/${branch}` && wt && !samePath$3(wt, allowedPath)) return true;
+	}
+	return false;
+}
+async function worktreeRoot(directory) {
+	return git$2(directory, ["rev-parse", "--show-toplevel"]).then((value) => realpath(value)).catch(() => "");
+}
+async function worktreeEntry(root, target) {
+	return (await git$2(root, [
+		"worktree",
+		"list",
+		"--porcelain",
+		"-z"
+	])).split("\0\0").map((entry) => entry.split("\0")).find((fields) => fields.some((field) => field.startsWith("worktree ") && samePath$3(field.slice(9), target)));
+}
+function isAlreadyExistsError(error) {
+	if (!(error instanceof Error)) return false;
+	const stderr = "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
+	return `${error.message}\n${stderr}`.includes("already exists");
+}
+function isTransientError(error) {
+	if (error instanceof Error && error.name === "AbortError") return false;
+	const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "";
+	if (TRANSIENT_ERROR_CODES.has(code)) return true;
+	const stderr = error instanceof Error && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
+	const text = `${error instanceof Error ? error.message : String(error)}\n${stderr}`;
+	return TRANSIENT_ERROR_PATTERNS.some((pattern) => pattern.test(text));
+}
+function serializeRepo(key, fn) {
+	const normalizedKey = process.platform === "win32" ? resolve(key).toLowerCase() : resolve(key);
+	const run = (repoQueues.get(normalizedKey) ?? Promise.resolve()).then(fn, fn);
+	const tail = run.then(() => void 0, () => void 0);
+	repoQueues.set(normalizedKey, tail);
+	tail.finally(() => {
+		if (repoQueues.get(normalizedKey) === tail) repoQueues.delete(normalizedKey);
+	});
+	return run;
+}
+async function refExists(repoRoot, branch) {
+	return git$2(repoRoot, [
+		"show-ref",
+		"--verify",
+		"--quiet",
+		`refs/heads/${branch}`
+	]).then(() => true, () => false);
+}
+async function pathExists(target) {
+	return lstat(target).then(() => true, () => false);
+}
+function isInside$2(root, candidate) {
+	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
+	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
+	const rel = relative(base, target);
+	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+async function delay(ms, signal) {
+	signal.throwIfAborted();
+	await new Promise((resolveDelay, rejectDelay) => {
+		let timer;
+		const onAbort = () => {
+			clearTimeout(timer);
+			rejectDelay(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+		};
+		timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolveDelay();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+}
+async function existingClonedRepository(target, expectedWebUrl, expectedRemoteUrl) {
+	try {
+		const entry = await lstat(target);
+		if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error("repository_path_conflict");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+		throw error;
+	}
+	const facts = await worktree.peek(target);
+	if (!facts) throw new Error("repository_path_conflict");
+	if (expectedWebUrl && facts.remoteUrl) try {
+		const parsed = parseCloneRemote(facts.remoteUrl);
+		if (parsed.webUrl && parsed.webUrl !== expectedWebUrl) throw new Error("repository_path_conflict");
+	} catch (error) {
+		if (error instanceof Error && error.message === "repository_path_conflict") throw error;
+	}
+	else if (!facts.remoteUrl && expectedRemoteUrl) throw new Error("repository_path_conflict");
+	return {
+		directory: facts.directory,
+		remoteUrl: facts.remoteUrl ?? expectedRemoteUrl,
+		defaultBranch: facts.defaultBranch ?? await detectDefaultBranch(facts.directory)
+	};
+}
+async function git$2(cwd, args, signal, timeout = 15e3) {
+	const operationSignal = signal ? AbortSignal.any([controller$2.signal, signal]) : controller$2.signal;
+	operationSignal.throwIfAborted();
+	return (await execute$1("git", args, {
+		cwd,
+		signal: operationSignal,
+		timeout,
+		maxBuffer: 4194304,
+		windowsHide: true,
+		env: {
+			...process.env,
+			LC_ALL: "C",
+			GIT_TERMINAL_PROMPT: "0",
+			GCM_INTERACTIVE: "never",
+			GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15"
+		}
+	})).stdout.trim();
+}
+function samePath$3(left, right) {
+	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
+}
+async function removeTree$1(target) {
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
+}
+async function readOriginFromConfig(configPath) {
+	let text;
+	try {
+		text = await readFile(configPath, "utf8");
+	} catch {
+		return;
+	}
+	let inOrigin = false;
+	let originUrl = null;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+		if (line.startsWith("[")) {
+			const lower = line.toLowerCase();
+			if (lower.startsWith("[include") || lower.startsWith("[url ")) return void 0;
+			inOrigin = /^\[remote\s+"origin"\]$/i.test(line);
+			continue;
+		}
+		if (!inOrigin) continue;
+		const eq = line.indexOf("=");
+		if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === "url") {
+			const value = line.slice(eq + 1).trim();
+			if (value) originUrl = value.startsWith("\"") && value.endsWith("\"") ? value.slice(1, -1) : value;
+		}
+	}
+	return originUrl;
+}
+// src/service/repository.ts
+const ensuringDefaultWorkspace = /* @__PURE__ */ new Map();
+function validateDisplayName(value, fallback) {
+	const name = (value ?? fallback).trim();
+	if (!name || name.length > 200 || [...name].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) throw new Error("invalid_repository_name");
+	return name;
+}
+function isInside$1(root, candidate) {
+	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
+	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
+	const rel = relative(base, target);
+	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+async function gitlabChannelHost$1() {
+	return (await db.channel.findById("gitlab"))?.host ?? void 0;
+}
+async function resolveOrCreateProject(input, fallbackName) {
+	const explicitId = input.projectId?.trim();
+	if (explicitId) {
+		const existing = await db.project.findById(explicitId);
+		if (!existing) throw new Error("project_not_found");
+		if (!existing.isGroup) throw new Error("project_not_group");
+		return existing;
+	}
+	const name = validateDisplayName(input.projectName, fallbackName);
+	const id = `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+	return db.project.createProject({
+		id,
+		name
+	});
+}
+async function allocateSlug(projectId, desired) {
+	const base = normalizeRepositorySlug(desired, "repo");
+	let candidate = base;
+	let suffix = 2;
+	while (true) {
+		if (!await db.repository.findByProjectSlug(projectId, candidate)) return candidate;
+		candidate = `${base}-${suffix}`;
+		suffix++;
+	}
+}
+async function registerWorkspaceIfAvailable(directory, title) {
+	try {
+		const registry = getServerContext(server).workspaceRegistry;
+		if (!registry) return null;
+		const existing = registry.list().find((item) => samePath$2(item.path, directory));
+		if (existing) return existing.id;
+		return (await registry.create(directory, title)).id;
+	} catch {
+		return null;
+	}
+}
+function samePath$2(left, right) {
+	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
+}
+function normalizeRemoteUrl(raw, gitlabHost) {
+	const trimmed = raw?.trim();
+	if (!trimmed) return null;
+	return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed;
+}
+async function findRepositoryByNormalizedRemote(remoteUrl, gitlabHost) {
+	const target = remoteUrl.toLowerCase();
+	return (await db.repository.listAll()).find((repo) => {
+		const normalized = normalizeRemoteUrl(repo.remoteUrl, gitlabHost);
+		return Boolean(normalized && normalized.toLowerCase() === target);
+	});
+}
+async function persistCreatedRepository(input) {
+	const now = (/* @__PURE__ */ new Date()).toISOString();
+	const shouldRegister = input.registerWorkspace !== false;
+	const existingByDir = await db.repository.findByDirectory(input.directory);
+	if (existingByDir) {
+		if (existingByDir.projectId !== input.projectId) throw new Error("repository_already_registered");
+		const workspaceId = existingByDir.workspaceId ?? (shouldRegister ? await registerWorkspaceIfAvailable(input.directory, input.name) : null);
+		return await db.repository.save(existingByDir.id, {
+			name: input.name,
+			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
+			defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
+			workspaceId,
+			enabled: 1,
+			updatedAt: now
+		}) ?? existingByDir;
+	}
+	let created;
+	try {
+		created = await db.repository.createRepository({
+			id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+			projectId: input.projectId,
+			name: input.name,
+			slug: input.slug,
+			workspaceId: null,
+			directory: input.directory,
+			remoteUrl: input.remoteUrl,
+			defaultBranch: input.defaultBranch,
+			sourceKind: input.sourceKind,
+			enabled: 1,
+			createdAt: now,
+			updatedAt: now
+		});
+	} catch (error) {
+		const raced = await db.repository.findByDirectory(input.directory) ?? await db.repository.findByProjectSlug(input.projectId, input.slug);
+		if (!raced) throw error;
+		if (samePath$2(raced.directory, input.directory)) {
+			if (raced.projectId !== input.projectId) throw new Error("repository_already_registered");
+			created = await db.repository.save(raced.id, {
+				name: input.name,
+				remoteUrl: input.remoteUrl ?? raced.remoteUrl,
+				defaultBranch: input.defaultBranch ?? raced.defaultBranch,
+				enabled: 1,
+				updatedAt: now
+			}) ?? raced;
+		} else {
+			const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`);
+			created = await db.repository.createRepository({
+				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+				projectId: input.projectId,
+				name: input.name,
+				slug: nextSlug,
+				workspaceId: null,
+				directory: input.directory,
+				remoteUrl: input.remoteUrl,
+				defaultBranch: input.defaultBranch,
+				sourceKind: input.sourceKind,
+				enabled: 1,
+				createdAt: now,
+				updatedAt: now
+			});
+		}
+	}
+	if (shouldRegister && !created.workspaceId) {
+		const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name);
+		if (workspaceId) {
+			const withWorkspace = await db.repository.save(created.id, {
+				workspaceId,
+				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+			});
+			if (withWorkspace) return withWorkspace;
+		}
+	}
+	return created;
+}
+const repository = defineService({
+	async list(projectId) {
+		return projectId ? db.repository.listByProject(projectId) : db.repository.listAll();
+	},
+	async get(id) {
+		return db.repository.findById(id);
+	},
+	async gitAvailable(id) {
+		const row = await db.repository.findById(id);
+		return row ? worktree.isGitRepository(row.directory) : false;
+	},
+	async addLocal(input) {
+		const rawDir = input.directory?.trim();
+		if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir)) throw new Error("forbidden_repository_path");
+		if (isInside$1(DSH_TICKET_WORKSPACES_HOME, rawDir)) throw new Error("forbidden_repository_path");
+		const facts = await worktree.identify(rawDir);
+		if (!facts) throw new Error("invalid_repository_directory");
+		if (facts.isWorktree && isInside$1(DSH_TICKET_WORKSPACES_HOME, facts.directory)) throw new Error("forbidden_repository_path");
+		const gitlabHost = await gitlabChannelHost$1();
+		const existing = await db.repository.findByDirectory(facts.directory);
+		if (existing) {
+			if (input.projectId && existing.projectId !== input.projectId) throw new Error("repository_already_registered");
+			const owner = await db.project.findById(existing.projectId);
+			if (!owner) throw new Error("project_not_found");
+			if (!facts.isGit) return {
+				project: owner,
+				repository: existing
+			};
+			const remoteUrl = existing.remoteUrl?.trim() || normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
+			const defaultBranch = existing.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
+			if (remoteUrl === existing.remoteUrl && defaultBranch === existing.defaultBranch) return {
+				project: owner,
+				repository: existing
+			};
+			return {
+				project: owner,
+				repository: await db.repository.save(existing.id, {
+					...remoteUrl !== existing.remoteUrl ? { remoteUrl } : {},
+					...defaultBranch !== existing.defaultBranch ? { defaultBranch } : {},
+					updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+				}) ?? existing
+			};
+		}
+		const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null;
+		if (!input.projectId?.trim() && remoteUrl) {
+			if (await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)) throw new Error("repository_remote_already_registered");
+		}
+		const repoName = validateDisplayName(input.name, basename(facts.directory));
+		const project = await resolveOrCreateProject(input, repoName);
+		const slug = await allocateSlug(project.id, input.slug || repoName);
+		const defaultBranch = facts.isGit ? input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory) : null;
+		return {
+			project,
+			repository: await persistCreatedRepository({
+				projectId: project.id,
+				name: repoName,
+				slug,
+				directory: facts.directory,
+				remoteUrl,
+				defaultBranch,
+				sourceKind: "local"
+			})
+		};
+	},
+	async cloneRemote(input, signal) {
+		const rawUrl = input.url?.trim();
+		if (!rawUrl) throw new Error("invalid_repository_remote");
+		const gitlabHost = await gitlabChannelHost$1();
+		const isFileUrl = /^file:\/\//i.test(rawUrl);
+		const normalizedInputRemote = isFileUrl ? null : normalizeRemoteUrl(rawUrl, gitlabHost);
+		if (normalizedInputRemote) {
+			if (await findRepositoryByNormalizedRemote(normalizedInputRemote, gitlabHost)) throw new Error("repository_remote_already_registered");
+		}
+		const fallbackName = (isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost))?.name ?? basename(rawUrl.replace(/\.git$/i, ""));
+		const repoName = validateDisplayName(input.name, fallbackName);
+		const project = await resolveOrCreateProject(input, repoName);
+		const slug = await allocateSlug(project.id, input.slug || repoName);
+		let targetDir;
+		if (input.directory?.trim()) {
+			const candidate = resolve(input.directory.trim());
+			if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate)) throw new Error("forbidden_repository_path");
+			targetDir = candidate;
+		} else targetDir = managedRepoDir(project.id, slug);
+		const cloned = await worktree.clone(rawUrl, targetDir, gitlabHost, signal);
+		const existing = await db.repository.findByDirectory(cloned.directory);
+		if (existing) {
+			if (existing.projectId !== project.id) throw new Error("repository_already_registered");
+			return {
+				project,
+				repository: existing
+			};
+		}
+		const remoteUrl = normalizeRemoteUrl(cloned.remoteUrl || rawUrl, gitlabHost);
+		const defaultBranch = input.defaultBranch?.trim() || cloned.defaultBranch || await worktree.detectDefaultBranch(cloned.directory);
+		return {
+			project,
+			repository: await persistCreatedRepository({
+				projectId: project.id,
+				name: repoName,
+				slug,
+				directory: cloned.directory,
+				remoteUrl,
+				defaultBranch,
+				sourceKind: "clone"
+			})
+		};
+	},
+	async initLocal(input, signal) {
+		const repoName = validateDisplayName(input.name, "");
+		const project = await resolveOrCreateProject(input, repoName);
+		const slug = await allocateSlug(project.id, input.slug || repoName);
+		let targetDir;
+		if (input.directory?.trim()) {
+			const candidate = resolve(input.directory.trim());
+			if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate)) throw new Error("forbidden_repository_path");
+			targetDir = candidate;
+		} else targetDir = managedRepoDir(project.id, slug);
+		const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || "main", signal);
+		return {
+			project,
+			repository: await persistCreatedRepository({
+				projectId: project.id,
+				name: repoName,
+				slug,
+				directory: initialized.directory,
+				remoteUrl: null,
+				defaultBranch: initialized.defaultBranch,
+				sourceKind: "init"
+			})
+		};
+	},
+	async update(id, patch) {
+		const current = await db.repository.findById(id);
+		if (!current) throw new Error("repository_not_found");
+		const changes = {
+			...patch.name !== void 0 ? { name: validateDisplayName(patch.name, current.name) } : {},
+			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
+			...patch.defaultBranch !== void 0 ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}
+		};
+		const target = patch.addProjectId ?? patch.projectId;
+		const updated = target === void 0 && patch.removeProjectId === void 0 ? await db.repository.save(id, changes) : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim());
+		if (!updated) throw new Error("repository_not_found");
+		return updated;
+	},
+	async ensureDefaultWorkspace(projectId, signal) {
+		const existingEnabled = await db.repository.listEnabledByProject(projectId);
+		if (existingEnabled.length) return existingEnabled[0];
+		const inflight = ensuringDefaultWorkspace.get(projectId);
+		if (inflight) return inflight;
+		const task = (async () => {
+			const enabledAgain = await db.repository.listEnabledByProject(projectId);
+			if (enabledAgain.length) return enabledAgain[0];
+			if (!await db.project.findById(projectId)) throw new Error("project_not_found");
+			const allRepos = await db.repository.listByProject(projectId);
+			for (const repo of allRepos) if (!await worktree.isGitRepository(repo.directory)) throw new Error("no_enabled_repositories: 当前项目只有已停用的普通目录，系统不会自动初始化 Git；请先启用已有目录，或显式添加一个 Git 仓库。");
+			const existingWorkspace = allRepos.find((repo) => repo.slug === "workspace" && repo.sourceKind === "init");
+			if (existingWorkspace) {
+				await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || "main", signal);
+				return await db.repository.save(existingWorkspace.id, { enabled: 1 }) ?? existingWorkspace;
+			}
+			const slug = await allocateSlug(projectId, "workspace");
+			const targetDir = managedRepoDir(projectId, slug);
+			const initialized = await worktree.init(targetDir, "main", signal);
+			return persistCreatedRepository({
+				projectId,
+				name: "workspace",
+				slug,
+				directory: initialized.directory,
+				remoteUrl: null,
+				defaultBranch: initialized.defaultBranch,
+				sourceKind: "init",
+				registerWorkspace: false
+			});
+		})().finally(() => {
+			if (ensuringDefaultWorkspace.get(projectId) === task) ensuringDefaultWorkspace.delete(projectId);
+		});
+		ensuringDefaultWorkspace.set(projectId, task);
+		return task;
+	},
+	async remove(id) {
+		return db.repository.remove(id);
+	},
+	async executeRepoAction(payload) {
+		if (payload.sourceKind === "local") {
+			if (!payload.directory?.trim()) throw new Error("repository_directory_required");
+			return repository.addLocal({
+				projectId: payload.projectId,
+				projectName: payload.projectName,
+				directory: payload.directory,
+				name: payload.name,
+				slug: payload.slug,
+				defaultBranch: payload.defaultBranch
+			});
+		}
+		if (payload.sourceKind === "clone") {
+			if (!payload.url?.trim()) throw new Error("repository_url_required");
+			return repository.cloneRemote({
+				projectId: payload.projectId,
+				projectName: payload.projectName,
+				url: payload.url,
+				name: payload.name,
+				slug: payload.slug,
+				directory: payload.directory,
+				defaultBranch: payload.defaultBranch
+			});
+		}
+		if (payload.sourceKind === "init") {
+			const name = payload.name?.trim() || payload.projectName?.trim();
+			if (!name) throw new Error("repository_name_required");
+			return repository.initLocal({
+				projectId: payload.projectId,
+				projectName: payload.projectName,
+				name,
+				slug: payload.slug,
+				directory: payload.directory,
+				defaultBranch: payload.defaultBranch
+			});
+		}
+		throw new Error("invalid_repository_source_kind");
+	}
+});
+// src/service/project.ts
+let syncing;
+let controller$1 = new AbortController();
+let stopped$3 = false;
+const factsCache = /* @__PURE__ */ new Map();
+const FACTS_TTL_MS = 3e4;
+const COLLECTION_STATE = "collection_status";
+function encodeNullableBoolean(value) {
+	return value === null ? null : value ? 1 : 0;
+}
+const project = defineService({
+	start() {
+		if (syncing) throw new Error("project_busy");
+		controller$1 = new AbortController();
+		stopped$3 = false;
+		factsCache.clear();
+		return async () => {
+			stopped$3 = true;
+			factsCache.clear();
+			controller$1.abort(/* @__PURE__ */ new Error("project_stopped"));
+			await Promise.allSettled(syncing ? [syncing] : []);
+		};
+	},
+	async list() {
+		const [rows, gitlabHost, statuses] = await Promise.all([
+			db.project.listVisible(),
+			gitlabChannelHost(),
+			db.sourceState.listBySuffix(COLLECTION_STATE)
+		]);
+		const allRepos = await db.repository.listByProjectIds(rows.map((row) => row.id));
+		const collection = new Map(statuses.map((row) => [row.name.slice(0, row.name.length - 17 - 1), collectionStatus(row.value)]));
+		const reposByProject = /* @__PURE__ */ new Map();
+		const availability = /* @__PURE__ */ new Map();
+		for (const repo of allRepos) {
+			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost, true).then((facts) => ({
+				available: Boolean(facts && samePath$1(facts.directory, repo.directory)),
+				gitAvailable: Boolean(facts?.isGit)
+			})).catch(() => ({
+				available: false,
+				gitAvailable: false
+			})));
+			const list = reposByProject.get(repo.projectId);
+			if (list) list.push(repo);
+			else reposByProject.set(repo.projectId, [repo]);
+		}
+		return Promise.all(rows.map(async (current) => {
+			const projectRepos = reposByProject.get(current.id) ?? [];
+			const repositories = await Promise.all(projectRepos.map(async (repo) => {
+				const state = await availability.get(repo.id);
+				return {
+					...repo,
+					available: state.available,
+					gitAvailable: state.gitAvailable
+				};
+			}));
+			const available = repositories.length === 0 || repositories.some((repo) => repo.available);
+			return {
+				...current,
+				available,
+				repositories,
+				collection: collection.get(current.id) ?? null
+			};
+		}));
+	},
+	async create(input) {
+		const name = input.name.trim();
+		if (!name || name.length > 200) throw new Error("invalid_project_name");
+		const id = `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+		return db.project.createProject({
+			id,
+			name,
+			isGroup: 1,
+			enabled: input.enabled === false ? 0 : 1,
+			uiVideoDemo: encodeNullableBoolean(input.uiVideoDemo ?? null),
+			defaultMainAgentId: input.defaultMainAgentId ?? null
+		});
+	},
+	async update(id, patch) {
+		if (!await db.project.findById(id)) throw new Error("project_not_found");
+		const updated = await db.project.save(id, {
+			...patch.name !== void 0 ? { name: patch.name.trim() } : {},
+			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
+			...patch.uiVideoDemo !== void 0 ? { uiVideoDemo: encodeNullableBoolean(patch.uiVideoDemo) } : {},
+			...patch.defaultMainAgentId !== void 0 ? { defaultMainAgentId: patch.defaultMainAgentId } : {}
+		});
+		if (!updated) throw new Error("project_not_found");
+		return updated;
+	},
+	async remove(id) {
+		return db.project.remove(id);
+	},
+	async addRepository(remoteUrl, name, signal) {
+		if (stopped$3) throw new Error("project_stopped");
+		const combined = signal ? AbortSignal.any([controller$1.signal, signal]) : controller$1.signal;
+		const result = await repository.cloneRemote({
+			url: remoteUrl,
+			name
+		}, combined);
+		return {
+			...result,
+			workspaceId: result.repository.workspaceId
+		};
+	},
+	sync() {
+		if (stopped$3) return Promise.reject(/* @__PURE__ */ new Error("project_stopped"));
+		return queueSync();
+	}
+});
+function queueSync() {
+	const task = (syncing ? syncing.then(synchronize, synchronize) : synchronize()).finally(() => {
+		if (syncing === task) syncing = void 0;
+	});
+	syncing = task;
+	return task;
+}
+function isIgnoredWorkspacePath(candidate) {
+	const resolved = resolve(candidate);
+	if (isForbiddenRepoPath(resolved)) return true;
+	if (isInside(DSH_TICKET_WORKSPACES_HOME, resolved) || isInside(DSH_WORKSPACE_HOME, resolved)) return true;
+	if (samePath$1(resolved, DSH_PLUGIN_HOME)) return true;
+	if (resolved.replaceAll("\\", "/").includes("/.agents/worktrees/")) return true;
+	return false;
+}
+async function synchronize() {
+	factsCache.clear();
+	const registry = getServerContext(server).workspaceRegistry;
+	const gitlabHost = await gitlabChannelHost();
+	await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost);
+	const previouslyEnabled = (await db.repository.listAll()).filter((row) => row.enabled).map((row) => row.id);
+	const available = [];
+	const now = (/* @__PURE__ */ new Date()).toISOString();
+	for (const workspace of registry.list()) {
+		if (await workspace.status() !== "ok") continue;
+		if (isIgnoredWorkspacePath(workspace.path)) continue;
+		const facts = await repositoryFacts(workspace.path, gitlabHost);
+		if (!facts || facts.isWorktree) continue;
+		available.push(workspace.id);
+		const existingRepo = await db.repository.findByWorkspace(workspace.id) ?? await db.repository.findByDirectory(facts.directory);
+		let projectId = existingRepo?.projectId;
+		if (!projectId) {
+			const existingProject = await db.project.findById(workspace.id);
+			if (existingProject) projectId = existingProject.id;
+			else projectId = (await db.project.createProject({
+				id: workspace.id,
+				name: workspace.title || basename(facts.directory),
+				createdAt: now,
+				updatedAt: now
+			})).id;
+		}
+		const slugBase = existingRepo?.slug ?? normalizeRepositorySlug(workspace.title || basename(facts.directory), workspace.id);
+		await db.repository.upsertWorkspace({
+			id: existingRepo?.id ?? `repo_${workspace.id}`,
+			projectId,
+			workspaceId: workspace.id,
+			name: workspace.title || basename(facts.directory),
+			slug: slugBase,
+			directory: facts.directory,
+			remoteUrl: facts.remoteUrl,
+			defaultBranch: facts.defaultBranch,
+			sourceKind: existingRepo?.sourceKind ?? (facts.remoteUrl ? "clone" : "local")
+		}, now);
+	}
+	await db.repository.disableUnavailableWorkspaces(available, now);
+	await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now);
+	await db.repository.rebindMovedThreads(available, gitlabHost);
+	return db.project.listVisible();
+}
+async function registerMeshWorkspaces(directories, registry, gitlabHost) {
+	const registered = registry.list();
+	for (const directory of directories) {
+		if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some((item) => samePath$1(item.path, directory))) continue;
+		try {
+			const facts = await repositoryFacts(directory, gitlabHost);
+			if (facts && !facts.isWorktree && samePath$1(facts.directory, directory) && !stopped$3) await registry.create(facts.directory, basename(facts.directory));
+		} catch (error) {
+			console.warn("[supermesh:ds-bot] 群工作区同步失败", error instanceof Error && "code" in error ? error.code : "workspace_unavailable");
+		}
+	}
+}
+async function repositoryFacts(directory, gitlabHost, fresh = false) {
+	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
+	if (!fresh) {
+		const cached = factsCache.get(key);
+		if (cached && cached.expiresAt > Date.now()) return cached.value;
+	}
+	const facts = await worktree.identify(directory);
+	let resolved;
+	if (!facts) resolved = null;
+	else {
+		const normalizedRemote = facts.remoteUrl ? tryParseGitRemote(facts.remoteUrl, gitlabHost)?.webUrl ?? facts.remoteUrl : null;
+		resolved = {
+			directory: facts.directory,
+			remoteUrl: normalizedRemote,
+			defaultBranch: facts.defaultBranch,
+			isWorktree: facts.isWorktree,
+			isGit: facts.isGit
+		};
+	}
+	factsCache.set(key, {
+		value: resolved,
+		expiresAt: Date.now() + FACTS_TTL_MS
+	});
+	return resolved;
+}
+async function gitlabChannelHost() {
+	return (await db.channel.findById("gitlab"))?.host ?? void 0;
+}
+function collectionStatus(value) {
+	let parsed;
+	try {
+		parsed = JSON.parse(value);
+	} catch {
+		return null;
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("ok" in parsed) || !("reasons" in parsed) || !("collectedAt" in parsed)) return null;
+	const { ok, reasons, collectedAt } = parsed;
+	if (typeof ok !== "boolean" || !Array.isArray(reasons) || typeof collectedAt !== "string") return null;
+	return {
+		ok,
+		reasons: reasons.filter((reason) => typeof reason === "string"),
+		collectedAt
+	};
+}
+function samePath$1(left, right) {
+	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
+}
+function isInside(root, candidate) {
+	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
+	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
+	const rel = relative(base, target);
+	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+// src/channel/git/adapter.ts
+const SERVER_POLL_TTL_MS = 3e5;
+var GitChannel = class {
+	id;
+	category = "git";
+	provider;
+	runner;
+	ports;
+	probes = /* @__PURE__ */ new Map();
+	serverPoll = null;
+	constructor(provider, runner = provider.createRunner()) {
+		this.id = provider.id;
+		this.provider = provider;
+		this.runner = runner;
+		this.ports = createGitBinding(provider, this);
+	}
+	site() {
+		return this.provider.site();
+	}
+	async request(site, path, signal, method = "GET", body, headers) {
+		signal?.throwIfAborted();
+		return this.runner.request({
+			site,
+			path,
+			method,
+			body,
+			headers,
+			signal
+		});
+	}
+	async requestMetadata(site, path, signal, headers) {
+		signal?.throwIfAborted();
+		const value = await this.runner.request({
+			site,
+			method: "GET",
+			path,
+			withEtag: true,
+			...headers ? { headers } : {},
+			...signal ? { signal } : {}
+		});
+		if (!value || typeof value !== "object") throw new ChannelError("invalid_response");
+		if (!("body" in value) || !("etag" in value || "notModified" in value || "pollInterval" in value || "oauthScopes" in value)) return {
+			body: value,
+			etag: null,
+			pollInterval: null,
+			oauthScopes: void 0,
+			notModified: false
+		};
+		const meta = value;
+		return {
+			body: meta.body ?? null,
+			etag: typeof meta.etag === "string" ? meta.etag : null,
+			pollInterval: typeof meta.pollInterval === "number" ? meta.pollInterval : null,
+			oauthScopes: typeof meta.oauthScopes === "string" ? meta.oauthScopes : meta.oauthScopes === null ? null : void 0,
+			notModified: meta.notModified === true
+		};
+	}
+	async pages(site, path, signal, options) {
+		if (this.provider.conditionalFirstPageOnly) {
+			const stamp = Boolean(options?.since && this.provider.supportsUpdatedAfter?.(path)) ? `&updated_after=${encodeURIComponent(options.since)}` : "";
+			return courier.pages(async (page) => {
+				const url = `${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}${stamp}`;
+				const headers = page === 1 && options?.etag ? { "if-none-match": options.etag } : void 0;
+				const value = await this.requestMetadata(site, url, signal, headers);
+				if (value.notModified) return {
+					rows: [],
+					notModified: true,
+					etag: value.etag
+				};
+				return {
+					rows: array(value.body).map(record$2),
+					notModified: false,
+					etag: value.etag
+				};
+			});
+		}
+		return courier.pages(async (page) => ({ rows: array(await this.request(site, `${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}`, signal)).map(record$2) }));
+	}
+	async repositories(projectId) {
+		const listItem = this.provider.requiresAvailableProject ? (await project.list()).find((item) => item.id === projectId) : void 0;
+		const row = this.provider.requiresAvailableProject ? listItem : await db.project.findById(projectId);
+		if (!row) throw new ChannelError("unknown_repository");
+		if (!row.enabled) throw new ChannelError("project_disabled");
+		if (listItem && !listItem.available) throw new ChannelError("project_unavailable");
+		const site = await this.site();
+		const repos = (listItem ? listItem.repositories.filter((repo) => repo.enabled && repo.available) : await db.repository.listEnabledByProject(projectId)).filter((repo) => Boolean(this.provider.remote(repo.remoteUrl, site)));
+		if (!repos.length) throw new ChannelError("unknown_repository");
+		if (repos.length > 1) {
+			const primary = await this.primaryIds(projectId);
+			repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
+		}
+		return {
+			project: row,
+			repos
+		};
+	}
+	async primaryIds(projectId) {
+		return new Set((await db.repository.listEnabled()).filter((repo) => repo.projectId === projectId).map((repo) => repo.id));
+	}
+	async project(projectId) {
+		const { project } = await this.repositories(projectId);
+		return project;
+	}
+	async bindingProject(site, repository) {
+		const enabledProjects = new Set((await db.project.listEnabled()).map((project) => project.id));
+		const projectIds = new Set((await db.repository.listEnabled()).filter((repo) => enabledProjects.has(repo.projectId) && this.provider.remote(repo.remoteUrl, site)?.repository === repository).map((repo) => repo.projectId));
+		return projectIds.size === 1 ? [...projectIds][0] : null;
+	}
+	async projectForRepository(repository, site, ticketProjectId) {
+		const resolvedSite = site ?? await this.site();
+		const match = async (name) => {
+			const enabledProjects = await db.project.listEnabled();
+			const byId = new Map(enabledProjects.map((project) => [project.id, project]));
+			const repos = (await db.repository.listEnabled()).filter((repo) => {
+				if (!byId.has(repo.projectId)) return false;
+				const remote = this.provider.remote(repo.remoteUrl, resolvedSite);
+				return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name));
+			});
+			const matchedIds = new Set(repos.map((repo) => repo.projectId));
+			if (ticketProjectId !== void 0 && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
+				const project = byId.get(ticketProjectId);
+				const members = await db.repository.listEnabledByProject(ticketProjectId);
+				if (!project || !repos.some((repo) => members.some((member) => member.id === repo.id))) throw new ChannelError("scope_denied");
+				return [project];
+			}
+			return [...matchedIds].map((id) => byId.get(id));
+		};
+		let matches = await match(repository);
+		if (!matches.length && this.provider.canonicalRepository) {
+			const canonical = await this.provider.canonicalRepository(this, resolvedSite, repository);
+			if (canonical) matches = await match(canonical);
+		}
+		if (matches.length !== 1) throw new ChannelError(matches.length ? "ambiguous_repository" : "unknown_repository");
+		return matches[0];
+	}
+	async scopesOf(project$1) {
+		const site = await this.site();
+		let repos;
+		if (this.provider.requiresAvailableProject) {
+			const current = "available" in project$1 && "repositories" in project$1 ? project$1 : (await project.list()).find((row) => row.id === project$1.id);
+			if (!current || !current.available) return [];
+			repos = current.repositories.filter((repo) => repo.enabled && repo.available);
+		} else repos = await db.repository.listEnabledByProject(project$1.id);
+		const primary = await this.primaryIds(project$1.id);
+		const scopes = /* @__PURE__ */ new Set();
+		for (const repo of repos) {
+			if (!primary.has(repo.id)) continue;
+			const target = this.provider.remote(repo.remoteUrl, site);
+			if (target) scopes.add(this.provider.source(target));
+		}
+		return [...scopes];
+	}
+	async probe(projectId, signal, scope) {
+		return (await this.probeRepository(projectId, scope, signal)).environment;
+	}
+	async probeRepository(projectId, scope, signal) {
+		const { repos } = await this.repositories(projectId);
+		const site = await this.site();
+		const repo = repos.find((row) => !scope || this.provider.source(this.provider.remote(row.remoteUrl, site)) === scope);
+		if (!repo) throw new ChannelError("unknown_repository");
+		const key = JSON.stringify([
+			projectId,
+			repo.id,
+			site,
+			repo.remoteUrl
+		]);
+		const ttl = this.provider.probeTtlMs;
+		if (!ttl) return this.verify(repo, site, signal);
+		const cached = this.probes.get(key);
+		if (cached && Date.now() - cached.at < ttl) return cached.identity;
+		const pending = this.verify(repo, site, signal);
+		const entry = {
+			at: Date.now(),
+			identity: pending
+		};
+		this.probes.set(key, entry);
+		pending.catch(() => {
+			if (this.probes.get(key) === entry) this.probes.delete(key);
+		});
+		return pending;
+	}
+	async verify(repo, site, signal) {
+		if (!(await db.channel.findById(this.provider.id))?.enabled) throw new ChannelError("channel_disabled");
+		const target = this.provider.remote(repo.remoteUrl, site);
+		const bots = (await db.channelAccount.findByRole(this.provider.id, "bot")).filter((account) => account.status === "online");
+		let accountRow;
+		if (this.provider.id === "github") {
+			const userMeta = await this.requestMetadata(site, "user", signal);
+			accountRow = record$2(userMeta.body);
+			if (userMeta.oauthScopes) await db.sourceState.set("github", "token_scopes", userMeta.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
+			else if (userMeta.oauthScopes === null) await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
+		} else accountRow = record$2(await this.request(site, "user", signal));
+		const verified = this.provider.parseIdentity(accountRow);
+		if (!bots.some((bot) => bot.name.toLowerCase() === verified.login.toLowerCase()) || this.provider.verifyAccountActive && !this.provider.verifyAccountActive(accountRow)) throw new ChannelError("account_mismatch");
+		const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal);
+		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, repo);
+		const scope = this.provider.source({
+			site,
+			repository: canonical
+		});
+		const result = {
+			providerId: verified.providerId,
+			login: verified.login,
+			repositoryId,
+			...defaultBranch !== null ? { defaultBranch } : this.provider.id === "github" ? { defaultBranch: null } : {}
+		};
+		const previous = await courier.state(this.provider.id, scope, "verified_environment");
+		if (previous && (previous.providerId !== result.providerId || previous.repositoryId !== result.repositoryId)) throw new ChannelError("environment_identity_changed");
+		await courier.record(this.provider.id, scope, "verified_environment", result);
+		return {
+			scope,
+			environment: result
+		};
+	}
+	async stream(input) {
+		if (this.provider.conditionalFirstPageOnly) {
+			await courier.stream({
+				channel: this.provider.id,
+				scope: input.scope,
+				name: input.name,
+				initial: this.provider.initialCursor(input.baseline),
+				read: (cursor) => this.pages(input.site, input.path, input.signal, {
+					since: cursor.since,
+					etag: cursor.etag ?? void 0
+				}),
+				advance: (cursor, rows, startedAt) => this.provider.advanceCursor(cursor, rows, startedAt),
+				accept: input.accept,
+				signal: input.signal
+			});
+			return;
+		}
+		await courier.stream({
+			channel: this.provider.id,
+			scope: input.scope,
+			name: input.name,
+			initial: this.provider.initialCursor(input.baseline),
+			read: async (cursor) => {
+				const conditional = cursor.etag && cursor.etagSince === cursor.since ? { "If-None-Match": cursor.etag } : void 0;
+				const separator = input.path.includes("?") ? "&" : "?";
+				const value = await this.requestMetadata(input.site, `${input.path}${separator}since=${encodeURIComponent(cursor.since)}&per_page=100`, input.signal, conditional);
+				if (value.notModified) return {
+					rows: [],
+					notModified: true,
+					etag: cursor.etag ?? value.etag
+				};
+				return {
+					rows: array(value.body).map(record$2),
+					notModified: false,
+					etag: value.etag
+				};
+			},
+			advance: (cursor, rows, startedAt) => this.provider.advanceCursor(cursor, rows, startedAt),
+			accept: input.accept,
+			signal: input.signal
+		});
+	}
+	async ensureThread(target, row, projectId) {
+		const url = this.provider.topicUrl ? this.provider.topicUrl(row) : text(row.html_url ?? row.web_url);
+		return recordThread({
+			channel: this.provider.id,
+			refId: this.provider.threadRefId(target),
+			kind: target.kind,
+			title: text(row.title),
+			url,
+			createdAt: timestamp(row.created_at),
+			updatedAt: timestamp(row.updated_at),
+			projectId
+		});
+	}
+	async threadClosed(projectId, thread, outcome, at) {
+		await closeThread({
+			channel: this.provider.id,
+			projectId,
+			thread,
+			outcome,
+			at,
+			closeIssue: async (url) => {
+				const target = this.provider.parse(url, await this.site());
+				if (target.kind !== "issue") return;
+				await this.provider.closeIssue(this, target);
+			}
+		});
+	}
+	async read(value, offset = 0, limit = 50, signal) {
+		const site = await this.site();
+		const target = this.provider.parse(value, site);
+		const project = await this.projectForRepository(this.provider.source(target), site);
+		await this.probe(project.id, signal);
+		const main = record$2(await this.request(target.site, this.provider.apiRoot(target), signal));
+		this.provider.validateTopic(main, target);
+		const items = [this.provider.item(main, target.kind, target)];
+		const comments = (await this.pages(target.site, this.provider.commentsPath(target), signal)).rows;
+		for (const row of comments) items.push(this.provider.item(row, "comment", target));
+		if (this.provider.readExtraStreams) {
+			const extra = await this.provider.readExtraStreams(this, target, signal);
+			items.push(...extra);
+		}
+		items.splice(1, items.length - 1, ...items.slice(1).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)));
+		return {
+			...courier.page(items, offset, limit),
+			next_resource: null
+		};
+	}
+	async normalize(value) {
+		return this.provider.url(this.provider.parse(value, await this.site()));
+	}
+	async readable(value) {
+		try {
+			await this.normalize(value);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	harvest(signal) {
+		return courier.harvest(this.ports.collector, signal);
+	}
+	collect(projectId, branch, signal) {
+		return courier.collect(this.ports.collector, projectId, branch, signal);
+	}
+	collectProject(context, signal) {
+		return this.provider.collectProject(this, context, this.ports, signal);
+	}
+	publish(inboxId, signal) {
+		return courier.publish(this.ports.delivery, inboxId, signal);
+	}
+	flush(signal) {
+		return courier.flush(this.ports.delivery, signal);
+	}
+	async pollInterval(signal) {
+		if (!this.provider.fetchPollInterval) return 60;
+		if (this.serverPoll && Date.now() - this.serverPoll.at < SERVER_POLL_TTL_MS) return this.serverPoll.seconds;
+		try {
+			const seconds = await this.provider.fetchPollInterval(this, signal);
+			this.serverPoll = {
+				at: Date.now(),
+				seconds: seconds ?? 60
+			};
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			this.serverPoll = {
+				at: Date.now(),
+				seconds: 60
+			};
+		}
+		return this.serverPoll.seconds;
+	}
+	pollIntervalSeconds() {
+		return this.serverPoll?.seconds ?? 60;
+	}
+};
+function createGitChannel(provider, runner) {
+	return new GitChannel(provider, runner);
+}
+// src/channel/_shared/mention.ts
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const QUOTE_LINE = /^ {0,3}>/;
+/**
+* 平台不会把围栏代码块、行内代码和引用块里的 @ 解析成 mention，
+* 判定点名之前先剥掉这些区域，避免「引用 bot 名字」被当成点名。
+*/
+function stripCodeAndQuotes(body) {
+	const visible = [];
+	let close = null;
+	for (const line of body.split("\n")) {
+		if (close) {
+			if (close.test(line)) close = null;
+			continue;
+		}
+		const open = FENCE_OPEN.exec(line);
+		if (open) {
+			const marker = open[1];
+			close = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`);
+			continue;
+		}
+		if (QUOTE_LINE.test(line)) continue;
+		visible.push(line);
+	}
+	return stripInlineCode(visible.join("\n"));
+}
+function stripInlineCode(text) {
+	let visible = "";
+	let index = 0;
+	while (index < text.length) {
+		if (text[index] !== "`") {
+			visible += text[index];
+			index += 1;
+			continue;
+		}
+		let size = 1;
+		while (text[index + size] === "`") size += 1;
+		const marker = "`".repeat(size);
+		let cursor = index + size;
+		let end = -1;
+		while (cursor < text.length) {
+			const found = text.indexOf(marker, cursor);
+			if (found < 0) break;
+			cursor = found + size;
+			if (text[found - 1] !== "`" && text[cursor] !== "`") {
+				end = cursor;
+				break;
+			}
+		}
+		if (end < 0) {
+			visible += marker;
+			index += size;
+			continue;
+		}
+		visible += " ";
+		index = end;
+	}
+	return visible;
+}
+const MENTION_PATTERNS = {
+	github: {
+		bot: (name) => new RegExp(`@${escapeRegex$1(name)}(?![a-z0-9-])`, "i"),
+		token: /^@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?![a-z0-9-])/i
+	},
+	gitlab: {
+		bot: (name) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(name)}(?![a-z0-9_.-])`, "i"),
+		token: /^@\w[\w.-]*/
+	}
+};
+function mentionTargets(body, bots, platform) {
+	const visible = stripCodeAndQuotes(body);
+	const pattern = MENTION_PATTERNS[platform];
+	const mentioned = bots.some((bot) => pattern.bot(bot.name).test(visible));
+	const names = new Set(bots.map((bot) => bot.name.toLowerCase()));
+	let mentionedOthers = false;
+	for (let index = visible.indexOf("@"); index >= 0; index = visible.indexOf("@", index + 1)) {
+		const previous = index > 0 ? visible[index - 1] : "";
+		if (previous && /[\w@]/.test(previous)) continue;
+		const match = pattern.token.exec(visible.slice(index));
+		if (!match) continue;
+		const name = match[0].slice(1).toLowerCase();
+		if (!names.has(name)) {
+			mentionedOthers = true;
+			break;
+		}
+	}
+	return {
+		mentioned,
+		mentionedOthers
+	};
+}
+/** GitHub 的 @ 只要求后面不是用户名字符。 */
+function githubMentioned(body, bots) {
+	return mentionTargets(body, bots, "github").mentioned;
+}
+/** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
+function gitlabMentioned(body, bots) {
+	return mentionTargets(body, bots, "gitlab").mentioned;
+}
+function githubMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "github");
+}
+function gitlabMentionTargets(body, bots) {
+	return mentionTargets(body, bots, "gitlab");
+}
+// src/channel/git/change-request.ts
+function isStaleChangeRequestSnapshot(previous, updatedAt, state) {
+	return Boolean(previous && (previous.updatedAt > updatedAt || previous.state === "merged" && state !== "merged"));
+}
+async function isSettledChangeRequest(ticketIds) {
+	if (!ticketIds.length) return false;
+	const [tickets, repoLinks] = await Promise.all([Promise.all(ticketIds.map((id) => db.ticket.findById(id))), db.ticketRepository.listByTickets(ticketIds)]);
+	const reposByTicket = /* @__PURE__ */ new Map();
+	for (const row of repoLinks) {
+		const list = reposByTicket.get(row.ticketId);
+		if (list) list.push(row);
+		else reposByTicket.set(row.ticketId, [row]);
+	}
+	return tickets.every((ticket) => {
+		if (!ticket || !["done", "cancelled"].includes(ticket.status)) return false;
+		const withPr = (reposByTicket.get(ticket.id) ?? []).filter((repo) => Boolean(repo.prUrl));
+		return withPr.length > 0 && withPr.every((repo) => repo.prState === "merged" || repo.prState === "closed");
+	});
+}
+async function syncChangeRequestState(input) {
+	const { projectId, repositoryId, thread, title, state, ciState, skipClosedTickets = false, closedAt, onClosed } = input;
+	if (typeof title === "string" && title && thread.title !== title) await db.thread.setTitle(thread.id, title);
+	const owners = thread.url ? await db.ticket.listByPullRequest(projectId, thread.url) : [];
+	if (thread.url) {
+		for (const ticket of owners) {
+			if (skipClosedTickets && ["done", "cancelled"].includes(ticket.status)) continue;
+			await db.ticketThread.ownPullRequest(ticket.id, thread.id, now());
+			if (repositoryId) {
+				const repoRow = await db.ticketRepository.find(ticket.id, repositoryId);
+				if (repoRow) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === void 0 ? repoRow.ciState : ciState);
+			}
+		}
+		for (const link of await db.ticketRepository.listByPullRequest(thread.url)) {
+			const owner = owners.find((ticket) => ticket.id === link.ticketId) ?? await db.ticket.findById(link.ticketId);
+			if (skipClosedTickets && owner && ["done", "cancelled"].includes(owner.status)) continue;
+			await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === void 0 ? link.ciState : ciState);
+		}
+	}
+	const subscriptions = await db.ticketThread.listTicketIds(thread.id);
+	if (state !== "open" && closedAt && onClosed) await onClosed(projectId, thread, state, closedAt);
+	return subscriptions;
+}
+async function recordChangeRequestCiRevision(input) {
+	const { channelId, projectId, threadId, threadUrl, ref, head, fingerprint, message, subscriptions } = input;
+	const { row: watch } = await db.ciWatch.recordRevision({
+		id: `${channelId}:pull:${ref}`,
+		channelId,
+		kind: "pull",
+		ref,
+		fingerprint,
+		head,
+		updatedAt: now()
+	});
+	const triggerId = `${watch.id}:revision:${watch.revision}`;
+	const at = now();
+	let created = false;
+	if (!await db.trigger.exists(triggerId)) {
+		await db.trigger.ingest({
+			id: triggerId,
+			channelId,
+			threadId,
+			kind: "ci",
+			actorName: null,
+			human: 0,
+			mentioned: 0,
+			text: message,
+			url: threadUrl,
+			at,
+			ref: head
+		});
+		await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
+		created = true;
+	}
+	const deliveries = [];
+	for (const ticketId of subscriptions) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (ticket?.projectId === projectId && !["done", "cancelled"].includes(ticket.status)) deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${triggerId}:ticket:${ticketId}`,
+			origin: "system",
+			kind: "notice",
+			title: message,
+			message,
+			threadId,
+			reason: `发给工单 ${ticketId} 的项目编排`
+		});
+	}
+	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+	else if (created) await triggerRouting.recordEvaluationSkipped(triggerId, "没有可接收该 CI 变化的工单", at);
+}
+// src/channel/_shared/ci.ts
+/** 分支 CI 变更落成 ciWatch、ci 话题与触发；只有订阅了这条话题的票才收到通知。 */
+async function notifyBranchCi(input) {
+	const { row: watch } = await db.ciWatch.recordRevision({
+		id: `${input.channel}:${input.ref}`,
+		channelId: input.channel,
+		kind: "branch",
+		ref: input.ref,
+		fingerprint: input.fingerprint,
+		head: input.head,
+		updatedAt: now()
+	});
+	if (input.silent && watch.revision === 0) return;
+	const threadId = `${input.channel}:${input.ref}`;
+	await db.thread.record({
+		id: threadId,
+		channelId: input.channel,
+		refId: input.ref,
+		kind: "ci",
+		title: input.title,
+		url: null,
+		projectId: input.projectId,
+		triage: "claimed",
+		triagedAt: now(),
+		createdAt: now(),
+		updatedAt: now()
+	});
+	const triggerId = `${watch.id}:revision:${watch.revision}`;
+	const at = now();
+	await db.trigger.ingest({
+		id: triggerId,
+		channelId: input.channel,
+		threadId,
+		kind: "ci",
+		actorName: null,
+		human: 0,
+		mentioned: 0,
+		text: input.message,
+		url: input.url,
+		at,
+		ref: input.head
+	});
+	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
+	const deliveries = [];
+	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
+		deliveries.push({
+			target: ticketTarget(ticket),
+			inboxId: `${triggerId}:ticket:${ticketId}`,
+			origin: "system",
+			kind: "notice",
+			title: input.message,
+			message: input.message,
+			threadId,
+			reason: `发给工单 ${ticketId} 的项目编排`
+		});
+	}
+	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
+	else await triggerRouting.recordEvaluationSkipped(triggerId, "没有订阅该话题的活工单，仅记录 CI 变化", at);
+}
+// src/channel/git/ci.ts
+async function reportBranchCi(input) {
+	await notifyBranchCi(input);
+}
+async function isBranchCiObserved(channelId, projectId, ref, branch) {
+	const threadId = `${channelId}:${ref}`;
+	if ((await db.ticketThread.listFollowers(threadId)).some((follower) => !["done", "cancelled"].includes(follower.status))) return true;
+	const known = await db.ciWatch.findTarget(channelId, "branch", ref);
+	const thread = await db.thread.findById(threadId);
+	if (known && thread) return false;
+	if (!thread) {
+		const at = now();
+		await db.thread.record({
+			id: threadId,
+			channelId,
+			refId: ref,
+			kind: "ci",
+			title: `CI ${branch}`,
+			url: null,
+			projectId,
+			triage: "claimed",
+			triagedAt: at,
+			createdAt: at,
+			updatedAt: at
+		});
+	}
+	return !known;
+}
+async function collectBranchesCi(context, remote, branches, signal) {
+	const seen = /* @__PURE__ */ new Set();
+	for (const branch of branches) {
+		if (!branch || seen.has(branch)) continue;
+		seen.add(branch);
+		try {
+			await remote.provider.collectBranchCi(remote, context.projectId, branch, signal);
+		} catch (error) {
+			if (signal?.aborted) return;
+			context.fail(error, `ci:${branch}`);
+		}
+	}
+}
+// src/channel/git/github/resource.ts
+const GITHUB_SITE = "https://github.com";
+const githubResource = defineService({
+	of(remoteUrl) {
+		if (!remoteUrl) return null;
+		const ssh = /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remoteUrl);
+		if (ssh) return ssh[1].toLowerCase();
+		try {
+			const url = new URL(remoteUrl);
+			if (!["https:", "ssh:"].includes(url.protocol) || url.hostname !== "github.com" || url.password || url.search || url.hash || url.port) return null;
+			return /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.pathname)?.[1]?.toLowerCase() ?? null;
+		} catch {
+			return null;
+		}
+	},
+	remote(remoteUrl) {
+		const repository = githubResource.of(remoteUrl);
+		return repository ? {
+			site: GITHUB_SITE,
+			repository
+		} : null;
+	},
+	renamed(configured, fullName) {
+		const canonical = githubResource.of(`${GITHUB_SITE}/${fullName}`);
+		if (!canonical) throw new ChannelError("invalid_response");
+		return canonical === configured ? null : canonical;
+	},
+	parse(value) {
+		const short = /^github:([^/:]+\/[^/:]+):(issue|pull):([1-9]\d*)$/.exec(value);
+		if (short) return {
+			site: GITHUB_SITE,
+			repository: short[1].toLowerCase(),
+			kind: short[2],
+			number: Number(short[3])
+		};
+		let url;
+		try {
+			url = new URL(value.startsWith("github/") ? `${GITHUB_SITE}/${value.slice(7)}` : value);
+		} catch {
+			throw new ChannelError("invalid_resource");
+		}
+		const match = /^\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/([1-9]\d*)\/?$/i.exec(url.pathname);
+		if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password || url.port || !match) throw new ChannelError("invalid_resource");
+		return {
+			site: GITHUB_SITE,
+			repository: match[1].toLowerCase(),
+			kind: match[2] === "pull" ? "pull" : "issue",
+			number: Number(match[3])
+		};
+	},
+	source(target) {
+		return target.repository;
+	},
+	url(target) {
+		return `${GITHUB_SITE}/${target.repository}/${target.kind === "pull" ? "pull" : "issues"}/${target.number}`;
+	},
+	apiRoot(target) {
+		return `repos/${target.repository}/${target.kind === "pull" ? "pulls" : "issues"}/${target.number}`;
+	},
+	commentsPath(target) {
+		return `repos/${target.repository}/issues/${target.number}/comments`;
+	},
+	threadRefId(target) {
+		return `${target.repository}:${target.number}`;
+	},
+	validate(row, target) {
+		const url = githubResource.parse(text(row.html_url));
+		if (number(row.number) !== target.number || url.repository !== target.repository || url.kind !== target.kind) throw new ChannelError("source_repository_mismatch");
+	},
+	item(row, kind) {
+		const replyToId = row.in_reply_to_id;
+		const replyTo = kind === "review_comment" && typeof replyToId === "number" && Number.isSafeInteger(replyToId) && replyToId > 0 ? String(replyToId) : void 0;
+		return {
+			id: identity(row.id),
+			kind,
+			actor: text(record$2(row.user).login),
+			body: typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
+			url: text(row.html_url),
+			createdAt: timestamp(row.created_at ?? row.submitted_at),
+			updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at),
+			...replyTo ? { replyTo } : {}
+		};
+	}
+});
+// src/channel/git/github/ci.ts
+const githubCi = defineService({
+	async snapshot(remote, root, head, signal) {
+		const previous = await courier.state("github", root.slice(6), `ci_runs:${head}`);
+		const checks = /* @__PURE__ */ new Map();
+		const statuses = /* @__PURE__ */ new Map();
+		const acceptCheck = (check) => {
+			if (check.head_sha !== head) return;
+			const key = `${identity(record$2(check.app).id)}:${text(check.name)}`;
+			const prior = checks.get(key);
+			if (!prior || number(check.id) > number(prior.id) || check.id === prior.id && !(prior.status === "completed" && check.status !== "completed") && timestamp(check.completed_at ?? check.started_at ?? check.created_at) >= timestamp(prior.completed_at ?? prior.started_at ?? prior.created_at)) checks.set(key, check);
+		};
+		const acceptStatus = (status) => {
+			const key = text(status.context);
+			const prior = statuses.get(key);
+			if (!prior || timestamp(status.updated_at ?? status.created_at) > timestamp(prior.updated_at ?? prior.created_at) || timestamp(status.updated_at ?? status.created_at) === timestamp(prior.updated_at ?? prior.created_at) && number(status.id) > number(prior.id)) statuses.set(key, status);
+		};
+		for (const check of previous?.checks ?? []) acceptCheck(check);
+		for (const status of previous?.statuses ?? []) acceptStatus(status);
+		for (const kind of ["check-runs", "status"]) for (let page = 1;; page++) {
+			const response = record$2(await remote.request(GITHUB_SITE, `${root}/commits/${encodeURIComponent(head)}/${kind}?per_page=100&page=${page}`, signal));
+			if (kind === "status" && response.sha !== head) throw new ChannelError("ci_head_mismatch");
+			const rows = array(response[kind === "check-runs" ? "check_runs" : "statuses"]).map(record$2);
+			for (const row of rows) (kind === "check-runs" ? acceptCheck : acceptStatus)(row);
+			if (rows.length < 100) break;
+		}
+		const states = [...checks.values()].map((check) => check.status === "in_progress" ? "running" : check.status !== "completed" ? "pending" : [
+			"success",
+			"neutral",
+			"skipped"
+		].includes(String(check.conclusion)) ? "passing" : "failing");
+		states.push(...[...statuses.values()].map((status) => status.state === "success" ? "passing" : status.state === "pending" ? "pending" : "failing"));
+		const result = {
+			state: states.includes("failing") ? "failing" : states.includes("running") ? "running" : !states.length || states.includes("pending") ? "pending" : "passing",
+			checks: [...checks.values()],
+			statuses: [...statuses.values()]
+		};
+		await courier.record("github", root.slice(6), `ci_runs:${head}`, result);
+		return result;
+	},
+	async branch(remote, projectId, branch, signal, scope) {
+		await remote.project(projectId);
+		const repos = (await db.repository.listEnabledByProject(projectId)).map((repo) => githubResource.of(repo.remoteUrl)).filter((name) => Boolean(name));
+		for (const repository of [...new Set(repos)]) {
+			if (scope && scope !== repository) continue;
+			const ref = `${repository}:branch:${branch}`;
+			if (!await isBranchCiObserved("github", projectId, ref, branch)) continue;
+			await remote.probe(projectId, signal, repository);
+			const head = text(record$2(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal)).sha);
+			const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal);
+			const failing = snapshot.checks.filter((check) => check.status === "completed" && ![
+				"success",
+				"neutral",
+				"skipped"
+			].includes(String(check.conclusion))).map((check) => text(check.name));
+			failing.push(...snapshot.statuses.filter((status) => !["success", "pending"].includes(String(status.state))).map((status) => text(status.context)));
+			await reportBranchCi({
+				channel: "github",
+				projectId,
+				ref,
+				fingerprint: digest({
+					state: snapshot.state,
+					failing: failing.sort()
+				}),
+				head,
+				title: `CI ${branch}`,
+				message: `${branch} CI ${snapshot.state}${failing.length ? `: ${failing.join(", ")}` : ""}`,
+				url: `${GITHUB_SITE}/${repository}/commit/${head}`,
+				silent: !failing.length
+			});
+		}
+	}
+});
+const githubPull = defineService({ async collect(remote, projectId, threadId, signal) {
+	return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
+		await remote.project(projectId);
+		const thread = await db.thread.findById(threadId);
+		if (!thread?.url || thread.kind !== "pull") throw new ChannelError("invalid_pull_request");
+		const target = githubResource.parse(thread.url);
+		const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => githubResource.of(repo.remoteUrl) === target.repository);
+		if (!matchedRepo) throw new ChannelError("source_repository_mismatch");
+		await remote.probe(projectId, signal, target.repository);
+		const root = `repos/${target.repository}`;
+		const detail = record$2(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal));
+		githubResource.validate(detail, target);
+		const head = text(record$2(detail.head).sha);
+		const base = record$2(detail.base);
+		if (text(record$2(base.repo).full_name).toLowerCase() !== target.repository) throw new ChannelError("pull_request_mismatch");
+		const state = detail.merged === true ? "merged" : detail.state === "open" ? "open" : detail.state === "closed" ? "closed" : null;
+		if (!state) throw new ChannelError("invalid_response");
+		const previous = await courier.state("github", target.repository, `pr_fact:${target.number}`);
+		const updatedAt = timestamp(detail.updated_at);
+		if (isStaleChangeRequestSnapshot(previous, updatedAt, state)) return {
+			ok: false,
+			reason: "stale_pr_snapshot"
+		};
+		let ciState = previous?.head === head ? previous.ciState : "pending";
+		let ciError;
+		let ciLocation;
+		let snapshot;
+		try {
+			snapshot = await githubCi.snapshot(remote, root, head, signal);
+			ciState = snapshot.state;
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			ciError = courier.failure(error, false);
+			ciLocation = `pull:${target.number}:ci`;
+		}
+		const fact = {
+			head,
+			base: text(base.ref),
+			state,
+			ciState,
+			collectedAt: now(),
+			updatedAt,
+			ciError,
+			url: text(detail.html_url)
+		};
+		await courier.record("github", target.repository, `pr_fact:${target.number}`, fact);
+		const closedAt = state === "merged" ? timestamp(detail.merged_at ?? detail.closed_at ?? detail.updated_at) : state === "closed" ? timestamp(detail.closed_at ?? detail.updated_at) : void 0;
+		const subscriptions = await syncChangeRequestState({
+			projectId,
+			repositoryId: matchedRepo.id,
+			thread,
+			title: typeof detail.title === "string" ? detail.title : null,
+			state,
+			ciState,
+			closedAt,
+			onClosed: (id, row, outcome, at) => remote.threadClosed(id, row, outcome, at)
+		});
+		const fingerprint = digest({
+			head,
+			state,
+			ciState,
+			ciError,
+			checks: snapshot?.checks,
+			statuses: snapshot?.statuses
+		});
+		const ref = `${target.repository}:${target.number}`;
+		const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ""}`;
+		await recordChangeRequestCiRevision({
+			channelId: "github",
+			projectId,
+			threadId,
+			threadUrl: thread.url,
+			ref,
+			head,
+			fingerprint,
+			message,
+			subscriptions
+		});
+		return {
+			ok: !ciError,
+			...ciError ? {
+				reason: ciError,
+				location: ciLocation
+			} : {}
+		};
+	});
+} });
+// src/channel/git/github/reply.ts
+const MAX_PARENT_HOPS = 16;
+function missing$1(error) {
+	return error instanceof ChannelError && error.code === "not_found";
+}
+function positiveInteger(value) {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+function inThread(row, target) {
+	if (typeof row.html_url === "string" && row.html_url) try {
+		const parsed = githubResource.parse(row.html_url);
+		return parsed.kind === "pull" && parsed.repository === target.repository && parsed.number === target.number;
+	} catch {
+		return false;
+	}
+	if (typeof row.pull_request_url === "string" && row.pull_request_url) {
+		const match = /\/repos\/([^/]+\/[^/]+)\/pulls\/([1-9]\d*)$/.exec(row.pull_request_url);
+		return Boolean(match && match[1].toLowerCase() === target.repository && Number(match[2]) === target.number);
+	}
+	return true;
+}
+function triggerCommentId(reply, target) {
+	if (reply.triggerUrl) try {
+		const parsed = githubResource.parse(reply.triggerUrl);
+		if (parsed.kind !== "pull" || parsed.repository !== target.repository || parsed.number !== target.number) return null;
+		const match = /^#discussion_r([1-9]\d*)$/.exec(new URL(reply.triggerUrl).hash);
+		if (match) {
+			const id = Number(match[1]);
+			return Number.isSafeInteger(id) ? id : null;
+		}
+	} catch {
+		return null;
+	}
+	const parts = reply.triggerId.split(":");
+	if (parts.at(-2) !== "review_comment") return null;
+	const suffix = parts.at(-1);
+	if (!suffix || !/^[1-9]\d*$/.test(suffix)) return null;
+	const id = Number(suffix);
+	return Number.isSafeInteger(id) ? id : null;
+}
+async function resolveRoot(remote, target, commentId, signal) {
+	let current = commentId;
+	const seen = /* @__PURE__ */ new Set();
+	for (let hop = 0; hop < MAX_PARENT_HOPS; hop += 1) {
+		if (seen.has(current)) return null;
+		seen.add(current);
+		let row;
+		try {
+			row = record$2(await remote.request(target.site, `repos/${target.repository}/pulls/comments/${current}`, signal));
+		} catch (error) {
+			if (missing$1(error)) return null;
+			throw error;
+		}
+		if (!inThread(row, target)) return null;
+		if (positiveInteger(row.in_reply_to_id)) {
+			current = row.in_reply_to_id;
+			continue;
+		}
+		return current;
+	}
+	return null;
+}
+const githubReply = defineService({
+	async comments(remote, target, signal) {
+		const rows = (await remote.pages(target.site, githubResource.commentsPath(target), signal)).rows;
+		if (target.kind === "pull") rows.push(...(await remote.pages(target.site, `${githubResource.apiRoot(target)}/comments`, signal)).rows);
+		return rows;
+	},
+	async reply(remote, target, body, reply, signal) {
+		if (target.kind === "pull") {
+			const commentId = triggerCommentId(reply, target);
+			const root = commentId ? await resolveRoot(remote, target, commentId, signal) : null;
+			if (root) try {
+				return record$2(await remote.request(target.site, `repos/${target.repository}/pulls/${target.number}/comments/${root}/replies`, signal, "POST", { body }));
+			} catch (error) {
+				if (!missing$1(error)) throw error;
+			}
+		}
+		return record$2(await remote.request(target.site, githubResource.commentsPath(target), signal, "POST", { body }));
+	}
+});
+// src/channel/_shared/proxy.ts
+async function channelProxyEnvironment(url, inherited) {
+	const env = { ...inherited };
+	const overlay = proxyEnvironmentForChild();
+	const explicit = Object.entries(inherited).some(([name, value]) => /^(?:https?|all)_proxy$/i.test(name) && Boolean(value?.trim()));
+	for (const [name, value] of Object.entries(overlay)) if (value === void 0) delete env[name];
+	else env[name] = value;
+	if (process.platform !== "win32" || explicit || Object.keys(overlay).length) return env;
+	const settings = await new Promise((resolve) => {
+		execFile("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
+			windowsHide: true,
+			timeout: 3e3,
+			maxBuffer: 65536
+		}, (error, stdout) => resolve(error ? "" : stdout));
+	});
+	if (!/^\s*ProxyEnable\s+REG_DWORD\s+0x0*1\s*$/im.test(settings)) return env;
+	if ((/^\s*ProxyOverride\s+REG_SZ\s+(\S.*)$/im.exec(settings)?.[1].trim())?.split(";").some((pattern) => bypasses(url.hostname, pattern.trim()))) return env;
+	const raw = /^\s*ProxyServer\s+REG_SZ\s+(\S.*)$/im.exec(settings)?.[1].trim();
+	if (!raw) return env;
+	const selected = raw.includes("=") ? raw.split(";").map((part) => part.trim()).find((part) => part.toLowerCase().startsWith(`${url.protocol.slice(0, -1)}=`))?.slice(url.protocol.length) : raw;
+	if (!selected) return env;
+	try {
+		const proxy = new URL(selected.includes("://") ? selected : `http://${selected}`);
+		if (!["http:", "https:"].includes(proxy.protocol) || !proxy.hostname || proxy.pathname !== "/" || proxy.search || proxy.hash) return env;
+		env.HTTP_PROXY = proxy.href;
+		env.HTTPS_PROXY = proxy.href;
+		delete env.http_proxy;
+		delete env.https_proxy;
+	} catch {}
+	return env;
+}
+function bypasses(hostname, pattern) {
+	if (!pattern) return false;
+	if (pattern.toLowerCase() === "<local>") return !hostname.includes(".") && !hostname.includes(":");
+	const escaped = pattern.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replaceAll("*", ".*");
+	return new RegExp(`^${escaped}$`, "i").test(hostname);
+}
+// src/channel/git/github/response.ts
+function parseResponse(raw) {
+	const text = raw.replaceAll("\r\n", "\n");
+	const separator = text.indexOf("\n\n");
+	const header = separator < 0 ? text : text.slice(0, separator);
+	const body = separator < 0 ? "" : text.slice(separator + 2).trim();
+	const status = Number(/^HTTP\/\S+ (\d+)/m.exec(header)?.[1]);
+	if (!Number.isSafeInteger(status)) throw new ChannelError("invalid_response");
+	const headers = {};
+	for (const line of header.split("\n")) {
+		const colon = line.indexOf(":");
+		if (colon <= 0) continue;
+		const name = line.slice(0, colon).trim().toLowerCase();
+		if (!/^[\w-]+$/.test(name)) continue;
+		headers[name] = line.slice(colon + 1).trim();
+	}
+	if (!body) return {
+		status,
+		headers,
+		body: null
+	};
+	try {
+		return {
+			status,
+			headers,
+			body: JSON.parse(body)
+		};
+	} catch {
+		throw new ChannelError("invalid_response");
+	}
+}
+// src/channel/git/registry.ts
+const providers = /* @__PURE__ */ new Map();
+const builtinIds$1 = ["github", "gitlab"];
+const builtinNames$1 = new Set(builtinIds$1);
+function registerGitProvider(provider) {
+	providers.set(provider.id, provider);
+}
+function getGitProvider(id) {
+	return providers.get(id);
+}
+function listGitProviders() {
+	return [...providers.values()];
+}
+function listGitChannelIds() {
+	if (providers.size > 0) return listGitProviders().map((provider) => provider.id);
+	return [...builtinIds$1];
+}
+function isGitChannelId(value) {
+	return builtinNames$1.has(value) || providers.has(value);
+}
+function hasGitCapability(capabilities, capability) {
+	if (capabilities instanceof Set) return capabilities.has(capability);
+	return capabilities.includes(capability);
+}
+function toChannelGitCapabilities(provider) {
+	return {
+		customHost: hasGitCapability(provider.capabilities, "custom_host"),
+		allowHttp: hasGitCapability(provider.capabilities, "allow_http"),
+		deviceAuth: hasGitCapability(provider.capabilities, "device_auth"),
+		tokenAuth: hasGitCapability(provider.capabilities, "token_auth"),
+		pollInterval: hasGitCapability(provider.capabilities, "poll_interval")
+	};
+}
+async function resolveGitProviderForRemote(url, host) {
+	if (!url) return null;
+	for (const provider of listGitProviders()) {
+		let site;
+		try {
+			site = host !== void 0 ? provider.normalizeSite(host) : await provider.site();
+		} catch {
+			continue;
+		}
+		const target = provider.remote(url, site);
+		if (target) return {
+			provider,
+			target
+		};
+	}
+	return null;
+}
+async function resolveGitProviderForResource(value, host) {
+	for (const provider of listGitProviders()) {
+		let site;
+		try {
+			site = host !== void 0 ? provider.normalizeSite(host) : await provider.site();
+		} catch {
+			continue;
+		}
+		try {
+			return {
+				provider,
+				resource: provider.parse(value, site)
+			};
+		} catch {
+			continue;
+		}
+	}
+	return null;
+}
+// src/service/shell.ts
+const directory = join(DSH_PLUGIN_HOME, "role-cli");
+const bin = join(directory, "bin");
+const pctBin = join(directory, "pct-bin");
+const gitconfig = join(directory, "gitconfig");
+const tokens = [
+	"GH_TOKEN",
+	"GITHUB_TOKEN",
+	"GH_ENTERPRISE_TOKEN",
+	"GITHUB_ENTERPRISE_TOKEN",
+	"GITLAB_TOKEN",
+	"GLAB_TOKEN",
+	"OAUTH_TOKEN",
+	"CI_JOB_TOKEN"
+];
+const cleared = [
+	...tokens,
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_INDEX_FILE",
+	"GIT_PREFIX",
+	"GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_NAMESPACE",
+	"GIT_CONFIG",
+	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG_PARAMETERS",
+	"SSH_ASKPASS",
+	"GIT_AUTHOR_NAME",
+	"GIT_AUTHOR_EMAIL",
+	"GIT_COMMITTER_NAME",
+	"GIT_COMMITTER_EMAIL"
+];
+const HOST_DEFAULT_UNSET = [
+	"GH_CONFIG_DIR",
+	"GH_HOST",
+	...tokens
+];
+const ROLE_MARKER = "DSH_SUPERMESH_ROLE";
+const AUTO_MERGE_REJECT = "gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.";
+const ROLE_ENV_REJECT = "Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.";
+const SHELL_TOOL_NAMES = /* @__PURE__ */ new Set([
+	"pwsh",
+	"bash",
+	"run_code"
+]);
+const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i;
+const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i;
+const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i;
+const CLI_PUBLISH_OPERATION = /(?:^|[\s'"`(,[\]])(?:pr\s+(?:create|merge|edit|close|comment|review)|mr\s+(?:create|merge|edit|close|note|approve)|api(?=[\s'"`),\]&|;]|$)|repo\s+(?:create|delete|edit|fork)|release\s+create|issue\s+create|auth\s+(?:login|logout|refresh|switch|setup-git))/i;
+const CLI_SPAWN_PUBLISH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`](?:gh|glab)['"`][^\n]*?['"`](?:api|create|merge|auth|repo)['"`]/i;
+let restore;
+let writing$2 = Promise.resolve();
+let basePath = "";
+let roleProviderEnvironment = {};
+let providerReady = {};
+function cliNamesPattern() {
+	const names = listGitProviders().map((provider) => escapeRegex$1(provider.cliName));
+	return names.length ? names.join("|") : "gh|glab";
+}
+const shell = defineService({
+	async start() {
+		if (restore) throw new Error("shell_already_started");
+		basePath = (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
+		await refresh();
+		const ctx = getServerContext(server);
+		const active = new AsyncLocalStorage();
+		const disposers = [ctx.shellEnv.register({
+			name: "supermesh-role",
+			variables: { DSH_SUPERMESH_ROLE: { description: "Supermesh 角色会话标记。" } },
+			resolve: (execution) => {
+				const agent = execution.agent;
+				const role = agent ? session.roleOf(agent) : null;
+				return role ? { DSH_SUPERMESH_ROLE: role } : {};
+			}
+		})];
+		const dispose = () => {
+			for (const remove of disposers.reverse()) remove();
+			active.disable();
+		};
+		try {
+			disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
+				if (!SHELL_TOOL_NAMES.has(name) || !agent) return;
+				if (!session.roleOf(agent)) {
+					if (session.isWorkerHint(agent)) return "Supermesh Worker 身份或角色环境尚未恢复；已拒绝执行 Shell 及发布/账号操作，请重新加载插件或重启宿主。";
+					return;
+				}
+				if (host) return "Supermesh 机器人身份只在本机 Shell 可用。";
+				if (name === "run_code") return;
+				const command = args && typeof args === "object" && "command" in args && typeof args.command === "string" ? args.command : void 0;
+				if (command === void 0) return "缺少 Shell 命令。";
+				if (writesAuthentication(command)) return "禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。";
+				const unavailable = unavailablePublishIdentity(command);
+				if (unavailable) return unavailable;
+			}));
+			disposers.push(ctx.on("tools/execute", ({ name, agent }, next) => {
+				if (!SHELL_TOOL_NAMES.has(name) || !agent) return next();
+				const role = session.roleOf(agent);
+				if (!role) return next();
+				const dialect = name === "pwsh" ? "pwsh" : name === "bash" ? "bash" : void 0;
+				return active.run({
+					role,
+					tool: name,
+					...dialect ? { dialect } : {}
+				}, next);
+			}));
+			disposers.push(ctx.on("internal/get", (_ctx, key, _error, next) => {
+				const current = key === "shell" ? active.getStore() : void 0;
+				if (!current?.dialect) return next();
+				return roleShell(next(), current.dialect, current.role);
+			}));
+			const restoreSubprocess = patchSubprocess(active);
+			if (restoreSubprocess) disposers.push(restoreSubprocess);
+			restore = dispose;
+		} catch (error) {
+			dispose();
+			throw error;
+		}
+		return async () => {
+			const release = restore;
+			restore = void 0;
+			release?.();
+			await writing$2;
+		};
+	},
+	commandEnvironment() {
+		return { ...process.env };
+	},
+	hostDefaultCommandEnvironment() {
+		const env = { ...process.env };
+		for (const key of HOST_DEFAULT_UNSET) delete env[key];
+		env.PATH = effectiveBasePath();
+		return env;
+	},
+	async hostDefaultCli(cli) {
+		return nativeCli(cli, effectiveBasePath());
+	},
+	botCommandEnvironment() {
+		const env = { ...process.env };
+		for (const key of tokens) delete env[key];
+		const currentPath = effectiveBasePath();
+		env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin;
+		env[ROLE_MARKER] = "worker";
+		env.GIT_CONFIG_GLOBAL = gitconfig;
+		env.GIT_CONFIG_NOSYSTEM = "1";
+		env.GIT_ASKPASS = "";
+		env.GIT_TERMINAL_PROMPT = "0";
+		Object.assign(env, roleProviderEnvironment);
+		return env;
+	},
+	refresh() {
+		if (!restore) return Promise.resolve();
+		const next = writing$2.then(refresh);
+		writing$2 = next.catch(() => void 0);
+		return next;
+	}
+});
+function roleEnvironment(role, currentPath = basePath, includePctBin = false) {
+	return {
+		[ROLE_MARKER]: role,
+		PATH: rolePath(currentPath, includePctBin),
+		GIT_CONFIG_GLOBAL: gitconfig,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_ASKPASS: "",
+		GIT_TERMINAL_PROMPT: "0",
+		...roleProviderEnvironment
+	};
+}
+function rolePath(currentPath, includePctBin = false) {
+	const prefixes = includePctBin ? [pctBin, bin] : [bin];
+	const generated = new Set(prefixes.map((path) => resolve(path).toLowerCase()));
+	return [...prefixes, ...currentPath.split(delimiter).filter((path) => path && !generated.has(resolve(path).toLowerCase()))].join(delimiter);
+}
+function patchSubprocess(active) {
+	const service = getServerContext(server).get("subprocess");
+	if (!service) return void 0;
+	const original = service[Symbol.for("cordis.original")];
+	const raw = original && typeof original === "object" ? original : service;
+	const restores = [];
+	const spawnOriginal = raw.spawn;
+	if (typeof spawnOriginal === "function") {
+		const hadOwn = Object.hasOwn(raw, "spawn");
+		raw.spawn = (spec) => {
+			const current = active.getStore();
+			return spawnOriginal.call(raw, current ? applyRoleSpawnEnvironment(spec, current) : spec);
+		};
+		restores.push(() => {
+			if (hadOwn) raw.spawn = spawnOriginal;
+			else Reflect.deleteProperty(raw, "spawn");
+		});
+	}
+	const terminalOriginal = raw.spawnTerminal;
+	if (typeof terminalOriginal === "function") {
+		const hadOwn = Object.hasOwn(raw, "spawnTerminal");
+		raw.spawnTerminal = (spec) => {
+			const current = active.getStore();
+			return terminalOriginal.call(raw, current ? applyRoleTerminalEnvironment(spec, current) : spec);
+		};
+		restores.push(() => {
+			if (hadOwn) raw.spawnTerminal = terminalOriginal;
+			else Reflect.deleteProperty(raw, "spawnTerminal");
+		});
+	}
+	return () => {
+		for (const restoreMethod of restores.reverse()) restoreMethod();
+	};
+}
+function applyRoleSpawnEnvironment(spec, current) {
+	const env = spec.env ?? {};
+	const currentPath = readEnvironment(env, "PATH") ?? basePath;
+	const overrides = { ...roleEnvironment(current.role, currentPath, current.tool === "run_code") };
+	for (const key of tokens) overrides[key] = void 0;
+	for (const key of cleared) overrides[key] = void 0;
+	return {
+		...spec,
+		env: mergeEnvironment(env, overrides)
+	};
+}
+function applyRoleTerminalEnvironment(spec, current) {
+	const env = spec.env ?? {};
+	const currentPath = readEnvironment(env, "PATH") ?? basePath;
+	return {
+		...spec,
+		env: mergeEnvironment(env, roleEnvironment(current.role, currentPath, current.tool === "run_code"))
+	};
+}
+function readEnvironment(env, name) {
+	if (Object.hasOwn(env, name)) return env[name];
+	if (process.platform !== "win32") return void 0;
+	const key = Object.keys(env).find((item) => item.toLowerCase() === name.toLowerCase());
+	return key ? env[key] : void 0;
+}
+function mergeEnvironment(base, overrides) {
+	const result = { ...base };
+	for (const [key, value] of Object.entries(overrides)) {
+		if (process.platform === "win32") {
+			for (const existing of Object.keys(result)) if (existing !== key && existing.toLowerCase() === key.toLowerCase()) delete result[existing];
+		}
+		result[key] = value;
+	}
+	return result;
+}
+function roleShell(executor, dialect, role) {
+	const resolveRequest = (request) => {
+		const env = { ...request.env };
+		for (const key of tokens) delete env[key];
+		return executor.resolve({
+			...request,
+			command: initialization(dialect) + request.command,
+			env: {
+				...env,
+				...roleEnvironment(role, env.PATH ?? basePath)
+			}
+		});
+	};
+	return new Proxy(executor, { get(target, property) {
+		if (property === "resolve") return resolveRequest;
+		if (property === "execute") return target.execute.bind(target);
+		return Reflect.get(target, property);
+	} });
+}
+function writesAuthentication(command) {
+	const cliAuthPattern = new RegExp(`\\b(?:${cliNamesPattern()})(?:\\.exe|\\.cmd)?\\s+auth\\s+(?:setup-git|login|logout|switch|refresh)\\b`, "i");
+	return command.replaceAll(/["'`]/g, "").split(/[;&|\n]/).some((part) => {
+		if (cliAuthPattern.test(part)) return true;
+		const words = part.toLowerCase().trim().split(/\s+/);
+		const gitIndex = words.findIndex((word) => /(?:^|[\\/])git(?:\.exe)?$/.test(word));
+		const config = words.indexOf("config", gitIndex + 1);
+		if (gitIndex < 0 || config < 0) return false;
+		for (const word of words.slice(config + 1)) {
+			if (/^(?:--get(?:-all|-regexp|-urlmatch)?|--list|get|list)$/.test(word)) return false;
+			if (/^(?:credential\.|http\..*extraheader|include(?:if)?\.)/.test(word)) return true;
+		}
+		return false;
+	});
+}
+function publishesOrAccounts(command) {
+	return GIT_PUSH.test(command) || GIT_SPAWN_PUSH.test(command) || CLI_CALL.test(command) && CLI_PUBLISH_OPERATION.test(command) || CLI_SPAWN_PUBLISH.test(command);
+}
+function unavailablePublishIdentity(command) {
+	if (!publishesOrAccounts(command)) return void 0;
+	const usesGh = /(?<![\w-])gh(?![\w-])/.test(command);
+	const usesGlab = /(?<![\w-])glab(?![\w-])/.test(command);
+	if (usesGh && !providerReady.github) return "GitHub 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitHub 渠道，不会回退到宿主凭据。";
+	if (usesGlab && !providerReady.gitlab) return "GitLab 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitLab 渠道，不会回退到宿主凭据。";
+	if (!usesGh && !usesGlab && !providerReady.github && !providerReady.gitlab) return "GitHub / GitLab 机器人凭据不可用，禁止在角色会话中推送或发布；请先连接渠道，不会回退到宿主凭据。";
+}
+async function writeAutoMergeDefaultShim(cli, shellPath) {
+	const native = await nativeCli(cli);
+	const escaping = HOST_DEFAULT_UNSET;
+	const shGuard = [
+		"gh_allowed=",
+		"if [ \"$1\" = pr ] && [ \"$2\" = merge ]; then",
+		"  gh_auto=; gh_merge=; gh_match=; gh_disable=",
+		"  for gh_arg in \"$@\"; do",
+		"    case \"$gh_arg\" in",
+		"      --auto) gh_auto=1 ;;",
+		"      --merge) gh_merge=1 ;;",
+		"      --match-head-commit) gh_match=1 ;;",
+		"      --disable-auto) gh_disable=1 ;;",
+		"    esac",
+		"  done",
+		"  if [ -n \"$gh_disable\" ] || { [ -n \"$gh_auto\" ] && [ -n \"$gh_merge\" ] && [ -n \"$gh_match\" ]; }; then gh_allowed=1; fi",
+		"fi",
+		`if [ -z "$gh_allowed" ]; then echo ${quote(AUTO_MERGE_REJECT)} >&2; exit 1; fi`
+	];
+	const cmdGuard = [
+		"if /I not \"%~1\"==\"pr\" goto reject",
+		"if /I not \"%~2\"==\"merge\" goto reject",
+		"set \"GH_AUTO=\"",
+		"set \"GH_MERGE=\"",
+		"set \"GH_MATCH=\"",
+		"set \"GH_DISABLE=\"",
+		":guard",
+		"if \"%~1\"==\"\" goto guard_done",
+		"if /I \"%~1\"==\"--auto\" set \"GH_AUTO=1\"",
+		"if /I \"%~1\"==\"--merge\" set \"GH_MERGE=1\"",
+		"if /I \"%~1\"==\"--match-head-commit\" set \"GH_MATCH=1\"",
+		"if /I \"%~1\"==\"--disable-auto\" set \"GH_DISABLE=1\"",
+		"shift",
+		"goto guard",
+		":guard_done",
+		"if defined GH_DISABLE goto allow",
+		"if defined GH_AUTO if defined GH_MERGE if defined GH_MATCH goto allow",
+		":reject",
+		`echo ${AUTO_MERGE_REJECT} 1>&2`,
+		"exit /b 1",
+		":allow"
+	];
+	const shim = `${cli}-default`;
+	await own(join(bin, shim), [
+		"#!/bin/sh",
+		...wrapperRoleGuardSh(),
+		...shGuard,
+		...escaping.map((key) => `unset ${key}`),
+		`export PATH=${quote(shellPath)}`,
+		native ? `exec ${quote(native.replaceAll("\\", "/"))} "$@"` : `echo ${cli} is not installed >&2; exit 127`,
+		""
+	].join("\n"), 448);
+	await own(join(bin, `${shim}.cmd`), [
+		"@echo off",
+		"setlocal",
+		...wrapperRoleGuardCmd(),
+		...cmdGuard,
+		...escaping.map((key) => `set "${key}="`),
+		`set "PATH=${basePath.replaceAll("%", "%%")}"`,
+		native ? `"${native.replaceAll("%", "%%")}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
+		"exit /b %errorlevel%",
+		":missing",
+		`echo ${ROLE_ENV_REJECT} 1>&2`,
+		"exit /b 1",
+		""
+	].join("\r\n"), 448);
+}
+async function refresh() {
+	const providers = listGitProviders();
+	const [channelRows, accountRows, repositories] = await Promise.all([
+		db.channel.listAll(),
+		db.channelAccount.listAll(),
+		db.repository.listAll()
+	]);
+	const entries = await Promise.all(providers.map(async (provider) => {
+		const [connection, view] = await Promise.all([git$1.connection(provider.id), git$1.buildChannelView(provider.id, channelRows, accountRows)]);
+		const site = provider.normalizeSite(connection.host ?? provider.defaultHost);
+		return {
+			provider,
+			connection,
+			view,
+			site,
+			host: new URL(site).host
+		};
+	}));
+	await Promise.all([
+		bin,
+		pctBin,
+		...providers.map((provider) => join(directory, provider.cliName))
+	].map((path) => mkdir(path, {
+		recursive: true,
+		mode: 448
+	})));
+	const shellPath = shellPathOf(basePath);
+	const cmd = (value) => value.replaceAll("%", "%%");
+	const nativeGit = await nativeCli("git");
+	if (process.platform === "win32") {
+		await rm(join(pctBin, "git"), { force: true });
+		await own(join(pctBin, "git.cmd"), [
+			"@echo off",
+			"setlocal",
+			...[...tokens, ...cleared].map((key) => `set "${key}="`),
+			`set "${ROLE_MARKER}=worker"`,
+			`set "GIT_CONFIG_GLOBAL=${cmd(gitconfig)}"`,
+			"set \"GIT_CONFIG_NOSYSTEM=1\"",
+			"set \"GIT_ASKPASS=\"",
+			"set \"GIT_TERMINAL_PROMPT=0\"",
+			nativeGit ? `"${cmd(nativeGit)}" %*` : "echo git is not installed 1>&2 & exit /b 127",
+			"exit /b %errorlevel%",
+			""
+		].join("\r\n"), 448);
+	} else {
+		await rm(join(pctBin, "git.cmd"), { force: true });
+		await own(join(pctBin, "git"), [
+			"#!/bin/sh",
+			...[...tokens, ...cleared].map((key) => `unset ${key}`),
+			`export ${ROLE_MARKER}=worker`,
+			`export GIT_CONFIG_GLOBAL=${quote(gitconfig)}`,
+			"export GIT_CONFIG_NOSYSTEM=1",
+			"export GIT_ASKPASS=",
+			"export GIT_TERMINAL_PROMPT=0",
+			nativeGit ? `exec ${quote(nativeGit)} "$@"` : "echo git is not installed >&2; exit 127",
+			""
+		].join("\n"), 448);
+	}
+	providerReady = Object.fromEntries(entries.map((entry) => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]));
+	roleProviderEnvironment = {};
+	for (const { provider, host } of entries) {
+		roleProviderEnvironment[provider.cliEnv.configEnv] = join(directory, provider.cliName);
+		if (provider.cliEnv.hostEnv) roleProviderEnvironment[provider.cliEnv.hostEnv] = host;
+		for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) roleProviderEnvironment[key] = value;
+	}
+	for (const { provider, connection, view, site, host } of entries) {
+		const bot = view.accounts.find((account) => account.role === "bot")?.name ?? "";
+		if (provider.hostsConfig) {
+			const configFile = provider.cliConfigFile ?? "config.yml";
+			const activeToken = connection.enabled && connection.token ? connection.token : "";
+			await own(join(directory, provider.cliName, configFile), provider.hostsConfig(site, activeToken, bot));
+		}
+		const cli = provider.cliName;
+		if (!connection.enabled || !connection.token) {
+			await own(join(bin, cli), `#!/bin/sh\necho '${cli} bot is disabled' >&2\nexit 1\n`, 448);
+			await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 448);
+		} else {
+			const executable = await nativeCli(cli);
+			const keyringEntries = Object.entries(provider.cliEnv.keyringEnv ?? {});
+			const botEnv = [
+				...tokens.map((key) => `unset ${key}`),
+				`export PATH=${quote(shellPath)}`,
+				`export ${provider.cliEnv.configEnv}=${quote(join(directory, cli).replaceAll("\\", "/"))}`,
+				...provider.cliEnv.hostEnv ? [`export ${provider.cliEnv.hostEnv}=${quote(host)}`] : [],
+				...keyringEntries.map(([key, value]) => `export ${key}=${value}`)
+			];
+			await own(join(bin, cli), [
+				"#!/bin/sh",
+				...wrapperRoleGuardSh(),
+				...botEnv,
+				executable ? `exec ${quote(executable.replaceAll("\\", "/"))} "$@"` : `echo '${cli} is not installed' >&2; exit 127`,
+				""
+			].join("\n"), 448);
+			const botCmd = [
+				...tokens.map((key) => `set "${key}="`),
+				`set "PATH=${cmd(basePath)}"`,
+				`set "${provider.cliEnv.configEnv}=${cmd(join(directory, cli))}"`,
+				...provider.cliEnv.hostEnv ? [`set "${provider.cliEnv.hostEnv}=${host}"`] : [],
+				...keyringEntries.map(([key, value]) => `set "${key}=${value}"`)
+			];
+			await own(join(bin, `${cli}.cmd`), [
+				"@echo off",
+				"setlocal",
+				...wrapperRoleGuardCmd(),
+				...botCmd,
+				executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
+				"exit /b %errorlevel%",
+				":missing",
+				`echo ${ROLE_ENV_REJECT} 1>&2`,
+				"exit /b 1",
+				""
+			].join("\r\n"), 448);
+		}
+		if (hasGitCapability(provider.capabilities, "auto_merge_default_cli")) await writeAutoMergeDefaultShim(cli, shellPath);
+	}
+	const gitQuote = (value) => JSON.stringify(value);
+	const cliPath = (cli) => quote(join(bin, cli).replaceAll("\\", "/"));
+	const effectiveIdentityOf = (entry) => {
+		const botLogin = entry.view.accounts.find((account) => account.role === "bot")?.name?.trim() ?? "";
+		const name = entry.view.commitName.trim() || botLogin;
+		const email = entry.view.commitEmail.trim() || entry.view.commitEmailSuggestion.trim() || (botLogin ? `${botLogin}@users.noreply.${entry.host}` : "");
+		return name && email ? {
+			name,
+			email
+		} : null;
+	};
+	const defaultEntry = entries.find((entry) => entry.provider.id === "github" && effectiveIdentityOf(entry)) ?? entries.find((entry) => effectiveIdentityOf(entry));
+	const defaultIdentity = defaultEntry ? effectiveIdentityOf(defaultEntry) : null;
+	const lines = [
+		"[user]",
+		...defaultIdentity ? [`\tname = ${gitQuote(defaultIdentity.name)}`, `\temail = ${gitQuote(defaultIdentity.email)}`] : [],
+		"	useConfigOnly = true",
+		"[credential]",
+		"	helper ="
+	];
+	for (const { provider, site } of entries) if (provider.gitCredentialHelper) lines.push(`[credential "${site}"]`, `\thelper = ${gitQuote(provider.gitCredentialHelper(site, cliPath(provider.cliName)))}`);
+	for (const { provider, site } of entries) {
+		const rules = provider.gitInsteadOf?.(site) ?? [];
+		const grouped = /* @__PURE__ */ new Map();
+		for (const [targetUrl, sourceUrl] of rules) {
+			const list = grouped.get(targetUrl) ?? [];
+			list.push(sourceUrl);
+			grouped.set(targetUrl, list);
+		}
+		for (const [targetUrl, sources] of grouped) lines.push(`[url "${targetUrl}"]`, ...sources.map((sourceUrl) => `\tinsteadOf = ${sourceUrl}`));
+	}
+	lines.push("[filter \"lfs\"]", "	clean = git-lfs clean -- %f", "	smudge = git-lfs smudge -- %f", "	process = git-lfs filter-process", "	required = true");
+	const entriesById = new Map(entries.map((entry) => [entry.provider.id, entry]));
+	const resolveProviderId = async (remoteUrl) => {
+		return (await git$1.resolveForRemote(remoteUrl))?.provider.id ?? null;
+	};
+	for (const repo of repositories) {
+		if (!repo.remoteUrl) continue;
+		const providerId = await resolveProviderId(repo.remoteUrl);
+		const entry = providerId ? entriesById.get(providerId) : void 0;
+		const resolvedIdentity = entry ? effectiveIdentityOf(entry) : null;
+		if (!resolvedIdentity) continue;
+		const identity = join(directory, `${repo.id}.gitconfig`);
+		await own(identity, `[user]\n\tname = ${gitQuote(resolvedIdentity.name)}\n\temail = ${gitQuote(resolvedIdentity.email)}\n`);
+		const repositoryGitdir = join(repo.directory, ".git").replaceAll("\\", "/");
+		for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`]) lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`);
+	}
+	await own(gitconfig, `${lines.join("\n")}\n`);
+}
+function initialization(dialect) {
+	const check = String.raw`git config --show-scope --name-only --get-regexp '^(credential\..*|http\..*extraheader)$'`;
+	const conflict = "Supermesh: cannot verify isolated credentials; check local/worktree Git configuration.";
+	if (dialect === "pwsh") return [
+		...cleared.map((key) => `$env:${key} = $null`),
+		`$supermeshScopes = ${check}`,
+		`if ($LASTEXITCODE -ne 0 -or $supermeshScopes -match '^(local|worktree)\\s') { throw '${conflict}' }`,
+		""
+	].join("\r\n");
+	return [
+		`unset ${cleared.join(" ")}`,
+		`supermesh_scopes=$(${check}) || exit 1`,
+		`if [[ $supermesh_scopes =~ (^|[[:space:]])(local|worktree)[[:space:]] ]]; then echo '${conflict}' >&2; exit 1; fi`,
+		""
+	].join("\n");
+}
+function shellPathOf(value) {
+	if (process.platform !== "win32") return value;
+	return value.split(delimiter).map((path) => path.replaceAll("\\", "/").replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`)).join(":");
+}
+function effectiveBasePath() {
+	return basePath || (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
+}
+async function nativeCli(cli, searchPath = basePath) {
+	for (const folder of searchPath.split(delimiter)) {
+		if (!folder) continue;
+		const executable = join(folder, process.platform === "win32" ? `${cli}.exe` : cli);
+		try {
+			await access$1(executable);
+			return executable;
+		} catch (error) {
+			if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
+		}
+	}
+}
+async function own(path, content, mode = 384) {
+	const temporary = `${path}.${process.pid}.tmp`;
+	await writeFile(temporary, content, { mode });
+	await rename(temporary, path);
+}
+function quote(value) {
+	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+function wrapperRoleGuardSh() {
+	return [
+		"supermesh_role_path=",
+		`case "$PATH" in ${[.../* @__PURE__ */ new Set([pctBin.replaceAll("\\", "/"), shellPathOf(pctBin)])].map((value) => `*"${value.replaceAll("\"", "\\\"")}"*`).join("|")}) supermesh_role_path=1 ;; esac`,
+		`if [ -z "$${ROLE_MARKER}" ] && [ -z "$supermesh_role_path" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`
+	];
+}
+function wrapperRoleGuardCmd() {
+	return [
+		"set \"SM_ROLE_PATH=\"",
+		`if /I not "%PATH:${pctBin.replaceAll("%", "%%")}=%"=="%PATH%" set "SM_ROLE_PATH=1"`,
+		`if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`
+	];
+}
+// src/utils/credential-location.ts
+function credentialLocation(ref, source) {
+	const ctx = getServerContext(server);
+	if (source === "env") return {
+		ref,
+		source
+	};
+	if (source === "project-env" || source === "user-env") {
+		const env = ctx.get("launchEnvironment");
+		if (env && typeof env === "object" && "getFrom" in env && typeof env.getFrom === "function") {
+			const entry = env.getFrom(ref, [source]);
+			if (entry && typeof entry === "object" && "path" in entry && typeof entry.path === "string") return {
+				ref,
+				source,
+				path: entry.path
+			};
+		}
+		return {
+			ref,
+			source
+		};
+	}
+	if (source !== void 0 && source !== "file") return {
+		ref,
+		source: "other"
+	};
+	const provider = ctx.credentials;
+	const config = "config" in provider ? provider.config : null;
+	const location = {
+		ref,
+		source: source ?? "unset"
+	};
+	if (!config || typeof config !== "object" || !("watch" in config || "path" in config || "dshHome" in config)) return location;
+	if ("path" in config && typeof config.path === "string") return {
+		...location,
+		path: resolve(config.path)
+	};
+	const home = "dshHome" in config && typeof config.dshHome === "string" ? config.dshHome : DSH_HOME;
+	const root = /^~(?:[\\/]|$)/.test(home) ? resolve(homedir(), home.slice(2)) : home;
+	return {
+		...location,
+		path: resolve(root, ".credentials.yaml")
+	};
+}
+// src/utils/remove-tree.ts
+function isMissing(error) {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+/**
+* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
+* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
+*/
+async function unlinkAsarFiles(target) {
+	let info;
+	try {
+		info = await lstat(target);
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	if (!info.isDirectory()) {
+		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+		return;
+	}
+	let entries;
+	try {
+		entries = await readdir(target, { withFileTypes: true });
+	} catch (error) {
+		if (isMissing(error)) return;
+		throw error;
+	}
+	for (const entry of entries) {
+		const child = join(target, entry.name);
+		if (entry.isDirectory()) await unlinkAsarFiles(child);
+		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
+			if (!isMissing(error)) throw error;
+		});
+	}
+}
+async function removeTree(target) {
+	await unlinkAsarFiles(target);
+	await rm(target, {
+		recursive: true,
+		force: true,
+		maxRetries: 3,
+		retryDelay: 50
+	});
+}
+// src/service/git.ts
+const channels = /* @__PURE__ */ new Map();
+const lastCollectedAt = /* @__PURE__ */ new Map();
+const authentications = /* @__PURE__ */ new Map();
+const activeAuths = /* @__PURE__ */ new Map();
+const AUTH_LIFETIME_MS = 6e5;
+let writing$1 = Promise.resolve();
+let booted$2 = false;
+function ensureBooted$2() {
+	if (booted$2) return;
+	booted$2 = true;
+	if (!getGitProvider(githubProvider.id)) registerGitProvider(githubProvider);
+	if (!getGitProvider(gitlabProvider.id)) registerGitProvider(gitlabProvider);
+	if (!channels.has("github")) channels.set("github", github);
+	if (!channels.has("gitlab")) channels.set("gitlab", gitlab);
+}
+function serialize(action) {
+	const operation = writing$1.then(action);
+	writing$1 = operation.then(() => void 0, () => void 0);
+	return operation;
+}
+function requireProvider(id) {
+	ensureBooted$2();
+	const provider = getGitProvider(id);
+	if (!provider) throw new TypeError("channel_unsupported");
+	return provider;
+}
+function getOrCreateChannel(id) {
+	ensureBooted$2();
+	const existing = channels.get(id);
+	if (existing) return existing;
+	const created = createGitChannel(requireProvider(id));
+	channels.set(id, created);
+	return created;
+}
+function credentials() {
+	return getServerContext(server).credentials;
+}
+async function resolveGitCredential(provider) {
+	const ref = credentialRef(provider.credentialRef);
+	const stored = await credentials().resolve(ref);
+	if (stored?.value.trim()) return {
+		ref,
+		stored
+	};
+	if (provider.legacyCredentialRef) {
+		const legacy = credentialRef(provider.legacyCredentialRef);
+		const fallback = await credentials().resolve(legacy);
+		if (fallback) return {
+			ref: legacy,
+			stored: fallback
+		};
+	}
+	return {
+		ref,
+		stored: void 0
+	};
+}
+function readMetadata$1(raw) {
+	if (!raw) return {
+		commitName: "",
+		commitEmail: "",
+		providerId: ""
+	};
+	const value = JSON.parse(raw);
+	if (!value || typeof value !== "object" || !("commitName" in value) || !("commitEmail" in value) || typeof value.commitName !== "string" || typeof value.commitEmail !== "string" || "providerId" in value && value.providerId !== void 0 && typeof value.providerId !== "string") throw new Error("invalid_channel_metadata");
+	return {
+		commitName: value.commitName,
+		commitEmail: value.commitEmail,
+		providerId: "providerId" in value && typeof value.providerId === "string" ? value.providerId : ""
+	};
+}
+const git$1 = defineService({
+	getChannel(id) {
+		return getOrCreateChannel(id);
+	},
+	listChannels() {
+		ensureBooted$2();
+		return listGitProviders().map((provider) => getOrCreateChannel(provider.id));
+	},
+	isGitChannel(id) {
+		return isGitChannelId(id);
+	},
+	async resolveForRemote(url, host) {
+		ensureBooted$2();
+		const resolved = await resolveGitProviderForRemote(url, host);
+		if (!resolved) return null;
+		return {
+			...resolved,
+			channel: getOrCreateChannel(resolved.provider.id)
+		};
+	},
+	async resolveForResource(value, host) {
+		ensureBooted$2();
+		const resolved = await resolveGitProviderForResource(value, host);
+		if (!resolved) return null;
+		return {
+			...resolved,
+			channel: getOrCreateChannel(resolved.provider.id)
+		};
+	},
+	async harvestChannel(id, configuredIntervalSeconds, signal, beforeHarvest) {
+		const instance = getOrCreateChannel(id);
+		const last = lastCollectedAt.get(id) ?? 0;
+		if (!pollDue(last, Math.max(configuredIntervalSeconds, instance.pollIntervalSeconds()))) return null;
+		if (hasGitCapability(instance.provider.capabilities, "poll_interval")) {
+			if (!pollDue(last, pollInterval(configuredIntervalSeconds, await instance.pollInterval(signal)))) return null;
+		}
+		try {
+			if (beforeHarvest) await beforeHarvest();
+			return await instance.harvest(signal);
+		} finally {
+			lastCollectedAt.set(id, Date.now());
+		}
+	},
+	async harvestDue(configuredIntervalSeconds, signal, options) {
+		const results = [];
+		for (const instance of git$1.listChannels()) {
+			const outcomes = await git$1.harvestChannel(instance.id, configuredIntervalSeconds, signal, options?.beforeHarvest ? () => options.beforeHarvest(instance.id) : void 0);
+			if (outcomes) results.push({
+				channelId: instance.id,
+				outcomes
+			});
+		}
+		return results;
+	},
+	async flushAll(signal) {
+		return (await Promise.all(git$1.listChannels().map(async (instance) => (await instance.flush(signal)).map((entry) => ({
+			channelId: instance.id,
+			...entry
+		}))))).flat();
+	},
+	collectProject(id, projectId, branch, signal) {
+		return getOrCreateChannel(id).collect(projectId, branch, signal);
+	},
+	connection(id) {
+		const provider = requireProvider(id);
+		return serialize(async () => {
+			const row = await db.channel.findById(id);
+			const token = await git$1.resolveCredential(id);
+			const defaultHost = hasGitCapability(provider.capabilities, "custom_host") ? provider.defaultHost : null;
+			return Object.freeze({
+				host: row?.host ?? defaultHost,
+				token,
+				enabled: Boolean(row?.enabled)
+			});
+		});
+	},
+	async resolveCredential(id) {
+		return (await resolveGitCredential(requireProvider(id))).stored?.value;
+	},
+	async storeCredential(id, token) {
+		const provider = requireProvider(id);
+		const ref = credentialRef(provider.credentialRef);
+		const previous = await credentials().resolve(ref);
+		await credentials().set(ref, token);
+		return previous?.value;
+	},
+	async clearCredential(id) {
+		const provider = requireProvider(id);
+		const ref = credentialRef(provider.credentialRef);
+		const previous = await credentials().resolve(ref);
+		await credentials().unset(ref);
+		return previous?.value;
+	},
+	verificationRequest(id, site, token) {
+		return requireProvider(id).verificationRequest(site, token);
+	},
+	async buildChannelView(id, rows, accounts) {
+		const provider = requireProvider(id);
+		const row = rows.find((item) => item.id === id);
+		const members = accounts.filter((account) => account.channelId === id).map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({
+			id: accountId,
+			channelId,
+			role,
+			name,
+			avatar,
+			status,
+			createdAt
+		}));
+		const [credential, stored, rejected, scopeState] = await Promise.all([
+			resolveGitCredential(provider),
+			db.sourceState.find(id, "configuration"),
+			db.triggerDisposition.latestRejected(id),
+			id === "github" ? db.sourceState.find(id, "token_scopes") : Promise.resolve(void 0)
+		]);
+		const hasCredential = Boolean(credential.stored?.value.trim());
+		const enabled = Boolean(row?.enabled);
+		const configured = hasCredential || members.length > 0 || Boolean(stored);
+		const metadata = readMetadata$1(stored?.value);
+		const bot = members.find((account) => account.role === "bot");
+		const defaultHost = hasGitCapability(provider.capabilities, "custom_host") ? provider.defaultHost : null;
+		const suggestion = bot ? provider.noreplyEmail(bot.name, metadata.providerId, row?.host ?? provider.defaultHost) : "";
+		const missingScopes = id === "github" && hasCredential ? missingGithubScopes(scopeState?.value) : [];
+		const lastDrop = rejected ? {
+			reason: rejected.outcome,
+			actor: rejected.actorName?.trim() || "unknown",
+			at: rejected.at
+		} : null;
+		return {
+			id: provider.id,
+			kind: provider.id,
+			category: "git",
+			mainAgentId: null,
+			name: row?.name ?? provider.name,
+			host: row?.host ?? defaultHost,
+			enabled,
+			createdAt: row?.createdAt ?? "",
+			accounts: members,
+			configured,
+			supported: true,
+			hasCredential,
+			credentialLocations: [credentialLocation(credential.ref, credential.stored?.source)],
+			status: !configured ? "unconfigured" : !enabled ? "disabled" : members.some((account) => account.role === "bot" && account.status === "online") ? "online" : "offline",
+			commitName: metadata.commitName,
+			commitEmail: metadata.commitEmail,
+			commitEmailSuggestion: suggestion,
+			providerId: metadata.providerId,
+			lastDrop,
+			authMethods: [...provider.authMethods],
+			defaultHost: provider.defaultHost,
+			supportsMultiInstance: false,
+			gitCapabilities: toChannelGitCapabilities(provider),
+			...missingScopes.length ? { missingScopes } : {}
+		};
+	},
+	async startAuth(id, host) {
+		const provider = requireProvider(id);
+		const customHost = hasGitCapability(provider.capabilities, "custom_host");
+		const origin = host !== void 0 ? provider.normalizeSite(host) : customHost ? void 0 : provider.defaultHost;
+		const pending = activeAuths.get(id);
+		if (pending) {
+			if (origin && pending.origin && origin !== pending.origin) throw new Error("channel_auth_in_progress");
+			return snapshot(pending);
+		}
+		pruneAuths();
+		const task = {
+			view: {
+				id: randomUUID(),
+				channelId: id,
+				status: "pending",
+				output: id === "github" ? "Waiting for GitHub authorization." : `Waiting for ${provider.name} device authorization.`
+			},
+			provider,
+			origin,
+			controller: new AbortController(),
+			done: Promise.resolve()
+		};
+		const dispose = getServerContext(server).effect(() => () => cancelTask(task), "supermesh:git");
+		authentications.set(task.view.id, task);
+		activeAuths.set(id, task);
+		task.done = Promise.resolve().then(() => authenticate(task)).finally(() => {
+			activeAuths.delete(id);
+			task.finishedAt = Date.now();
+		});
+		task.done.then(() => dispose());
+		return snapshot(task);
+	},
+	lookupAuth(id, authenticationId) {
+		pruneAuths();
+		const task = authentications.get(authenticationId);
+		return task?.view.channelId === id ? snapshot(task) : null;
+	},
+	async cancelAuth(id) {
+		requireProvider(id);
+		const pending = activeAuths.get(id);
+		if (pending) await cancelTask(pending);
+	},
+	async cleanup() {
+		await Promise.all([...activeAuths.values()].map(cancelTask));
+	},
+	save(id, patch) {
+		return serialize(() => saveConfiguration(id, patch)).then(async (view) => {
+			await shell.refresh();
+			return view;
+		});
+	},
+	removeCredentials(id) {
+		return serialize(() => clearConfigurationCredentials(id)).then(async (view) => {
+			await shell.refresh();
+			return view;
+		});
+	}
+});
+async function currentView(id) {
+	const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()]);
+	return git$1.buildChannelView(id, rows, accounts);
+}
+async function clearConfigurationCredentials(id) {
+	requireProvider(id);
+	const previous = await git$1.clearCredential(id);
+	try {
+		await db.channel.removeCredentials(id);
+		if (id === "github") await db.sourceState.remove(id, "token_scopes").catch(() => void 0);
+	} catch {
+		if (previous) await git$1.storeCredential(id, previous);
+		throw new Error("channel_credentials_delete_failed");
+	}
+	return currentView(id);
+}
+async function saveConfiguration(id, patch) {
+	const provider = requireProvider(id);
+	if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((key) => ![
+		"host",
+		"enabled",
+		"commitName",
+		"commitEmail",
+		"token"
+	].includes(key)) || patch.enabled !== void 0 && typeof patch.enabled !== "boolean" || [
+		"host",
+		"commitName",
+		"commitEmail",
+		"token"
+	].some((key) => patch[key] !== void 0 && typeof patch[key] !== "string")) throw new TypeError("invalid_channel_config");
+	if (patch.token !== void 0 && (!patch.token.trim() || patch.token.length > 8192 || /[\r\n]/.test(patch.token))) throw new TypeError("invalid_channel_token");
+	if ((patch.commitName?.length ?? 0) > 200 || (patch.commitEmail?.length ?? 0) > 254 || /[\r\n]/.test((patch.commitName ?? "") + (patch.commitEmail ?? "")) || patch.commitEmail && !/^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/.test(patch.commitEmail.trim())) throw new TypeError("invalid_commit_identity");
+	const current = await currentView(id);
+	const customHost = hasGitCapability(provider.capabilities, "custom_host");
+	const origin = provider.normalizeSite(patch.host ?? current.host ?? provider.defaultHost);
+	const url = new URL(origin);
+	const hostChanged = customHost && url.origin !== new URL(current.host ?? provider.defaultHost).origin;
+	const token = patch.token?.trim();
+	let account;
+	if (hostChanged && (current.hasCredential || current.accounts.length > 0) && !token) throw new TypeError("channel_account_required");
+	if (token) account = await verifyToken(provider, url, token);
+	const enabled = patch.enabled ?? (Boolean(account) || current.enabled);
+	if (enabled && !account && !current.accounts.some((member) => member.role === "bot" && member.status === "online")) throw new TypeError("channel_account_required");
+	let identity = account;
+	if (!identity && !current.providerId && (patch.commitName !== void 0 || patch.commitEmail !== void 0)) {
+		const stored = await git$1.resolveCredential(id);
+		if (stored) identity = await verifyToken(provider, url, stored).catch(() => void 0);
+	}
+	const providerId = identity?.providerId ?? current.providerId;
+	const login = identity?.name ?? current.accounts.find((member) => member.role === "bot")?.name ?? "";
+	const commitName = (patch.commitName !== void 0 ? patch.commitName.trim() : current.commitName.trim()) || login;
+	const commitEmail = (patch.commitEmail !== void 0 ? patch.commitEmail.trim() : current.commitEmail.trim()) || provider.noreplyEmail(login, providerId, url.origin) || (login ? `${login}@users.noreply.${url.hostname}` : "");
+	const previous = token ? await git$1.storeCredential(id, token) : void 0;
+	try {
+		await db.channel.saveConfiguration(id, current.name, customHost ? url.origin : null, enabled, {
+			commitName,
+			commitEmail,
+			providerId
+		}, account, ...hostChanged ? [true] : []);
+		if (id === "github" && account) {
+			if (account.oauthScopes !== void 0 && account.oauthScopes !== null) await db.sourceState.set("github", "token_scopes", account.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
+			else await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
+		}
+	} catch {
+		if (token) {
+			if (previous) await git$1.storeCredential(id, previous);
+			else await git$1.clearCredential(id);
+		}
+		throw new Error("channel_save_failed");
+	}
+	return currentView(id);
+}
+function missingGithubScopes(raw) {
+	if (!raw?.trim()) return [];
+	const scopes = new Set(raw.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean));
+	if (scopes.size === 0) return [];
+	return scopes.has("workflow") ? [] : ["workflow"];
+}
+async function verifyToken(provider, url, token) {
+	const { endpoint, headers } = provider.verificationRequest(url, token);
+	const env = await channelProxyEnvironment(endpoint, process.env);
+	const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
+	try {
+		let response;
+		try {
+			response = await fetch$1(endpoint, {
+				dispatcher,
+				headers,
+				signal: AbortSignal.timeout(15e3),
+				redirect: "error"
+			});
+		} catch {
+			throw new Error("channel_verification_failed");
+		}
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new Error(response.status === 401 ? "channel_auth_failed" : "channel_verification_failed");
+		}
+		let body;
+		try {
+			body = await response.json();
+		} catch {
+			throw new Error("channel_verification_failed");
+		}
+		if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("channel_verification_failed");
+		try {
+			const verified = provider.parseIdentity(body);
+			const login = verified.login.trim();
+			if (!login || login.length > 200 || /[\r\n]/.test(login) || !/^\d+$/.test(verified.providerId)) throw new Error("channel_verification_failed");
+			const oauthScopes = provider.id === "github" ? response.headers.get("x-oauth-scopes") : null;
+			return {
+				name: login,
+				avatar: null,
+				providerId: verified.providerId,
+				oauthScopes
+			};
+		} catch {
+			throw new Error("channel_verification_failed");
+		}
+	} finally {
+		await dispatcher.close();
+	}
+}
+function snapshot(task) {
+	return {
+		...task.view,
+		...task.view.account ? { account: { ...task.view.account } } : {}
+	};
+}
+function pruneAuths() {
+	for (const [id, task] of authentications) if (task.finishedAt && (Date.now() - task.finishedAt > AUTH_LIFETIME_MS || authentications.size >= 32)) authentications.delete(id);
+}
+async function cancelTask(task) {
+	if (!task.finishedAt) task.controller.abort();
+	await task.done;
+}
+async function authenticate(task) {
+	const { provider } = task;
+	const directory = join(DSH_PLUGIN_HOME, `${provider.id}-auth`, task.view.id);
+	let env = Object.fromEntries(Object.entries(shell.commandEnvironment()).filter(([key]) => key === "GITLAB_CLIENT_ID" || !/^(?:GH_|GITHUB_|GLAB_|GITLAB_|OAUTH_TOKEN$|CI_JOB_TOKEN$|GL_HOST$|BROWSER$|API_PROTOCOL$|SKIP_TLS_VERIFY$|NO_PROMPT$|PROMPT_DISABLED$)/i.test(key)));
+	env.GH_CONFIG_DIR = directory;
+	env.GLAB_CONFIG_DIR = directory;
+	env.GH_HOST = "github.com";
+	env.GH_BROWSER = `"${process.execPath.replaceAll("\\", "/")}" -e "process.exit(0)"`;
+	env.ELECTRON_RUN_AS_NODE = "1";
+	env.GLAB_BROWSER = env.GH_BROWSER;
+	env.GLAB_CHECK_UPDATE = "false";
+	env.GLAB_SKIP_TLS_VERIFY = "false";
+	env.GLAB_API_PROTOCOL = "https";
+	env.GLAB_USE_KEYRING = "false";
+	env.GH_PAGER = "cat";
+	env.NO_COLOR = "1";
+	for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) env[key] = value;
+	const timeout = setTimeout(() => task.controller.abort(), AUTH_LIFETIME_MS);
+	timeout.unref();
+	try {
+		task.controller.signal.throwIfAborted();
+		await mkdir(directory, {
+			recursive: true,
+			mode: 448
+		});
+		if (!task.origin) {
+			const existing = await db.channel.findById(provider.id);
+			task.origin = provider.normalizeSite(existing?.host ?? provider.defaultHost);
+		}
+		env = await channelProxyEnvironment(new URL(task.origin), env);
+		if (!hasGitCapability(provider.capabilities, "device_auth")) throw new TypeError(provider.id === "gitlab" ? "channel_gitlab_token_only" : "channel_device_auth_unsupported");
+		const hostname = new URL(task.origin).host;
+		await runAuthCommand(task, provider.id === "github" ? [
+			"auth",
+			"login",
+			"--hostname",
+			hostname,
+			"--git-protocol",
+			"https",
+			"--scopes",
+			"repo,read:org,workflow",
+			"--web",
+			"--insecure-storage"
+		] : [
+			"auth",
+			"login",
+			"--hostname",
+			hostname,
+			"--git-protocol",
+			"https",
+			"--web",
+			"--insecure-storage"
+		], env, true);
+		task.controller.signal.throwIfAborted();
+		const token = (await runAuthCommand(task, [
+			"auth",
+			"token",
+			"--hostname",
+			hostname
+		], env, false)).trim();
+		if (!token || token.length > 8192 || /[\r\n]/.test(token)) throw new Error("channel_auth_token_failed");
+		task.controller.signal.throwIfAborted();
+		const account = (await git$1.save(provider.id, {
+			token,
+			...hasGitCapability(provider.capabilities, "custom_host") ? { host: task.origin } : {}
+		})).accounts.find((member) => member.role === "bot");
+		if (!account) throw new Error("channel_auth_verification_failed");
+		task.view.account = { login: account.name };
+		task.view.status = "succeeded";
+	} catch (error) {
+		task.view.status = "failed";
+		const missing = error instanceof Error && error.code === "ENOENT";
+		task.view.error = task.controller.signal.aborted ? "channel_auth_cancelled" : missing ? `${provider.cliName}_missing` : task.networkTimeout ? "channel_auth_network_timeout" : "channel_auth_failed";
+		publishAuthOutput(task.view, missing ? `Required CLI is not installed: ${provider.cliName}.` : task.controller.signal.aborted ? "Authentication cancelled." : task.networkTimeout ? `连接授权服务器超时，尚未完成登录。${env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy ? "CLI已继承代理配置（宿主或Windows已启用配置），请检查代理连通性及绕过规则。" : "CLI未收到HTTP(S)代理配置，当前使用直连；请检查宿主或Windows系统代理设置。"}终端可登录不代表宿主子进程使用相同网络路径。` : "Authentication failed. Review the CLI output above.");
+	} finally {
+		clearTimeout(timeout);
+		try {
+			await removeTree(directory);
+		} catch {
+			if (task.view.status !== "succeeded") task.view.status = "failed";
+			task.view.error = "channel_auth_cleanup_failed";
+		}
+	}
+}
+function runAuthCommand(task, args, env, login) {
+	return new Promise((resolve, reject) => {
+		task.controller.signal.throwIfAborted();
+		const child = spawn(task.provider.cliName, args, {
+			env,
+			cwd: env[task.provider.cliEnv.configEnv],
+			windowsHide: true,
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			signal: task.controller.signal
+		});
+		let output = "";
+		const stdout = createLineReader(task);
+		const stderr = createLineReader(task);
+		let failure;
+		let force;
+		const abort = () => {
+			force = setTimeout(() => child.kill("SIGKILL"), 1e3);
+			force.unref();
+		};
+		task.controller.signal.addEventListener("abort", abort, { once: true });
+		child.on("error", (error) => {
+			failure = error;
+		});
+		child.stdin.on("error", () => {});
+		child.stdout.on("data", (chunk) => {
+			if (login) stdout.write(chunk);
+			else {
+				output = (output + chunk.toString("utf8")).slice(0, 8193);
+				if (output.length > 8192) {
+					failure = /* @__PURE__ */ new Error("channel_auth_output_limit");
+					task.controller.abort();
+				}
+			}
+		});
+		child.stderr.on("data", (chunk) => {
+			if (login) stderr.write(chunk);
+		});
+		child.once("close", (code) => {
+			clearTimeout(force);
+			task.controller.signal.removeEventListener("abort", abort);
+			if (login) {
+				stdout.end();
+				stderr.end();
+			}
+			if (failure || code !== 0 || task.controller.signal.aborted) {
+				if (login && code !== 0 && !task.controller.signal.aborted && !failure) publishAuthOutput(task.view, `CLI exited with status ${code ?? "unknown"}.`);
+				reject(failure ?? /* @__PURE__ */ new Error("channel_auth_process_failed"));
+			} else resolve(output);
+		});
+		child.stdin.end(login ? "\n" : void 0);
+	});
+}
+function authorizeLine(task, raw) {
+	const view = task.view;
+	const content = stripVTControlCharacters(raw);
+	const code = /(?:one[- ]time|device|user) code[:\s]+([A-Z0-9]{4}-[A-Z0-9]{4})\b/i.exec(content);
+	if (code) view.userCode = code[1].toUpperCase();
+	const allowed = task.provider.authDevicePaths ?? [];
+	for (const match of content.matchAll(/https:\/\/[^\s'"<>]+/gi)) try {
+		const url = new URL(match[0]);
+		if (url.origin === task.origin && !url.username && !url.password && !url.search && !url.hash && allowed.includes(url.pathname)) view.verificationUri = url.href;
+	} catch {}
+	publishAuthOutput(view, content);
+}
+function publishAuthOutput(view, line) {
+	view.output = [view.output, line].filter(Boolean).join("\n").slice(-1024);
+}
+function createLineReader(task) {
+	const decoder = new StringDecoder("utf8");
+	let pending = "";
+	let discarded = false;
+	const allowedPaths = task.provider.authAllowedPaths ?? [];
+	const complete = () => {
+		const line = [...stripVTControlCharacters(pending)].filter((char) => char.charCodeAt(0) >= 32 || char === "	").join("").trim();
+		if (!discarded && /(?:dial tcp|connectex|connection|connect|i\/o|TLS handshake|request|context deadline).*(?:timed? out|timeout|deadline exceeded)|(?:timed? out|timeout).*(?:connect|request)/i.test(line)) task.networkTimeout = true;
+		if (!discarded && line && !/token|password|authorization|secret|gh[pousr]_|github_pat_|glpat[-_]|Bearer\s|\b[\w=-]{40,}\b/i.test(line)) authorizeLine(task, line.replace(/https?:\/\/[^\s'"<>]+/gi, (raw) => {
+			try {
+				const url = new URL(raw);
+				if (url.origin === task.origin && !url.username && !url.password && allowedPaths.includes(url.pathname)) return `${url.origin}${url.pathname}`;
+			} catch {}
+			return "[URL omitted]";
+		}));
+		pending = "";
+		discarded = false;
+	};
+	return {
+		write(chunk) {
+			const parts = decoder.write(chunk).split("\n");
+			for (let index = 0; index < parts.length; index++) {
+				if (!discarded) {
+					if (pending.length + parts[index].length > 4096) {
+						pending = "";
+						discarded = true;
+					} else pending += parts[index];
+				}
+				if (index < parts.length - 1) complete();
+			}
+		},
+		end() {
+			pending += decoder.end();
+			complete();
+		}
+	};
+}
+// src/channel/git/github/runner.ts
+var GhError = class extends ChannelError {};
+var ExecFileGhRunner = class {
+	async request(request) {
+		if (request.signal?.aborted) throw new GhError("interrupted");
+		const token = await git$1.resolveCredential("github");
+		if (request.signal?.aborted) throw new GhError("interrupted");
+		if (!token?.trim()) throw new GhError("not_logged_in");
+		const url = new URL(request.site.includes("://") ? request.site : `https://${request.site}`);
+		const hostname = url.host;
+		const env = await channelProxyEnvironment(url, shell.commandEnvironment());
+		for (const key of Object.keys(env)) if ([
+			"GH_TOKEN",
+			"GITHUB_TOKEN",
+			"GH_ENTERPRISE_TOKEN",
+			"GITHUB_ENTERPRISE_TOKEN"
+		].includes(key.toUpperCase())) delete env[key];
+		env.GH_TOKEN = token;
+		const args = [
+			"api",
+			"--hostname",
+			hostname,
+			"--method",
+			request.method,
+			"--include",
+			request.path
+		];
+		for (const [key, value] of Object.entries(request.headers ?? {})) args.push("-H", `${key}: ${value}`);
+		if (request.body) args.push("--input", "-");
+		const location = `${request.method} ${request.path.split("?")[0]}`;
+		return new Promise((resolve, reject) => {
+			const child = execFile("gh", args, {
+				signal: request.signal,
+				timeout: 3e4,
+				maxBuffer: 16777216,
+				env
+			}, (error, stdout, stderr) => {
+				let parsed;
+				try {
+					parsed = parseResponse(stdout);
+				} catch {}
+				if (parsed?.status === 304) {
+					resolve(metadata$1(parsed, true));
+					return;
+				}
+				if (error) {
+					const code = error.code;
+					const status = parsed?.status;
+					const retryAfter = parsed?.headers["retry-after"];
+					reject(new GhError(code === "ENOENT" ? "gh_missing" : status === 401 || /gh auth login|not logged/i.test(stderr) ? "not_logged_in" : status === 429 || /rate limit/i.test(stderr) ? "rate_limited" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status !== void 0 && status >= 400 && status < 500 ? "remote_rejected" : code === "ABORT_ERR" ? "interrupted" : "transport_unknown", retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : void 0, location));
+					return;
+				}
+				if (!parsed) {
+					reject(new GhError("invalid_response", void 0, location));
+					return;
+				}
+				resolve(request.withEtag ? metadata$1(parsed, false) : parsed.body);
+			});
+			if (request.body) child.stdin.end(JSON.stringify(request.body));
+		});
+	}
+};
+function metadata$1(parsed, notModified) {
+	const poll = parsed.headers["x-poll-interval"];
+	return {
+		body: notModified ? null : parsed.body,
+		etag: parsed.headers.etag ?? null,
+		pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
+		oauthScopes: parsed.headers["x-oauth-scopes"] ?? null,
+		notModified
+	};
+}
+// src/channel/git/github/provider.ts
+const CAPABILITIES$1 = /* @__PURE__ */ new Set([
+	"device_auth",
+	"token_auth",
+	"poll_interval",
+	"repo_rename",
+	"official_forge_session",
+	"branch_ci_gate",
+	"auto_merge_default_cli",
+	"review_stream"
+]);
+async function collectPullRequest(remote, projectId, threadId, prNumber, signal) {
+	try {
+		const result = await githubPull.collect(remote, projectId, threadId, signal);
+		if (!result.ok) throw new ChannelError(result.reason, void 0, result.location ?? `pull:${prNumber}`);
+	} catch (error) {
+		if (error instanceof ChannelError && !error.location) error.location = `pull:${prNumber}`;
+		throw error;
+	}
+}
+const githubProvider = {
+	id: "github",
+	category: "git",
+	name: "GitHub",
+	defaultHost: GITHUB_SITE,
+	capabilities: CAPABILITIES$1,
+	authMethods: ["device", "token"],
+	uiCapabilities: {
+		customHost: false,
+		allowHttp: false,
+		deviceAuth: true,
+		tokenAuth: true,
+		pollInterval: true
+	},
+	credentialRef: "SUPERMESH_GITHUB_TOKEN",
+	legacyCredentialRef: "NEXUS_GITHUB_TOKEN",
+	cliName: "gh",
+	cliConfigFile: "hosts.yml",
+	cliEnv: {
+		configEnv: "GH_CONFIG_DIR",
+		hostEnv: "GH_HOST"
+	},
+	authDevicePaths: ["/login/device"],
+	authAllowedPaths: [
+		"/login/device",
+		"/login/device/code",
+		"/login/oauth/access_token"
+	],
+	detailErrors: false,
+	skipReasons: [],
+	changeRequestLabel: "PR",
+	changeRequestSymbol: "#",
+	probeTtlMs: 6e5,
+	normalizeSite(host) {
+		let url;
+		try {
+			url = new URL(host ?? "https://github.com");
+		} catch {
+			throw new TypeError("invalid_channel_host");
+		}
+		if (url.protocol !== "https:" || url.origin !== "https://github.com" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new TypeError("invalid_channel_host");
+		return url.origin;
+	},
+	noreplyEmail(login, providerId = "") {
+		const name = login.trim();
+		const id = providerId.trim();
+		if (!name || !/^\d+$/.test(id)) return "";
+		return `${id}+${name}@users.noreply.github.com`;
+	},
+	verificationRequest(_site, token) {
+		return {
+			endpoint: new URL("https://api.github.com/user"),
+			headers: {
+				authorization: `Bearer ${token}`,
+				accept: "application/vnd.github+json"
+			}
+		};
+	},
+	parseIdentity(account) {
+		return {
+			providerId: identity(account.id),
+			login: text(account.login),
+			avatar: null
+		};
+	},
+	hostsConfig(_site, token, login) {
+		return JSON.stringify(token ? { "github.com": {
+			oauth_token: token,
+			user: login,
+			git_protocol: "https"
+		} } : {});
+	},
+	gitCredentialHelper(_site, cliPath = "gh") {
+		return `!${cliPath} auth git-credential`;
+	},
+	gitInsteadOf() {
+		return [[`${GITHUB_SITE}/`, "git@github.com:"], [`${GITHUB_SITE}/`, "ssh://git@github.com/"]];
+	},
+	createRunner: () => new ExecFileGhRunner(),
+	site: async () => GITHUB_SITE,
+	remote: (url) => githubResource.remote(url),
+	parse: (value) => githubResource.parse(value),
+	source: (target) => githubResource.source(target),
+	url: (target) => githubResource.url(target),
+	apiRoot: (target) => githubResource.apiRoot(target),
+	commentsPath: (target) => githubResource.commentsPath(target),
+	threadRefId: (target) => githubResource.threadRefId(target),
+	deliveryComments: (remote, target, signal) => githubReply.comments(remote, target, signal),
+	postReply: (remote, target, body, reply, signal) => githubReply.reply(remote, target, body, reply, signal),
+	validateTopic: (row, target) => githubResource.validate(row, target),
+	item: (row, kind) => githubResource.item(row, kind),
+	fetchRepository: async (remote, site, repository, signal) => record$2(await remote.request(site, `repos/${repository}`, signal)),
+	async verifyRepository(_remote, _site, target, repoRow, repository) {
+		const canonical = githubResource.renamed(target.repository, text(repoRow.full_name)) ?? target.repository;
+		if (canonical !== target.repository) {
+			await db.repository.setRemoteUrl(repository.id, `${GITHUB_SITE}/${canonical}`, now());
+			await db.sourceState.renameScope("github", target.repository, canonical, now());
+			await courier.record("github", canonical, "repository_renamed", {
+				from: target.repository,
+				to: canonical
+			});
+		}
+		return {
+			canonical,
+			repositoryId: identity(repoRow.id),
+			defaultBranch: typeof repoRow.default_branch === "string" ? repoRow.default_branch : null
+		};
+	},
+	async canonicalRepository(remote, site, repository, signal) {
+		try {
+			const repoRow = record$2(await remote.request(site, `repos/${repository}`, signal));
+			return githubResource.renamed(repository, text(repoRow.full_name));
+		} catch {
+			return null;
+		}
+	},
+	async fetchPollInterval(remote, signal) {
+		return (await remote.requestMetadata("https://github.com", "notifications?per_page=1", signal)).pollInterval ?? null;
+	},
+	async readExtraStreams(remote, target, signal) {
+		if (target.kind !== "pull") return [];
+		const root = `repos/${target.repository}`;
+		const items = [];
+		for (const row of (await remote.pages(target.site, `${root}/pulls/${target.number}/reviews`, signal)).rows) items.push(githubResource.item(row, "review"));
+		for (const row of (await remote.pages(target.site, `${root}/pulls/${target.number}/comments`, signal)).rows) items.push(githubResource.item(row, "review_comment"));
+		return items;
+	},
+	actor: (row) => text(record$2(row.user).login),
+	authorId: (row) => record$2(row.user).id != null ? identity(record$2(row.user).id) : null,
+	human(row, bots) {
+		const author = record$2(row.user);
+		const name = text(author.login);
+		return author.type !== "Bot" && !name.endsWith("[bot]") && !bots.some((bot) => bot.name.toLowerCase() === name.toLowerCase());
+	},
+	async admin(row) {
+		const author = record$2(row.user);
+		const login = text(author.login);
+		const accounts = await db.channelAccount.findByChannel("github");
+		if (author.type !== "User" || login.endsWith("[bot]") || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
+		return administrator.isAdministrator("github", login);
+	},
+	body: (row) => typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
+	deliveryBody: (row) => typeof row.body === "string" ? row.body : "",
+	commentUrl(row, target) {
+		const url = text(row.html_url);
+		const remote = githubResource.parse(url);
+		if (remote.repository !== target.repository || remote.number !== target.number) throw new ChannelError("managed_comment_mismatch");
+		return url;
+	},
+	topicUrl: (row) => text(row.html_url),
+	topicNumber: (row) => number(row.number),
+	ingestUrl: (row) => text(row.html_url),
+	ref: (row) => row.head ? text(record$2(row.head).ref) : null,
+	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
+	createdAt: (row) => timestamp(row.created_at ?? row.submitted_at),
+	mentioned: githubMentioned,
+	mentionedOthers: (body, bots) => githubMentionTargets(body, bots).mentionedOthers,
+	async onSubscribedTicket(ticket) {
+		if (ticket.status !== "ready" || ticket.paused) return;
+		const decision = await authorization.recheck(ticket.id);
+		if (!decision.allowed) {
+			await authorization.notifyDenied(ticket.id, decision);
+			return;
+		}
+		await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
+	},
+	initialCursor: (baseline) => ({ since: baseline }),
+	advanceCursor(cursor, rows) {
+		const newest = Math.max(...rows.map((row) => Date.parse(timestamp(row.updated_at ?? row.submitted_at ?? row.created_at))).filter(Number.isFinite));
+		const moved = Number.isFinite(newest) ? (/* @__PURE__ */ new Date(newest - 5e3)).toISOString() : cursor.since;
+		return {
+			since: moved > cursor.since ? moved : cursor.since,
+			etagSince: cursor.since
+		};
+	},
+	async collectProject(remote, context, ports, signal) {
+		const repo = context.scope;
+		const { attempt, fail, baseline, environment } = context;
+		const owner = await remote.bindingProject(GITHUB_SITE, repo);
+		if (owner) await bindThreads({
+			channel: "github",
+			refPrefix: `${repo}:`,
+			projectId: owner
+		});
+		await attempt("topics", () => remote.stream({
+			site: GITHUB_SITE,
+			scope: repo,
+			name: "topics",
+			path: `repos/${repo}/issues?state=all&sort=updated&direction=asc`,
+			baseline,
+			accept: async (row) => {
+				const target = {
+					site: GITHUB_SITE,
+					repository: repo,
+					number: number(row.number),
+					kind: row.pull_request ? "pull" : "issue"
+				};
+				githubResource.validate(row, target);
+				const thread = await remote.ensureThread(target, row, owner);
+				const kind = target.kind === "issue" && row.state === "closed" ? "close" : "open";
+				await courier.ingest(ports.ingestor, thread, row, kind, baseline, kind);
+				if (target.kind === "pull") await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
+			},
+			signal
+		}));
+		await attempt("comments", () => remote.stream({
+			site: GITHUB_SITE,
+			scope: repo,
+			name: "comments",
+			path: `repos/${repo}/issues/comments?sort=updated&direction=asc`,
+			baseline,
+			accept: async (row) => {
+				const match = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(text(row.issue_url));
+				if (!match || match[1].toLowerCase() !== repo) throw new ChannelError("source_repository_mismatch");
+				const thread = await db.thread.findByRef("github", `${repo}:${match[2]}`);
+				if (thread) {
+					await courier.answers(ports.answerer, thread, row, environment, "comment");
+					await courier.ingest(ports.ingestor, thread, row, "comment", baseline, "comment");
+				}
+			},
+			signal
+		}));
+		for (const thread of await db.thread.listByChannel("github")) {
+			if (thread.kind !== "pull" || !thread.url) continue;
+			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
+			if (!ticketIds.length) continue;
+			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
+			if (await isSettledChangeRequest(ticketIds)) continue;
+			let target;
+			try {
+				target = githubResource.parse(thread.url);
+			} catch (error) {
+				fail(error, "pull");
+				continue;
+			}
+			if (target.repository !== repo) continue;
+			await attempt(`pull:${target.number}`, async () => {
+				const root = `repos/${repo}/pulls/${target.number}`;
+				for (const [path, kind] of [["reviews", "review"], ["comments", "review_comment"]]) await attempt(`pull:${target.number}:${path}`, () => remote.stream({
+					site: GITHUB_SITE,
+					scope: repo,
+					name: `pull:${target.number}:${path}`,
+					path: `${root}/${path}?sort=updated&direction=asc`,
+					baseline,
+					accept: async (row) => {
+						await courier.answers(ports.answerer, thread, row, environment, kind);
+						await courier.ingest(ports.ingestor, thread, row, "comment", baseline, kind);
+					},
+					signal
+				}));
+				await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
+			});
+		}
+		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal, repo));
+	},
+	collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
+	async closeIssue(remote, target, signal) {
+		await remote.request(target.site, `repos/${target.repository}/issues/${target.number}`, signal, "PATCH", { state: "closed" });
+	},
+	async openChangeRequestsByHead(remote, remoteUrl, branch, signal, owner) {
+		const repository = githubResource.of(remoteUrl);
+		if (!repository) return [];
+		const query = owner ? `state=open&head=${encodeURIComponent(`${owner}:${branch}`)}` : "state=open";
+		const { rows } = await remote.pages(GITHUB_SITE, `repos/${repository}/pulls?${query}`, signal);
+		const urls = [];
+		for (const row of rows) {
+			if (text(row.state) !== "open" || text(record$2(row.head).ref) !== branch) continue;
+			const url = text(row.html_url);
+			try {
+				const parsed = githubResource.parse(url);
+				if (parsed.kind === "pull" && parsed.repository === repository && !urls.includes(url)) urls.push(url);
+			} catch {}
+		}
+		return urls;
+	}
+};
+// src/channel/git/gitlab/site.ts
+const GITLAB_DEFAULT_SITE = "https://gitlab.com";
+function gitlabSite(host) {
+	let url;
+	try {
+		url = new URL(host ?? "https://gitlab.com");
+	} catch {
+		throw new ChannelError("invalid_channel_host");
+	}
+	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new ChannelError("invalid_channel_host");
+	return url.origin;
+}
+// src/channel/git/gitlab/hosts.ts
+const STATE = "web_hosts";
+let stored = null;
+let loading;
+const gitlabHosts = defineService({
+	ready() {
+		loading ??= load();
+		return loading;
+	},
+	allowed(site) {
+		const configured = new URL(gitlabSite(site));
+		const aliases = stored?.site === configured.origin ? stored.hosts : [];
+		return [.../* @__PURE__ */ new Set([configured.host, ...aliases])];
+	},
+	async learn(site, webUrl) {
+		const configured = new URL(gitlabSite(site));
+		let host;
+		try {
+			host = new URL(webUrl).host;
+		} catch {
+			return;
+		}
+		const aliases = stored?.site === configured.origin ? stored.hosts : [];
+		if (!host || host === configured.host || aliases.includes(host)) return;
+		const next = {
+			site: configured.origin,
+			hosts: [...aliases, host]
+		};
+		stored = next;
+		await db.sourceState.set("gitlab", STATE, JSON.stringify(next), (/* @__PURE__ */ new Date()).toISOString());
+	}
+});
+async function load() {
+	const row = await db.sourceState.find("gitlab", STATE);
+	if (!row) return;
+	try {
+		const value = JSON.parse(row.value);
+		if (value && typeof value === "object" && !Array.isArray(value) && "site" in value && "hosts" in value && typeof value.site === "string" && Array.isArray(value.hosts)) stored = {
+			site: value.site,
+			hosts: value.hosts.filter((host) => typeof host === "string")
+		};
+	} catch {}
+}
+// src/channel/git/gitlab/resource.ts
+const gitlabResource = defineService({
+	remote(remoteUrl, host) {
+		if (!remoteUrl) return null;
+		const site = gitlabSite(host);
+		const allowed = gitlabHosts.allowed(site);
+		const scp = /^git@([^/:]+):(.+)$/.exec(remoteUrl);
+		if (scp) {
+			if (!allowed.some((entry) => hostnameOf(entry) === scp[1].toLowerCase())) return null;
+			const repository = gitlabResource.path(scp[2].replace(/\.git$/, ""));
+			return repository ? {
+				site,
+				repository
+			} : null;
+		}
+		try {
+			const url = new URL(remoteUrl);
+			if (![
+				"http:",
+				"https:",
+				"ssh:"
+			].includes(url.protocol) || !allowed.includes(url.host) || url.password || url.search || url.hash) return null;
+			if (url.protocol === "ssh:" ? url.username !== "git" : Boolean(url.username)) return null;
+			const repository = gitlabResource.path(url.pathname.replace(/^\//, "").replace(/\/$/, "").replace(/\.git$/, ""));
+			return repository ? {
+				site,
+				repository
+			} : null;
+		} catch {
+			return null;
+		}
+	},
+	path(value) {
+		const segments = value.split("/");
+		return segments.length >= 2 && segments.every((segment) => /^\w[\w.-]*$/.test(segment) && segment !== "." && segment !== "..") ? value : null;
+	},
+	parse(value, site) {
+		const short = /^gitlab:([^:]+):(issue|pull|mr):([1-9]\d*)$/.exec(value);
+		if (short) {
+			const repository = gitlabResource.path(short[1]);
+			const num = Number(short[3]);
+			if (repository && Number.isSafeInteger(num)) return {
+				site,
+				repository,
+				kind: short[2] === "issue" ? "issue" : "pull",
+				number: num
+			};
+			throw new ChannelError("invalid_resource");
+		}
+		let url;
+		try {
+			url = new URL(value.startsWith("gitlab/") ? `${site}/${value.slice(7)}` : value);
+		} catch {
+			throw new ChannelError("invalid_resource");
+		}
+		const match = /^\/(.+?)(?:\/-\/(issues|work_items|merge_requests)|\/(issues|merge_requests))\/([1-9]\d*)\/?$/.exec(url.pathname);
+		const repository = match && gitlabResource.path(match[1]);
+		const num = Number(match?.[4]);
+		if (!["http:", "https:"].includes(url.protocol) || !gitlabHosts.allowed(site).includes(url.host) || url.username || url.password || url.search || url.hash && !/^#note_[1-9]\d*$/.test(url.hash) || !repository || !Number.isSafeInteger(num)) throw new ChannelError("invalid_resource");
+		return {
+			site,
+			repository,
+			kind: (match[2] ?? match[3]) === "merge_requests" ? "pull" : "issue",
+			number: num
+		};
+	},
+	source(target) {
+		return `${target.site}/${target.repository}`;
+	},
+	url(target) {
+		return `${gitlabResource.source(target)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
+	},
+	apiRoot(target) {
+		return `projects/${encodeURIComponent(target.repository)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
+	},
+	commentsPath(target) {
+		return `${gitlabResource.apiRoot(target)}/notes?sort=asc&order_by=updated_at`;
+	},
+	threadRefId(target) {
+		return `${gitlabResource.source(target)}:${target.kind}:${target.number}`;
+	},
+	validateTopic(row, target) {
+		const remote = gitlabResource.parse(text(row.web_url), target.site);
+		if (number(row.iid) !== target.number || gitlabResource.url(remote) !== gitlabResource.url(target)) throw new ChannelError("source_repository_mismatch");
+	},
+	validateNote(row, target) {
+		identity(row.id);
+		if (row.noteable_iid !== void 0 && number(row.noteable_iid) !== target.number) throw new ChannelError("source_repository_mismatch");
+		if (row.noteable_type !== void 0 && row.noteable_type !== (target.kind === "issue" ? "Issue" : "MergeRequest")) throw new ChannelError("source_repository_mismatch");
+		if (row.web_url !== void 0 && gitlabResource.url(gitlabResource.parse(text(row.web_url), target.site)) !== gitlabResource.url(target)) throw new ChannelError("source_repository_mismatch");
+	},
+	item(row, kind, target) {
+		if (kind === "comment") gitlabResource.validateNote(row, target);
+		return {
+			id: identity(row.id),
+			kind,
+			actor: text(record$2(row.author).username),
+			body: typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
+			url: kind === "comment" ? `${gitlabResource.url(target)}#note_${identity(row.id)}` : text(row.web_url),
+			createdAt: timestamp(row.created_at),
+			updatedAt: timestamp(row.updated_at ?? row.created_at)
+		};
+	}
+});
+function hostnameOf(host) {
+	try {
+		return new URL(`http://${host}`).hostname;
+	} catch {
+		return host;
+	}
+}
+// src/channel/git/gitlab/ci.ts
+const gitlabCi = defineService({
+	async branch(remote, projectId, branch, signal) {
+		await remote.project(projectId);
+		const site = await remote.site();
+		const targets = (await db.repository.listEnabledByProject(projectId)).map((repo) => gitlabResource.remote(repo.remoteUrl, site)).filter((item) => Boolean(item));
+		const seen = /* @__PURE__ */ new Set();
+		for (const target of targets) {
+			if (seen.has(target.repository)) continue;
+			seen.add(target.repository);
+			const path = `projects/${encodeURIComponent(target.repository)}/pipelines?ref=${encodeURIComponent(branch)}&per_page=1`;
+			const latest = array(await remote.request(site, path, signal)).map(record$2)[0];
+			if (!latest) continue;
+			const state = text(latest.status);
+			const head = text(latest.sha);
+			await reportBranchCi({
+				channel: "gitlab",
+				projectId,
+				ref: `${target.repository}:branch:${branch}`,
+				fingerprint: digest({
+					state,
+					head
+				}),
+				head,
+				title: `CI ${branch}`,
+				message: `${branch} CI ${state}`,
+				url: text(latest.web_url),
+				silent: [
+					"success",
+					"skipped",
+					"manual"
+				].includes(state)
+			});
+		}
+	},
+	async activeBranches(remote, site, repository, signal) {
+		const path = `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&per_page=100`;
+		const rows = array(await remote.request(site, path, signal)).map(record$2);
+		return [...new Set(rows.map((row) => text(row.source_branch)).filter(Boolean))];
+	},
+	async defaultBranch(remote, site, repository, signal) {
+		const row = record$2(await remote.request(site, `projects/${encodeURIComponent(repository)}`, signal));
+		return (typeof row.default_branch === "string" ? row.default_branch.trim() : "") || null;
+	}
+});
+const gitlabMergeRequest = defineService({ async observe(remote, projectId, thread, row) {
+	const site = await remote.site();
+	const target = gitlabResource.parse(thread.url, site);
+	if (target.kind !== "pull") return;
+	gitlabResource.validateTopic(row, target);
+	const state = row.state === "merged" ? "merged" : row.state === "closed" ? "closed" : row.state === "opened" ? "open" : null;
+	if (!state) throw new ChannelError("invalid_response");
+	const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => gitlabResource.remote(repo.remoteUrl, site)?.repository === target.repository);
+	const closedAt = state === "open" ? void 0 : timestamp(row.merged_at ?? row.closed_at ?? row.updated_at);
+	await syncChangeRequestState({
+		projectId,
+		repositoryId: matchedRepo?.id ?? null,
+		thread,
+		title: typeof row.title === "string" ? row.title : null,
+		state,
+		skipClosedTickets: true,
+		closedAt,
+		onClosed: (id, threadRow, outcome, at) => remote.threadClosed(id, threadRow, outcome, at)
+	});
+} });
+// src/channel/git/gitlab/reply.ts
+function missing(error) {
+	return error instanceof ChannelError && error.code === "not_found";
+}
+function notesOf(discussion) {
+	if (!Array.isArray(discussion.notes)) return [];
+	return discussion.notes.filter((note) => Boolean(note) && typeof note === "object" && !Array.isArray(note));
+}
+function numericId(value) {
+	if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value;
+	if (typeof value === "string" && /^[1-9]\d*$/.test(value)) {
+		const id = Number(value);
+		return Number.isSafeInteger(id) ? id : null;
+	}
+	return null;
+}
+function triggerNoteId(reply, target) {
+	if (reply.triggerUrl) try {
+		const parsed = gitlabResource.parse(reply.triggerUrl, target.site);
+		if (parsed.kind !== "pull" || parsed.repository !== target.repository || parsed.number !== target.number) return null;
+		const match = /^#note_([1-9]\d*)$/.exec(new URL(reply.triggerUrl).hash);
+		if (match) {
+			const id = Number(match[1]);
+			return Number.isSafeInteger(id) ? id : null;
+		}
+	} catch {
+		return null;
+	}
+	const parts = reply.triggerId.split(":");
+	if (parts.at(-2) !== "note") return null;
+	return numericId(parts.at(-1));
+}
+async function findDiscussion(remote, target, noteId, signal) {
+	let rows;
+	try {
+		rows = (await remote.pages(target.site, `${gitlabResource.apiRoot(target)}/discussions`, signal)).rows;
+	} catch (error) {
+		if (missing(error)) return null;
+		throw error;
+	}
+	for (const discussion of rows) {
+		const notes = notesOf(discussion);
+		if (!notes.some((note) => numericId(note.id) === noteId)) continue;
+		if (!notes.some((note) => note.type === "DiffNote" || note.position !== void 0 && note.position !== null)) return null;
+		return (typeof discussion.id === "string" ? discussion.id : typeof discussion.id === "number" && Number.isSafeInteger(discussion.id) ? String(discussion.id) : "") || null;
+	}
+	return null;
+}
+const gitlabReply = defineService({ async reply(remote, target, body, reply, signal) {
+	const topLevel = async () => record$2(await remote.request(target.site, `${gitlabResource.apiRoot(target)}/notes`, signal, "POST", { body }));
+	if (target.kind !== "pull") return topLevel();
+	const noteId = triggerNoteId(reply, target);
+	if (!noteId) return topLevel();
+	const discussionId = await findDiscussion(remote, target, noteId, signal);
+	if (!discussionId) return topLevel();
+	try {
+		return record$2(await remote.request(target.site, `${gitlabResource.apiRoot(target)}/discussions/${encodeURIComponent(discussionId)}/notes`, signal, "POST", { body }));
+	} catch (error) {
+		if (!missing(error)) throw error;
+		return topLevel();
+	}
+} });
+// src/channel/git/gitlab/runner.ts
+var GitLabError = class extends ChannelError {};
+var FetchGitLabRunner = class {
+	async request(request) {
+		if (request.signal?.aborted) throw new GitLabError("interrupted");
+		const configured = await git$1.connection("gitlab");
+		if (!configured?.enabled) throw new GitLabError("channel_disabled");
+		const site = gitlabSite(configured.host);
+		if (request.site !== site || !/^(?:user$|projects(?:\/|$))/.test(request.path) || request.path.includes("\\") || request.path.includes("#") || /[\r\n]/.test(request.path)) throw new GitLabError("scope_denied");
+		const url = new URL(`${site}/api/v4/${request.path}`);
+		if (url.origin !== site || !url.pathname.startsWith("/api/v4/")) throw new GitLabError("scope_denied");
+		const token = configured.token;
+		if (!token?.trim()) throw new GitLabError("not_logged_in");
+		if (request.signal?.aborted) throw new GitLabError("interrupted");
+		const env = await channelProxyEnvironment(url, process.env);
+		const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
+		try {
+			let response;
+			try {
+				response = await fetch$1(url.href, {
+					dispatcher,
+					method: request.method,
+					headers: {
+						"private-token": token,
+						"accept": "application/json",
+						...request.body ? { "content-type": "application/json" } : {},
+						...request.headers
+					},
+					...request.body ? { body: JSON.stringify(request.body) } : {},
+					redirect: "follow",
+					signal: request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(3e4)]) : AbortSignal.timeout(3e4)
+				});
+			} catch (error) {
+				const cause = error.cause;
+				const detail = [
+					error instanceof Error ? error.message : String(error),
+					cause?.message,
+					cause?.code
+				].filter(Boolean).join(" / ");
+				throw new GitLabError(request.signal?.aborted ? "interrupted" : `transport_unknown: ${detail.slice(0, 200)}`);
+			}
+			if (response.status === 304) {
+				await response.body?.cancel();
+				return metadata(null, response.headers.get("etag"), true);
+			}
+			if (!response.ok) {
+				await response.body?.cancel();
+				const retry = response.headers.get("retry-after");
+				const retryAfter = retry && /^\d+$/.test(retry) ? Number(retry) : retry ? Math.max(0, Math.ceil((Date.parse(retry) - Date.now()) / 1e3)) : void 0;
+				throw new GitLabError(response.status === 401 ? "not_logged_in" : response.status === 429 ? "rate_limited" : response.status === 403 ? "forbidden" : response.status === 404 ? "not_found" : response.status >= 400 && response.status < 500 ? "remote_rejected" : "transport_unknown", Number.isFinite(retryAfter) ? retryAfter : void 0);
+			}
+			let body;
+			try {
+				body = await response.json();
+			} catch {
+				throw new GitLabError("invalid_response");
+			}
+			return request.withEtag ? metadata(body, response.headers.get("etag"), false) : body;
+		} finally {
+			await dispatcher.close();
+		}
+	}
+};
+function metadata(body, etag, notModified) {
+	return {
+		body,
+		etag,
+		pollInterval: null,
+		oauthScopes: null,
+		notModified
+	};
+}
+// src/channel/git/gitlab/provider.ts
+const INITIAL_CURSOR = { since: "1970-01-01T00:00:00.000Z" };
+const CAPABILITIES = /* @__PURE__ */ new Set([
+	"custom_host",
+	"allow_http",
+	"token_auth",
+	"host_aliases",
+	"mr_source_branches"
+]);
+function quoteShell(value) {
+	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+const gitlabProvider = {
+	id: "gitlab",
+	category: "git",
+	name: "GitLab",
+	defaultHost: GITLAB_DEFAULT_SITE,
+	capabilities: CAPABILITIES,
+	authMethods: ["token"],
+	uiCapabilities: {
+		customHost: true,
+		allowHttp: true,
+		deviceAuth: false,
+		tokenAuth: true,
+		pollInterval: false
+	},
+	credentialRef: "SUPERMESH_GITLAB_TOKEN",
+	legacyCredentialRef: "NEXUS_GITLAB_TOKEN",
+	cliName: "glab",
+	cliConfigFile: "config.yml",
+	cliEnv: {
+		configEnv: "GLAB_CONFIG_DIR",
+		hostEnv: "GITLAB_HOST",
+		keyringEnv: { GLAB_USE_KEYRING: "false" }
+	},
+	authDevicePaths: ["/oauth/device", "/-/oauth/device"],
+	authAllowedPaths: [
+		"/oauth/device",
+		"/-/oauth/device",
+		"/oauth/device/code",
+		"/oauth/token"
+	],
+	detailErrors: true,
+	skipReasons: ["project_unavailable"],
+	changeRequestLabel: "MR",
+	changeRequestSymbol: "!",
+	requiresAvailableProject: true,
+	conditionalFirstPageOnly: true,
+	supportsUpdatedAfter: (path) => /(?:^|\/)projects\/[^/]+\/(?:issues|merge_requests)(?:\?|$)/.test(path),
+	normalizeSite(host) {
+		let url;
+		try {
+			url = new URL(host ?? "https://gitlab.com");
+		} catch {
+			throw new TypeError("invalid_channel_host");
+		}
+		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new TypeError("invalid_channel_host");
+		return url.origin;
+	},
+	noreplyEmail(login, _providerId = "", host) {
+		const name = login.trim();
+		if (!name) return "";
+		try {
+			return `${name}@users.noreply.${new URL(host ?? "https://gitlab.com").host}`;
+		} catch {
+			return "";
+		}
+	},
+	verificationRequest(site, token) {
+		return {
+			endpoint: new URL("/api/v4/user", site),
+			headers: {
+				"private-token": token,
+				"accept": "application/json"
+			}
+		};
+	},
+	parseIdentity(account) {
+		return {
+			providerId: identity(account.id),
+			login: text(account.username ?? account.name),
+			avatar: null
+		};
+	},
+	verifyAccountActive: (account) => account.state === void 0 || account.state === "active",
+	hostsConfig(site, token, login) {
+		const url = new URL(site);
+		return JSON.stringify({
+			git_protocol: "https",
+			hosts: token ? { [url.host]: {
+				token,
+				user: login,
+				api_protocol: url.protocol.slice(0, -1),
+				git_protocol: "https"
+			} } : {}
+		});
+	},
+	gitCredentialHelper(site, cliPath = "glab") {
+		const host = new URL(site).host;
+		return `!f() { if test "$1" = get; then token=$( ${cliPath} config get token --host ${quoteShell(host)} ) || exit; test -n "$token" || exit; printf 'username=oauth2\\npassword=%s\\n' "$token"; fi; }; f`;
+	},
+	gitInsteadOf(site) {
+		const host = new URL(site).host;
+		return [[`${site}/`, `git@${host}:`], [`${site}/`, `ssh://git@${host}/`]];
+	},
+	createRunner: () => new FetchGitLabRunner(),
+	async site() {
+		await gitlabHosts.ready();
+		return gitlabSite((await db.channel.findById("gitlab"))?.host ?? null);
+	},
+	remote: (url, site) => gitlabResource.remote(url, site),
+	parse: (value, site) => gitlabResource.parse(value, site),
+	source: (target) => gitlabResource.source(target),
+	url: (target) => gitlabResource.url(target),
+	apiRoot: (target) => gitlabResource.apiRoot(target),
+	commentsPath: (target) => gitlabResource.commentsPath(target),
+	threadRefId: (target) => gitlabResource.threadRefId(target),
+	postReply: (remote, target, body, reply, signal) => gitlabReply.reply(remote, target, body, reply, signal),
+	validateTopic: (row, target) => gitlabResource.validateTopic(row, target),
+	validateNote: (row, target) => gitlabResource.validateNote(row, target),
+	item: (row, kind, target) => gitlabResource.item(row, kind, target),
+	fetchRepository: async (remote, site, repository, signal) => record$2(await remote.request(site, `projects/${encodeURIComponent(repository)}`, signal)),
+	async verifyRepository(_remote, site, target, repoRow) {
+		const webUrl = text(repoRow.web_url);
+		await gitlabHosts.learn(site, webUrl);
+		if (text(repoRow.path_with_namespace) !== target.repository || gitlabResource.source(gitlabResource.remote(webUrl, site) ?? {
+			site: "",
+			repository: ""
+		}) !== gitlabResource.source(target)) throw new ChannelError("repository_mismatch");
+		return {
+			canonical: target.repository,
+			repositoryId: identity(repoRow.id),
+			defaultBranch: null
+		};
+	},
+	learnWebHost: (site, webUrl) => gitlabHosts.learn(site, webUrl),
+	actor: (row) => text(record$2(row.author).username),
+	authorId(row) {
+		const author = record$2(row.author);
+		return author.id != null ? identity(author.id) : null;
+	},
+	human(row, bots) {
+		const author = record$2(row.author);
+		const login = text(author.username);
+		return author.bot !== true && row.system !== true && !bots.some((bot) => bot.name.toLowerCase() === login.toLowerCase());
+	},
+	async admin(row) {
+		const author = record$2(row.author);
+		const login = text(author.username);
+		const accounts = await db.channelAccount.findByChannel("gitlab");
+		if (author.bot === true || row.system === true || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
+		return administrator.isAdministrator("gitlab", login);
+	},
+	body: (row) => typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
+	deliveryBody: (row) => typeof row.body === "string" ? row.body : "",
+	commentUrl(row, target) {
+		gitlabResource.validateNote(row, target);
+		return `${gitlabResource.url(target)}#note_${identity(row.id)}`;
+	},
+	topicUrl: (row) => text(row.web_url),
+	topicNumber: (row) => number(row.iid),
+	ingestUrl: (row, sourceKind, thread) => sourceKind === "note" ? `${thread.url}#note_${identity(row.id)}` : text(row.web_url),
+	ref: (row) => typeof row.source_branch === "string" ? row.source_branch : null,
+	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
+	createdAt: (row) => timestamp(row.created_at),
+	mentioned: gitlabMentioned,
+	mentionedOthers: (body, bots) => gitlabMentionTargets(body, bots).mentionedOthers,
+	initialCursor: () => INITIAL_CURSOR,
+	advanceCursor: (_cursor, _rows, startedAt) => ({ since: cursorAt(startedAt) }),
+	async collectProject(remote, context, ports, signal) {
+		const site = await remote.site();
+		const scope = context.scope;
+		const { repos } = await remote.repositories(context.projectId);
+		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope));
+		if (!target) throw new ChannelError("unknown_repository");
+		const repository = target.repository;
+		const owner = await remote.bindingProject(site, repository);
+		if (owner) await bindThreads({
+			channel: "gitlab",
+			refPrefix: `${gitlabResource.source(target)}:`,
+			projectId: owner
+		});
+		for (const kind of ["issue", "pull"]) await context.attempt(kind, () => remote.stream({
+			site,
+			scope,
+			name: kind,
+			path: `projects/${encodeURIComponent(repository)}/${kind === "issue" ? "issues" : "merge_requests"}?state=all&scope=all&order_by=updated_at&sort=asc`,
+			baseline: context.baseline,
+			accept: async (row) => {
+				const resourceTarget = {
+					site,
+					repository,
+					kind,
+					number: number(row.iid)
+				};
+				gitlabResource.validateTopic(row, resourceTarget);
+				const thread = await remote.ensureThread(resourceTarget, row, owner);
+				await courier.ingest(ports.ingestor, thread, row, row.state === "closed" || row.state === "merged" ? "close" : "open", context.baseline, kind);
+				if (kind === "pull") await gitlabMergeRequest.observe(remote, context.projectId, thread, row);
+			},
+			signal
+		}));
+		for (const thread of await db.thread.listByChannel("gitlab")) {
+			const url = thread.url;
+			if (!url || !["issue", "pull"].includes(thread.kind)) continue;
+			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
+			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
+			await context.attempt(thread.refId, async () => {
+				const threadTarget = gitlabResource.parse(url, site);
+				if (threadTarget.repository !== repository) return;
+				if (threadTarget.kind === "pull" && ticketIds.length) {
+					const current = record$2(await remote.request(site, gitlabResource.apiRoot(threadTarget), signal));
+					await gitlabMergeRequest.observe(remote, context.projectId, thread, current);
+				}
+				await remote.stream({
+					site,
+					scope,
+					name: `notes:${threadTarget.kind}:${threadTarget.number}`,
+					path: `${gitlabResource.apiRoot(threadTarget)}/notes?sort=asc&order_by=updated_at`,
+					baseline: context.baseline,
+					accept: async (row) => {
+						gitlabResource.validateNote(row, threadTarget);
+						await courier.answers(ports.answerer, thread, row, context.environment, "note");
+						await courier.ingest(ports.ingestor, thread, row, "comment", context.baseline, "note");
+					},
+					signal
+				});
+			});
+		}
+		const defaultBranch = await gitlabCi.defaultBranch(remote, site, repository, signal);
+		const activeBranches = await gitlabCi.activeBranches(remote, site, repository, signal);
+		await collectBranchesCi(context, remote, defaultBranch ? [defaultBranch, ...activeBranches] : activeBranches, signal);
+	},
+	collectBranchCi: (remote, projectId, branch, signal) => gitlabCi.branch(remote, projectId, branch, signal),
+	async closeIssue(remote, target, signal) {
+		await remote.request(target.site, gitlabResource.apiRoot(target), signal, "PUT", { state_event: "close" });
+	},
+	async openChangeRequestsByHead(remote, remoteUrl, branch, signal) {
+		const site = await remote.site();
+		const target = gitlabResource.remote(remoteUrl, site);
+		if (!target) return [];
+		const scope = gitlabResource.source(target);
+		const { rows } = await remote.pages(site, `projects/${encodeURIComponent(target.repository)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`, signal);
+		const urls = [];
+		for (const row of rows) {
+			if (row.state !== "opened" || row.source_branch !== branch || typeof row.web_url !== "string") continue;
+			try {
+				const parsed = gitlabResource.parse(row.web_url, site);
+				if (parsed.kind === "pull" && gitlabResource.source(parsed) === scope && !urls.includes(row.web_url)) urls.push(row.web_url);
+			} catch {}
+		}
+		return urls;
+	}
+};
+// src/channel/git/index.ts
+registerGitProvider(githubProvider);
+registerGitProvider(gitlabProvider);
+const github = createGitChannel(githubProvider);
+const gitlab = createGitChannel(gitlabProvider);
 // src/channel/_shared/thread-id.ts
 const GITHUB_THREAD = /^github:([a-z0-9._-]+\/[a-z0-9._-]+):([1-9]\d*)$/;
 const GITLAB_THREAD = /^gitlab:(https?:\/\/[^/\s]+)((?:\/\w[\w.-]*){2,}):(issue|pull):([1-9]\d*)$/;
@@ -16632,974 +22318,10 @@ function createWechatDriver(options) {
 	};
 }
 const wechatDriver = createWechatDriver();
-// src/service/model-catalog.ts
-const modelCatalog = defineService({ async list() {
-	const ctx = getServerContext(server);
-	const llm = ctx.get("llm");
-	const defaultModel = ctx.get("agentDefaultModel");
-	if (!llm || !defaultModel) throw new Error("llm_unavailable");
-	const entries = await Promise.all(llm.listProviders().map(async (provider) => {
-		try {
-			const models = await llm.listModels(provider.id);
-			return { group: {
-				id: provider.id,
-				name: provider.name,
-				models: await Promise.all(models.map(async (model) => {
-					const resolved = await llm.resolveModelInfo(provider.id, model.id);
-					const reasoning = resolved.reasoning === void 0 ? void 0 : {
-						efforts: resolved.reasoning.efforts.map((effort) => ({
-							id: effort.id,
-							name: effort.name,
-							...effort.description === void 0 ? {} : { description: effort.description }
-						})),
-						...resolved.reasoning.defaultEffort === void 0 ? {} : { defaultEffort: resolved.reasoning.defaultEffort }
-					};
-					return {
-						id: model.id,
-						name: model.name,
-						...model.description === void 0 ? {} : { description: model.description },
-						...reasoning === void 0 ? {} : { reasoning },
-						...model.badge === void 0 ? {} : { badge: model.badge }
-					};
-				}))
-			} };
-		} catch (error) {
-			return { failure: {
-				id: provider.id,
-				name: provider.name,
-				message: error instanceof Error ? error.message : String(error)
-			} };
-		}
-	}));
-	const groups = entries.flatMap((entry) => "group" in entry ? entry.group.models.length > 0 ? [entry.group] : [] : []);
-	return {
-		default: { ...defaultModel.currentSelection() },
-		routableProviders: groups.map((group) => group.id),
-		groups,
-		failures: entries.flatMap((entry) => "failure" in entry ? [entry.failure] : [])
-	};
-} });
-// src/service/memory.types.ts
-const DEFAULT_MEMORY_LIMITS = {
-	maxEntries: 40,
-	maxEntryChars: 500,
-	maxTotalChars: 8e3
-};
-const MEMORY_LIMIT_BOUNDS = {
-	maxEntries: [5, 200],
-	maxEntryChars: [50, 1e3],
-	maxTotalChars: [1e3, 32e3]
-};
-// src/storage/index.ts
-const RETRYABLE_WRITE_CODES = /* @__PURE__ */ new Set([
-	"EACCES",
-	"EBUSY",
-	"EPERM"
-]);
-async function retryWindowsWrite(operation) {
-	let attempt = 0;
-	for (;;) try {
-		return await operation();
-	} catch (error) {
-		const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-		if (process.platform !== "win32" || !RETRYABLE_WRITE_CODES.has(code) || attempt >= 5) throw error;
-		await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt));
-		attempt += 1;
-	}
-}
-const driver = fs({
-	atomic: true,
-	base: DSH_PLUGIN_HOME
-});
-if (driver.setItem) {
-	const setItem = driver.setItem.bind(driver);
-	driver.setItem = (key, value, options) => retryWindowsWrite(() => Promise.resolve(setItem(key, value, options)));
-}
-const storage = createStorage({ driver });
-// src/service/setting.ts
-const DEFAULT_OFF_EFFORT_MODEL = {
-	provider: "",
-	model: "",
-	reasoningEffort: "off"
-};
-const defaults = {
-	defaultModel: null,
-	models: {
-		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
-		orchestrator: null,
-		manager: null,
-		worker: null,
-		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
-	},
-	memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
-	workerPreset: null,
-	publicBaseUrl: null,
-	administrators: [],
-	inferred: "observe",
-	maxWorkers: 10,
-	humanReservedSlots: 1,
-	backgroundLimitMinutes: 30,
-	autoMerge: false,
-	autoMergeMaxLines: 200,
-	autoArchiveWorkers: false,
-	inboxPush: true,
-	uiVideoDemo: false,
-	deliveryMaxAttempts: 3,
-	deliveryRetryCeilingSeconds: 60,
-	collectIntervalSeconds: 60,
-	updatedAt: ""
-};
-const limits = {
-	maxWorkers: [1, 16],
-	humanReservedSlots: [0, 16],
-	backgroundLimitMinutes: [1, 1440],
-	autoMergeMaxLines: [1, 1e4],
-	deliveryMaxAttempts: [1, 20],
-	deliveryRetryCeilingSeconds: [2, 3600],
-	collectIntervalSeconds: [60, 3600]
-};
-const roles$1 = Object.keys(defaults.models);
-const storedRoles = [
-	...roles$1,
-	"main",
-	"project",
-	"supervisor"
-];
-let writing$3 = Promise.resolve();
-let cachedPublicBaseUrl = null;
-const setting = defineService({
-	publicBaseUrl() {
-		return cachedPublicBaseUrl;
-	},
-	resolveUiVideoDemo(projectRow, current) {
-		if (projectRow?.uiVideoDemo === null || projectRow?.uiVideoDemo === void 0) return current.uiVideoDemo;
-		return Boolean(projectRow.uiVideoDemo);
-	},
-	async load() {
-		const value = await storage.getItem("setting.json");
-		if (value === null) {
-			cachedPublicBaseUrl = null;
-			return {
-				...defaults,
-				administrators: [],
-				defaultModel: null,
-				models: cloneDefaultModels(),
-				memoryLimits: { ...DEFAULT_MEMORY_LIMITS }
-			};
-		}
-		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_stored_settings");
-		const { updatedAt, ...patch } = value;
-		if (updatedAt !== void 0 && typeof updatedAt !== "string" || !valid(patch, true)) throw new Error("invalid_stored_settings");
-		const publicBaseUrl = normalizePublicBaseUrl(patch.publicBaseUrl);
-		cachedPublicBaseUrl = publicBaseUrl;
-		return {
-			...defaults,
-			...patch,
-			defaultModel: normalizeDefaultModel(patch.defaultModel),
-			workerPreset: normalizeWorkerPreset(patch.workerPreset),
-			publicBaseUrl,
-			administrators: normalizeAdministrators(patch.administrators ?? []),
-			models: normalizeModels(patch.models),
-			memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
-			...updatedAt === void 0 ? {} : { updatedAt }
-		};
-	},
-	save(patch) {
-		if (!valid(patch)) return Promise.reject(/* @__PURE__ */ new TypeError("invalid_config"));
-		const { memoryLimits: rawMemoryLimits, models: rawModels, defaultModel: rawDefaultModel, workerPreset: rawWorkerPreset, publicBaseUrl: rawPublicBaseUrl, administrators: rawAdmins, ...rest } = patch;
-		const snapshotDefaultModel = rawDefaultModel === void 0 ? void 0 : normalizeDefaultModel(rawDefaultModel);
-		const snapshotWorkerPreset = rawWorkerPreset === void 0 ? void 0 : normalizeWorkerPreset(rawWorkerPreset);
-		const snapshotPublicBaseUrl = rawPublicBaseUrl === void 0 ? void 0 : normalizePublicBaseUrl(rawPublicBaseUrl);
-		const snapshotAdmins = rawAdmins === void 0 ? void 0 : normalizeAdministrators(rawAdmins);
-		const snapshotModels = rawModels === void 0 ? void 0 : { ...rawModels };
-		const snapshotMemoryLimits = rawMemoryLimits === void 0 ? void 0 : { ...rawMemoryLimits };
-		const operation = writing$3.then(async () => {
-			const current = await setting.load();
-			const next = {
-				...current,
-				...rest,
-				defaultModel: snapshotDefaultModel === void 0 ? current.defaultModel : snapshotDefaultModel,
-				workerPreset: snapshotWorkerPreset === void 0 ? current.workerPreset : snapshotWorkerPreset,
-				publicBaseUrl: snapshotPublicBaseUrl === void 0 ? current.publicBaseUrl : snapshotPublicBaseUrl,
-				administrators: snapshotAdmins === void 0 ? current.administrators : snapshotAdmins,
-				models: snapshotModels === void 0 ? current.models : normalizeModels(snapshotModels, current.models),
-				memoryLimits: snapshotMemoryLimits === void 0 ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
-				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-			};
-			await storage.setItem("setting.json", next);
-			cachedPublicBaseUrl = next.publicBaseUrl;
-			return next;
-		});
-		writing$3 = operation.then(() => void 0, () => void 0);
-		return operation;
-	}
-});
-function valid(value, allowEmpty = false) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const entries = Object.entries(value);
-	if (!allowEmpty && entries.length === 0) return false;
-	return entries.every(([key, entry]) => {
-		if (key === "administrators") return Array.isArray(entry) && entry.length <= 100 && entry.every((name) => typeof name === "string" && /^[a-z0-9][\w.-]{0,254}$/i.test(name.trim()));
-		if (key === "autoMerge" || key === "autoArchiveWorkers" || key === "inboxPush" || key === "uiVideoDemo") return typeof entry === "boolean";
-		if (key === "inferred") return entry === "off" || entry === "observe" || entry === "auto";
-		if (key === "defaultModel") return validDefaultModel(entry);
-		if (key === "models") return validModels(entry, allowEmpty);
-		if (key === "memoryLimits") return validMemoryLimits(entry);
-		if (key === "workerPreset") return entry === null || typeof entry === "string" && entry.trim().length > 0;
-		if (key === "publicBaseUrl") return validPublicBaseUrl(entry);
-		if (!Object.hasOwn(limits, key)) return false;
-		const [min, max] = limits[key];
-		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
-	});
-}
-function validModels(value, allowLegacy = false) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const entries = Object.entries(value);
-	const accepted = allowLegacy ? storedRoles : roles$1;
-	return (allowLegacy || entries.length > 0) && entries.every(([role, model]) => accepted.includes(role) && validModel(model));
-}
-function validDefaultModel(value) {
-	if (value === null) return true;
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const { provider, model, reasoningEffort } = value;
-	return Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort") && typeof provider === "string" && provider.trim().length > 0 && typeof model === "string" && model.trim().length > 0 && (reasoningEffort === void 0 || typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0);
-}
-function validModel(value) {
-	if (value === null) return true;
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const { provider, model, reasoningEffort } = value;
-	if (!Object.keys(value).every((key) => key === "provider" || key === "model" || key === "reasoningEffort")) return false;
-	if (typeof provider !== "string" || typeof model !== "string") return false;
-	const hasProvider = provider.trim().length > 0;
-	const hasModel = model.trim().length > 0;
-	const hasEffort = typeof reasoningEffort === "string" && reasoningEffort.trim().length > 0;
-	if (reasoningEffort !== void 0 && !hasEffort) return false;
-	if (hasProvider && hasModel) return true;
-	return !hasProvider && !hasModel && hasEffort;
-}
-function validMemoryLimits(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const entries = Object.entries(value);
-	if (entries.length === 0) return false;
-	return entries.every(([key, entry]) => {
-		if (!Object.hasOwn(MEMORY_LIMIT_BOUNDS, key)) return false;
-		const [min, max] = MEMORY_LIMIT_BOUNDS[key];
-		return typeof entry === "number" && Number.isInteger(entry) && entry >= min && entry <= max;
-	});
-}
-function cloneDefaultModels() {
-	return {
-		reception: { ...DEFAULT_OFF_EFFORT_MODEL },
-		orchestrator: null,
-		manager: null,
-		worker: null,
-		observer: { ...DEFAULT_OFF_EFFORT_MODEL }
-	};
-}
-function normalizeDefaultModel(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-	const { provider, model, reasoningEffort } = value;
-	const p = provider?.trim() ?? "";
-	const m = model?.trim() ?? "";
-	if (!p || !m) return null;
-	const effort = reasoningEffort?.trim();
-	return {
-		provider: p,
-		model: m,
-		...effort ? { reasoningEffort: effort } : {}
-	};
-}
-function normalizeRoleModelEntry(model) {
-	if (!model) return null;
-	const provider = model.provider?.trim() ?? "";
-	const name = model.model?.trim() ?? "";
-	const effort = model.reasoningEffort?.trim();
-	if (provider && name) return {
-		provider,
-		model: name,
-		...effort ? { reasoningEffort: effort } : {}
-	};
-	if (!provider && !name && effort) return {
-		provider: "",
-		model: "",
-		reasoningEffort: effort
-	};
-	return null;
-}
-function normalizeModels(value, base) {
-	const source = value ?? {};
-	const fallback = base ?? cloneDefaultModels();
-	const resolvedSource = {
-		...source,
-		...source.orchestrator === void 0 && source.main !== void 0 ? { orchestrator: source.main } : {},
-		...source.manager === void 0 && source.project !== void 0 ? { manager: source.project } : {}
-	};
-	return Object.fromEntries(roles$1.map((role) => {
-		return [role, normalizeRoleModelEntry(Object.hasOwn(resolvedSource, role) ? resolvedSource[role] : fallback[role])];
-	}));
-}
-function normalizeMemoryLimits(value, base) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return { ...base };
-	const obj = value;
-	const clamp = (raw, fallback, [min, max]) => {
-		if (typeof raw !== "number" || !Number.isInteger(raw)) return fallback;
-		return Math.max(min, Math.min(max, raw));
-	};
-	return {
-		maxEntries: clamp(obj.maxEntries, base.maxEntries, MEMORY_LIMIT_BOUNDS.maxEntries),
-		maxEntryChars: clamp(obj.maxEntryChars, base.maxEntryChars, MEMORY_LIMIT_BOUNDS.maxEntryChars),
-		maxTotalChars: clamp(obj.maxTotalChars, base.maxTotalChars, MEMORY_LIMIT_BOUNDS.maxTotalChars)
-	};
-}
-function validPublicBaseUrl(value) {
-	if (value === null) return true;
-	if (typeof value !== "string") return false;
-	const trimmed = value.trim();
-	if (!trimmed) return true;
-	try {
-		const parsed = new URL(trimmed);
-		return parsed.protocol === "http:" || parsed.protocol === "https:";
-	} catch {
-		return false;
-	}
-}
-function normalizePublicBaseUrl(value) {
-	if (typeof value !== "string") return null;
-	const trimmed = value.trim().replace(/\/+$/, "");
-	return trimmed.length > 0 ? trimmed : null;
-}
-function normalizeWorkerPreset(value) {
-	if (typeof value !== "string") return null;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : null;
-}
-function normalizeAdministrators(names) {
-	const unique = /* @__PURE__ */ new Map();
-	for (const entry of names) {
-		const name = entry.trim();
-		if (!unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
-	}
-	return [...unique.values()];
-}
-// src/storage/orchestrator.ts
-let access = Promise.resolve();
-/** 主编排会话 ID 只有一个键：并发的原子写入在 Windows 上会互相撞 rename，串行化它的读写。 */
-function orchestratorId(operation) {
-	const result = access.then(operation, operation);
-	access = result.then(() => void 0, () => void 0);
-	return result;
-}
-// src/service/role-model.ts
-const OFF_EFFORT_IDS = /* @__PURE__ */ new Set([
-	"off",
-	"none",
-	"disabled",
-	"minimal",
-	"0"
-]);
-const ALL_ROLES = [
-	"reception",
-	"orchestrator",
-	"manager",
-	"worker",
-	"observer"
-];
-function isEffortOnlyRoleModel(value) {
-	return Boolean(value && !value.provider.trim() && !value.model.trim() && value.reasoningEffort?.trim());
-}
-function findCatalogModel(catalog, provider, modelId) {
-	if (!catalog) return void 0;
-	return catalog.groups.find((group) => group.id === provider)?.models.find((item) => item.id === modelId);
-}
-function resolveEffortForCatalogModel(modelInfo, desiredEffort) {
-	const effort = desiredEffort?.trim();
-	if (!effort) return void 0;
-	const efforts = modelInfo?.reasoning?.efforts;
-	if (!efforts || efforts.length === 0) return modelInfo ? void 0 : OFF_EFFORT_IDS.has(effort.toLowerCase()) ? effort : effort;
-	const lower = effort.toLowerCase();
-	const exact = efforts.find((item) => item.id.toLowerCase() === lower);
-	if (exact) return exact.id;
-	if (OFF_EFFORT_IDS.has(lower)) return efforts.find((item) => OFF_EFFORT_IDS.has(item.id.toLowerCase()))?.id ?? efforts[0]?.id;
-	if (lower === "max") return efforts.at(-1)?.id;
-}
-function findAutoDeepseekFlash(catalog) {
-	if (!catalog?.groups?.length) return null;
-	const matches = [];
-	for (const group of catalog.groups) for (const model of group.models) {
-		const idLower = model.id.toLowerCase();
-		const nameLower = model.name.toLowerCase();
-		const exactId = idLower === "deepseek-flash" || idLower.endsWith("/deepseek-flash");
-		const looseMatch = !exactId && (idLower.includes("deepseek-flash") || nameLower.includes("deepseek-flash"));
-		if (!exactId && !looseMatch) continue;
-		const providerBonus = group.id.toLowerCase().includes("deepseek") ? 2 : 0;
-		const score = (exactId ? 10 : 5) + providerBonus;
-		matches.push({
-			provider: group.id,
-			model,
-			score
-		});
-	}
-	if (matches.length === 0) return null;
-	matches.sort((a, b) => b.score - a.score);
-	const best = matches[0];
-	const effort = resolveEffortForCatalogModel(best.model, "max");
-	return {
-		provider: best.provider,
-		model: best.model.id,
-		...effort ? { reasoningEffort: effort } : {}
-	};
-}
-function resolveDefaultModel(configuredDefault, catalog) {
-	if (configuredDefault?.provider && configuredDefault.model) {
-		const info = findCatalogModel(catalog, configuredDefault.provider, configuredDefault.model);
-		const effort = configuredDefault.reasoningEffort ? info ? resolveEffortForCatalogModel(info, configuredDefault.reasoningEffort) : configuredDefault.reasoningEffort : void 0;
-		return {
-			model: {
-				provider: configuredDefault.provider,
-				model: configuredDefault.model,
-				...effort ? { reasoningEffort: effort } : {}
-			},
-			source: "configured"
-		};
-	}
-	const autoFlash = findAutoDeepseekFlash(catalog);
-	if (autoFlash) return {
-		model: autoFlash,
-		source: "auto_deepseek_flash"
-	};
-	const dshDefault = catalog?.default;
-	if (dshDefault?.provider && dshDefault.model) return {
-		model: {
-			provider: dshDefault.provider,
-			model: dshDefault.model,
-			...dshDefault.reasoningEffort ? { reasoningEffort: dshDefault.reasoningEffort } : {}
-		},
-		source: "dsh_default"
-	};
-	return {
-		model: null,
-		source: "none"
-	};
-}
-function resolveEffectiveRoleModel(input) {
-	const { model: baseDefault } = resolveDefaultModel(input.configuredDefault, input.catalog);
-	const applyEntry = (entry) => {
-		if (!entry) return baseDefault;
-		if (entry.provider && entry.model) {
-			const info = findCatalogModel(input.catalog, entry.provider, entry.model);
-			const effort = entry.reasoningEffort ? info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort : void 0;
-			return {
-				provider: entry.provider,
-				model: entry.model,
-				...effort ? { reasoningEffort: effort } : {}
-			};
-		}
-		if (entry.reasoningEffort && baseDefault) {
-			const info = findCatalogModel(input.catalog, baseDefault.provider, baseDefault.model);
-			const effort = info ? resolveEffortForCatalogModel(info, entry.reasoningEffort) : entry.reasoningEffort;
-			return {
-				provider: baseDefault.provider,
-				model: baseDefault.model,
-				...effort ? { reasoningEffort: effort } : {}
-			};
-		}
-		return baseDefault;
-	};
-	if (input.overrideEntry !== void 0 && input.overrideEntry !== null) return applyEntry(input.overrideEntry);
-	return applyEntry(input.roleEntry);
-}
-const roleModel = defineService({
-	async getState(catalogOverride) {
-		const current = await setting.load();
-		const catalog = catalogOverride !== void 0 ? catalogOverride : await modelCatalog.list().catch(() => null);
-		const { model: resolvedDefault, source: defaultSource } = resolveDefaultModel(current.defaultModel, catalog);
-		const effectiveModels = Object.fromEntries(ALL_ROLES.map((role) => [role, resolveEffectiveRoleModel({
-			role,
-			configuredDefault: current.defaultModel,
-			roleEntry: current.models[role],
-			catalog
-		})]));
-		return {
-			defaultModel: current.defaultModel,
-			resolvedDefault,
-			defaultSource,
-			models: current.models,
-			effectiveModels
-		};
-	},
-	async resolveEffective(role, options) {
-		const current = await setting.load();
-		const catalog = options?.catalog !== void 0 ? options.catalog : await modelCatalog.list().catch(() => null);
-		let overrideEntry;
-		if (role === "reception" || role === "orchestrator") {
-			const targetId = (options?.mainAgentId ?? "").trim() || "default";
-			const agentRow = await db.mainAgent.findById(targetId).catch(() => void 0);
-			if (agentRow?.modelOverrides) try {
-				const parsed = JSON.parse(agentRow.modelOverrides);
-				overrideEntry = role === "orchestrator" ? parsed.orchestrator !== void 0 ? parsed.orchestrator : parsed.main : parsed.reception;
-			} catch {}
-		}
-		return resolveEffectiveRoleModel({
-			role,
-			configuredDefault: current.defaultModel,
-			roleEntry: current.models[role],
-			overrideEntry,
-			catalog
-		});
-	},
-	async resolve(model) {
-		const llm = getServerContext(server).get("llm");
-		if (!llm) throw new Error("llm_unavailable");
-		const value = await llm.resolveCallConfig({
-			provider: model.provider,
-			model: model.model,
-			...model.reasoningEffort ? { reasoningEffort: ReasoningEffortId(model.reasoningEffort) } : {}
-		});
-		return {
-			provider: value.provider,
-			model: value.model,
-			...value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}
-		};
-	},
-	async initialize(agent, model) {
-		if (!model) return;
-		if (agent.session.requestHeader() || agent.session.snapshotEvents().some((event) => event.type === "model/selection")) return;
-		const ctx = getServerContext(server);
-		const selected = await roleModel.resolve(model);
-		agent.session.append("model/selection", selected);
-		let initial = true;
-		let assembled;
-		agent.ctx.effect(() => {
-			const disposers = [
-				agent.ctx.on("system-prompt/assemble", async (_assembly, _context, next) => {
-					const selection = initial ? selected : void 0;
-					const result = await next();
-					assembled = selection;
-					return selection ? {
-						...result,
-						variables: {
-							...result.variables,
-							provider: selection.provider,
-							model: selection.model
-						}
-					} : result;
-				}, { prepend: true }),
-				agent.ctx.on("agent/request", async (_payload, next) => {
-					const result = await next();
-					if (!assembled) return result;
-					const { reasoningEffort: _inherited, ...rest } = result;
-					return {
-						...rest,
-						...assembled
-					};
-				}, { prepend: true }),
-				ctx.on("session/event", (session, event) => {
-					if (session === agent.session && (event.type === "request/header" || event.type === "model/selection")) initial = false;
-				})
-			];
-			return () => disposers.forEach((dispose) => dispose());
-		});
-		await getServerContext(server).get("sessionPersistence")?.flush();
-	},
-	async apply(role, model) {
-		const effective = model && model.provider && model.model ? model : await roleModel.resolveEffective(role);
-		if (!effective) return;
-		const ctx = getServerContext(server);
-		const selected = await roleModel.resolve(effective);
-		let changed = false;
-		for (const id of await roleSessionIds(role)) {
-			const sessionId = SessionId(id);
-			if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) continue;
-			try {
-				let agent = ctx.agents.get(sessionId);
-				if (!agent) {
-					const resolved = await ctx.sessionController.resolveAgent(sessionId);
-					if ("error" in resolved) continue;
-					agent = resolved.agent;
-				}
-				const current = agent.model.current();
-				if (current && current.provider === selected.provider && current.model === selected.model && current.reasoningEffort === selected.reasoningEffort) continue;
-				agent.model.select(selected);
-				changed = true;
-			} catch (error) {
-				ctx.logger.warn("supermesh: role model apply skipped for %s: %s", id, error instanceof Error ? error.message : String(error));
-			}
-		}
-		if (changed) await ctx.get("sessionPersistence")?.flush();
-	},
-	async applyDefault() {
-		const current = await setting.load();
-		for (const role of ALL_ROLES) {
-			if (role === "observer") continue;
-			const entry = current.models[role];
-			if (!entry || isEffortOnlyRoleModel(entry)) await roleModel.apply(role, null).catch(() => void 0);
-		}
-	}
-});
-async function roleSessionIds(role) {
-	if (role === "observer") return [];
-	if (role === "reception") {
-		const agents = await db.mainAgent.listAll();
-		const ids = [];
-		for (const item of agents) {
-			if (!item.receptionSessionId) continue;
-			if ((item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0)?.reception) continue;
-			ids.push(item.receptionSessionId);
-		}
-		return ids;
-	}
-	if (role === "orchestrator") {
-		const agents = await db.mainAgent.listAll();
-		const ids = /* @__PURE__ */ new Set();
-		for (const item of agents) {
-			if (!item.orchestratorSessionId) continue;
-			const overrides = item.modelOverrides ? JSON.parse(item.modelOverrides) : void 0;
-			if (overrides?.orchestrator || overrides?.main) continue;
-			ids.add(item.orchestratorSessionId);
-		}
-		const legacy = await orchestratorId(() => storage.getItem("orchestrator.id"));
-		if (legacy) ids.add(legacy);
-		return [...ids];
-	}
-	if (role === "manager") return (await db.project.listAll()).flatMap((project) => project.orchestratorSessionId ? [project.orchestratorSessionId] : []);
-	return db.worker.listCurrentSessionIds();
-}
-// src/service/main-agent.ts
-const MAIN_AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
-const MAX_NAME_LENGTH = 80;
-const MAX_DESCRIPTION_LENGTH = 1e3;
-const MAX_PERSONA_LENGTH = 2e3;
-const CLASSIFIER_MAX_TOKENS = 256;
-function parseModelOverrides(raw) {
-	if (!raw) return {};
-	try {
-		const parsed = JSON.parse(raw);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-		const obj = parsed;
-		const result = {};
-		const readEntry = (candidate) => {
-			if (candidate === null) return null;
-			if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-				const modelObj = candidate;
-				if (typeof modelObj.provider === "string" && modelObj.provider.trim() && typeof modelObj.model === "string" && modelObj.model.trim()) return {
-					provider: modelObj.provider.trim(),
-					model: modelObj.model.trim(),
-					...typeof modelObj.reasoningEffort === "string" && modelObj.reasoningEffort.trim() ? { reasoningEffort: modelObj.reasoningEffort.trim() } : {}
-				};
-			}
-		};
-		const reception = readEntry(obj.reception);
-		if (reception !== void 0) result.reception = reception;
-		const orchestrator = readEntry(obj.orchestrator !== void 0 ? obj.orchestrator : obj.main);
-		if (orchestrator !== void 0) result.orchestrator = orchestrator;
-		return result;
-	} catch {
-		return {};
-	}
-}
-function serializeModelOverrides(value) {
-	if (!value) return null;
-	const normalized = {};
-	for (const key of ["reception", "orchestrator"]) {
-		const entry = value[key];
-		if (entry === void 0) continue;
-		if (entry === null) {
-			normalized[key] = null;
-			continue;
-		}
-		const provider = entry.provider.trim();
-		const model = entry.model.trim();
-		if (!provider || !model) throw new TypeError("invalid_model_override");
-		normalized[key] = {
-			provider,
-			model,
-			...entry.reasoningEffort?.trim() ? { reasoningEffort: entry.reasoningEffort.trim() } : {}
-		};
-	}
-	return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : null;
-}
-function slugifyId(name) {
-	const ascii = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
-	const suffix = randomBytes(3).toString("hex");
-	return ascii ? `${ascii}-${suffix}` : `agent-${suffix}`;
-}
-function toView$1(row, channelIds) {
-	return {
-		id: row.id,
-		name: row.name,
-		description: row.description,
-		isDefault: Boolean(row.isDefault),
-		enabled: Boolean(row.enabled),
-		persona: row.persona,
-		orchestratorSessionId: row.orchestratorSessionId,
-		receptionSessionId: row.receptionSessionId,
-		modelOverrides: parseModelOverrides(row.modelOverrides),
-		channelIds,
-		createdAt: row.createdAt,
-		updatedAt: row.updatedAt
-	};
-}
-async function syncLegacyOrchestratorId(defaultAgent) {
-	if (defaultAgent.orchestratorSessionId) return defaultAgent;
-	const legacyId = await orchestratorId(() => storage.getItem("orchestrator.id")).catch(() => null);
-	if (!legacyId) return defaultAgent;
-	await db.mainAgent.setOrchestratorSession(defaultAgent.id, legacyId);
-	return await db.mainAgent.findById(defaultAgent.id) ?? defaultAgent;
-}
-function extractJson(raw) {
-	const trimmed = raw.trim();
-	if (!trimmed) return null;
-	const first = trimmed.indexOf("{");
-	const last = trimmed.lastIndexOf("}");
-	const candidate = first >= 0 && last > first ? trimmed.slice(first, last + 1) : trimmed;
-	try {
-		const parsed = JSON.parse(candidate);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-	} catch {
-		return null;
-	}
-}
-const mainAgent = defineService({
-	async ensureDefault() {
-		return syncLegacyOrchestratorId(await db.mainAgent.ensureDefault());
-	},
-	async list() {
-		await mainAgent.ensureDefault();
-		const [rows, channels] = await Promise.all([db.mainAgent.listAll(), db.channel.listAll()]);
-		const channelsByAgent = /* @__PURE__ */ new Map();
-		for (const ch of channels) {
-			if (!ch.mainAgentId) continue;
-			const list = channelsByAgent.get(ch.mainAgentId) ?? [];
-			list.push(ch.id);
-			channelsByAgent.set(ch.mainAgentId, list);
-		}
-		return rows.map((row) => toView$1(row, channelsByAgent.get(row.id) ?? []));
-	},
-	async find(id) {
-		const targetId = (id ?? "").trim() || "default";
-		if (targetId === "default") await mainAgent.ensureDefault();
-		const row = await db.mainAgent.findById(targetId);
-		if (!row) return null;
-		return toView$1(row, (await db.channel.listByMainAgent(row.id)).map((item) => item.id));
-	},
-	async create(input) {
-		await mainAgent.ensureDefault();
-		const name = input.name.trim();
-		if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
-		const id = input.id?.trim() ? input.id.trim().toLowerCase() : slugifyId(name);
-		if (!MAIN_AGENT_ID_RE.test(id)) throw new TypeError("invalid_main_agent_id");
-		if (await db.mainAgent.findById(id)) throw new Error("main_agent_already_exists");
-		const description = (input.description ?? "").trim().slice(0, MAX_DESCRIPTION_LENGTH);
-		const persona = (input.persona ?? "").trim().slice(0, MAX_PERSONA_LENGTH);
-		const modelOverrides = serializeModelOverrides(input.modelOverrides);
-		return toView$1(await db.mainAgent.createAgent({
-			id,
-			name,
-			description,
-			persona,
-			enabled: input.enabled === false ? 0 : 1,
-			modelOverrides
-		}), []);
-	},
-	async update(id, input) {
-		if (id === "default") await mainAgent.ensureDefault();
-		const existing = await db.mainAgent.findById(id);
-		if (!existing) throw new Error("main_agent_not_found");
-		if (existing.isDefault && input.enabled === false) throw new Error("cannot_disable_default_main_agent");
-		const patch = {};
-		if (input.name !== void 0) {
-			const name = input.name.trim();
-			if (!name || name.length > MAX_NAME_LENGTH) throw new TypeError("invalid_main_agent_name");
-			patch.name = name;
-		}
-		if (input.description !== void 0) patch.description = input.description.trim().slice(0, MAX_DESCRIPTION_LENGTH);
-		if (input.persona !== void 0) patch.persona = input.persona.trim().slice(0, MAX_PERSONA_LENGTH);
-		if (input.enabled !== void 0) patch.enabled = input.enabled ? 1 : 0;
-		if (input.modelOverrides !== void 0) patch.modelOverrides = serializeModelOverrides({
-			...parseModelOverrides(existing.modelOverrides),
-			...input.modelOverrides
-		});
-		const updated = await db.mainAgent.save(id, patch);
-		const channels = await db.channel.listByMainAgent(id);
-		return toView$1(updated ?? existing, channels.map((item) => item.id));
-	},
-	async remove(id) {
-		await mainAgent.ensureDefault();
-		if ((await db.channel.listByMainAgent(id)).length > 0) throw new Error("main_agent_has_channels");
-		return db.mainAgent.removeAgent(id);
-	},
-	async resolveEffectiveModel(role, mainAgentId) {
-		return roleModel.resolveEffective(role, { mainAgentId });
-	},
-	async resolveChannelOwner(channelId) {
-		const row = await db.channel.findById(channelId);
-		if (row?.mainAgentId) return row.mainAgentId;
-		return (await mainAgent.ensureDefault()).id;
-	},
-	/**
-	* Git 渠道（GitHub / GitLab）新事件自动归属分类器：
-	* 1. 项目显式绑定 defaultMainAgentId → 直通；
-	* 2. 仅存在 1 个启用主代理 → 零 LLM 开销直通；
-	* 3. 多个主代理并存 → 用轻量无状态 LLM 按主代理职责说明分类，失败回退默认主代理。
-	*/
-	async classifyGitTrigger(input) {
-		const defaultRow = await mainAgent.ensureDefault();
-		if (input.projectId) {
-			const proj = await db.project.findById(input.projectId);
-			if (proj?.defaultMainAgentId) {
-				const bound = await db.mainAgent.findById(proj.defaultMainAgentId);
-				if (bound?.enabled) return {
-					mainAgentId: bound.id,
-					source: "project_default",
-					reason: `项目 ${proj.name} 已绑定默认主代理 ${bound.name}`
-				};
-			}
-		}
-		const candidates = await db.mainAgent.listEnabled();
-		if (candidates.length <= 1) return {
-			mainAgentId: candidates[0]?.id ?? defaultRow.id,
-			source: "single",
-			reason: "仅有一个启用的主代理"
-		};
-		let ctx;
-		try {
-			ctx = getServerContext(server);
-		} catch {
-			return {
-				mainAgentId: defaultRow.id,
-				source: "fallback",
-				reason: "宿主 LLM 上下文不可用，回退默认主代理"
-			};
-		}
-		const llm = ctx.get("llm");
-		if (!llm) return {
-			mainAgentId: defaultRow.id,
-			source: "fallback",
-			reason: "LLM 服务不可用，回退默认主代理"
-		};
-		const pickedModel = await roleModel.resolveEffective("observer").catch(() => null);
-		const fallbackSel = ctx.get("agentDefaultModel")?.currentSelection();
-		const route = pickedModel?.provider && pickedModel.model ? {
-			provider: pickedModel.provider,
-			model: pickedModel.model,
-			effort: pickedModel.reasoningEffort
-		} : fallbackSel?.provider && fallbackSel.model ? {
-			provider: fallbackSel.provider,
-			model: fallbackSel.model
-		} : null;
-		if (!route) return {
-			mainAgentId: defaultRow.id,
-			source: "fallback",
-			reason: "未配置分类模型，回退默认主代理"
-		};
-		const configure = (controls, modelInfo) => {
-			const efforts = modelInfo.reasoning?.efforts;
-			const explicit = route.effort ? ReasoningEffortId(route.effort) : void 0;
-			const selectedEffort = explicit && efforts?.some((item) => item.id === explicit) ? explicit : efforts?.[0]?.id;
-			return {
-				...controls,
-				...selectedEffort === void 0 ? {} : { reasoningEffort: selectedEffort },
-				maxTokens: CLASSIFIER_MAX_TOKENS
-			};
-		};
-		const system = [
-			"你是 Supermesh 的无状态业务主代理路由器。",
-			"根据候选主代理的职责说明与当前 Git 事件内容，选择最匹配的一位主代理负责该话题。",
-			"若无法明确区分，返回默认主代理 id。",
-			"严格只输出 JSON：{\"mainAgentId\":\"<id>\",\"reason\":\"简短理由\"}"
-		].join("\n");
-		const user = [
-			"[候选主代理]",
-			...candidates.map((item) => `- id=${item.id} | 名称=${item.name}${item.isDefault ? " (默认)" : ""} | 职责=${item.description || "未填写"}`),
-			"",
-			"[Git 事件]",
-			`仓库: ${input.repository ?? "未知"} | 项目: ${input.projectName ?? "未知"}`,
-			`标题: ${input.threadTitle.slice(0, 200)}`,
-			`摘要: ${input.body.replace(/\s+/g, " ").trim().slice(0, 600)}`
-		].join("\n");
-		try {
-			const prepared = await llm.prepareCall({
-				provider: route.provider,
-				model: route.model
-			}, input.signal, configure);
-			let rawText = "";
-			for await (const chunk of prepared.stream({
-				...prepared.config,
-				system,
-				messages: [{
-					role: "user",
-					content: [{
-						type: "text",
-						text: user
-					}]
-				}],
-				...input.signal ? { signal: input.signal } : {}
-			})) if (chunk.type === "text-delta") rawText += chunk.text;
-			else if (chunk.type === "finish" && (chunk.reason.kind === "error" || chunk.reason.kind === "aborted")) throw LlmError.fromFailure(chunk.reason.failure);
-			const parsed = extractJson(rawText);
-			const chosenId = typeof parsed?.mainAgentId === "string" ? parsed.mainAgentId.trim() : "";
-			const matched = candidates.find((item) => item.id === chosenId);
-			if (matched) return {
-				mainAgentId: matched.id,
-				source: "classifier",
-				reason: typeof parsed?.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : `自动归属至 ${matched.name}`
-			};
-		} catch {}
-		return {
-			mainAgentId: defaultRow.id,
-			source: "fallback",
-			reason: "自动分类未命中，回退默认主代理"
-		};
-	}
-});
-// src/utils/credential-location.ts
-function credentialLocation(ref, source) {
-	const ctx = getServerContext(server);
-	if (source === "env") return {
-		ref,
-		source
-	};
-	if (source === "project-env" || source === "user-env") {
-		const env = ctx.get("launchEnvironment");
-		if (env && typeof env === "object" && "getFrom" in env && typeof env.getFrom === "function") {
-			const entry = env.getFrom(ref, [source]);
-			if (entry && typeof entry === "object" && "path" in entry && typeof entry.path === "string") return {
-				ref,
-				source,
-				path: entry.path
-			};
-		}
-		return {
-			ref,
-			source
-		};
-	}
-	if (source !== void 0 && source !== "file") return {
-		ref,
-		source: "other"
-	};
-	const provider = ctx.credentials;
-	const config = "config" in provider ? provider.config : null;
-	const location = {
-		ref,
-		source: source ?? "unset"
-	};
-	if (!config || typeof config !== "object" || !("watch" in config || "path" in config || "dshHome" in config)) return location;
-	if ("path" in config && typeof config.path === "string") return {
-		...location,
-		path: resolve(config.path)
-	};
-	const home = "dshHome" in config && typeof config.dshHome === "string" ? config.dshHome : DSH_HOME;
-	const root = /^~(?:[\\/]|$)/.test(home) ? resolve(homedir(), home.slice(2)) : home;
-	return {
-		...location,
-		path: resolve(root, ".credentials.yaml")
-	};
-}
 // src/service/chat.ts
 const AUTH_RETENTION_MS = 6e5;
 const INITIAL_QR_WAIT_MS = 4e3;
-const OBSERVER_LAST_SPEAK_PREFIX = "observer_last_speak:";
+const OBSERVER_LAST_SPEAK_PREFIX$1 = "observer_last_speak:";
 const MAX_GROUP_INFO_LOOKUPS = 20;
 const GROUP_INFO_CONCURRENCY = 5;
 const MAX_USER_NAME_LOOKUPS = 30;
@@ -17608,17 +22330,17 @@ const configLocks$1 = /* @__PURE__ */ new Map();
 const accountLocks$1 = /* @__PURE__ */ new Map();
 const authById = /* @__PURE__ */ new Map();
 const activeAuthByChannel = /* @__PURE__ */ new Map();
-let booted$2 = false;
-function ensureBooted$2() {
-	if (booted$2) return;
+let booted$1 = false;
+function ensureBooted$1() {
+	if (booted$1) return;
 	registerChatDriver(feishuDriver);
 	registerChatDriver(qqDriver);
 	registerChatDriver(wechatDriver);
 	for (const driver of listChatDrivers()) if (!instances$1.has(driver.id)) instances$1.set(driver.id, buildChannelInstance(driver, driver.id));
-	booted$2 = true;
+	booted$1 = true;
 }
 function ensureInstance$1(id) {
-	ensureBooted$2();
+	ensureBooted$1();
 	const existing = instances$1.get(id);
 	if (existing) return existing;
 	const driver = getChatDriver(id);
@@ -17628,12 +22350,12 @@ function ensureInstance$1(id) {
 	return instance;
 }
 async function syncCustomInstancesFromDb() {
-	ensureBooted$2();
+	ensureBooted$1();
 	const rows = await db.channel.listAll();
 	for (const row of rows) if (isChatChannelId(row.id) && !instances$1.has(row.id)) ensureInstance$1(row.id);
 }
 function credentialKeys(id) {
-	ensureBooted$2();
+	ensureBooted$1();
 	const driver = getChatDriver(id);
 	if (driver && id === driver.id) return {
 		appId: credentialRef(driver.credentialKeys.appId),
@@ -17752,7 +22474,7 @@ function buildChannelInstance(driver, instanceId) {
 	});
 }
 async function readLastSpeakAtMs(channelId, chatId) {
-	const row = await db.sourceState.find(channelId, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`);
+	const row = await db.sourceState.find(channelId, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`);
 	if (!row) return void 0;
 	try {
 		const parsed = JSON.parse(row.value);
@@ -17763,7 +22485,7 @@ async function readLastSpeakAtMs(channelId, chatId) {
 	} catch {}
 }
 async function getRuntimeStateSafe(id, config, nowMs) {
-	ensureBooted$2();
+	ensureBooted$1();
 	const instance = instances$1.get(id);
 	if (instance) return instance.getObserverRuntimeState(nowMs);
 	return {
@@ -17986,7 +22708,7 @@ async function resolvePlatformUserNames(id, entries) {
 	return names;
 }
 async function buildChannelOverviewAndRooms(id, nowMs) {
-	ensureBooted$2();
+	ensureBooted$1();
 	const driver = instances$1.get(id)?.driver ?? getChatDriver(id);
 	const [row, config, metas, buffers, archivedIds, threads] = await Promise.all([
 		db.channel.findById(id),
@@ -18257,7 +22979,7 @@ function normalizeOptionalHost(id, rawHost, currentHost) {
 		throw new TypeError("invalid_channel_host");
 	}
 	if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/") throw new TypeError("invalid_channel_host");
-	ensureBooted$2();
+	ensureBooted$1();
 	if (!getChatDriver(id)?.facets.auth?.customHost) return null;
 	return parsed.origin;
 }
@@ -18280,7 +23002,7 @@ async function restoreCredentialPair(id, backup) {
 	if (backup.previousAppSecret !== void 0) await creds.set(keys.appSecret, backup.previousAppSecret);
 	else await creds.unset(keys.appSecret);
 }
-function readMetadata$1(raw) {
+function readMetadata(raw) {
 	if (!raw) return {
 		commitName: "",
 		commitEmail: "",
@@ -18337,7 +23059,7 @@ const chat = defineService({
 		await Promise.all(accountLocks$1.values());
 	},
 	async reconcile(channelId, signal) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (channelId) {
 			const item = instances$1.get(channelId);
 			if (item) await item.reconcile(signal);
@@ -18346,7 +23068,7 @@ const chat = defineService({
 		await Promise.allSettled([...instances$1.values()].map((item) => item.reconcile(signal)));
 	},
 	async flushAll(signal) {
-		ensureBooted$2();
+		ensureBooted$1();
 		const all = [];
 		for (const item of instances$1.values()) {
 			signal?.throwIfAborted();
@@ -18359,7 +23081,7 @@ const chat = defineService({
 		return all;
 	},
 	async tickPassiveAll(nowMs) {
-		ensureBooted$2();
+		ensureBooted$1();
 		const triggered = [];
 		for (const item of instances$1.values()) {
 			const ids = await item.tickPassiveFlush(nowMs);
@@ -18375,22 +23097,22 @@ const chat = defineService({
 		return resolveStoredCredentials$1(id);
 	},
 	listChannels() {
-		ensureBooted$2();
+		ensureBooted$1();
 		return [...instances$1.values()];
 	},
 	listPresets() {
-		ensureBooted$2();
+		ensureBooted$1();
 		return listChatDrivers().map((driver) => ({
 			id: driver.id,
 			name: driver.name
 		}));
 	},
 	isPrivateChannel(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		return isPrivateChatChannel(id);
 	},
 	async buildChannelView(id, row, members) {
-		ensureBooted$2();
+		ensureBooted$1();
 		const platform = chatPlatformOf(id);
 		if (!platform) throw new TypeError("channel_unsupported");
 		const [resolvedRow, resolvedMembers, credSummary, chatConfig, stored, rejected] = await Promise.all([
@@ -18414,7 +23136,7 @@ const chat = defineService({
 		const driverStatus = chat.statusOf(id);
 		const enabled = Boolean(resolvedRow?.enabled);
 		const configured = credSummary.hasCredential || resolvedMembers.length > 0 || Boolean(stored);
-		const metadata = readMetadata$1(stored?.value);
+		const metadata = readMetadata(stored?.value);
 		const isOnline = driverStatus.status === "connected" || resolvedMembers.some((account) => account.role === "bot" && account.status === "online");
 		const lastDrop = await dropOf(id, rejected);
 		return {
@@ -18450,7 +23172,7 @@ const chat = defineService({
 		};
 	},
 	async createInstance(input) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatPlatformId(input.platform)) throw new TypeError("channel_unsupported");
 		const owner = await db.mainAgent.findById(input.mainAgentId);
 		if (!owner) throw new Error("main_agent_not_found");
@@ -18470,7 +23192,7 @@ const chat = defineService({
 		return chat.buildChannelView(id);
 	},
 	async deleteInstance(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id) || !id.includes(":")) throw new TypeError("cannot_delete_builtin_channel");
 		const instance = instances$1.get(id);
 		if (instance) {
@@ -18490,12 +23212,12 @@ const chat = defineService({
 		return loadStoredConfig$1(id);
 	},
 	async listAdminBindTokens(channelId) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (channelId !== void 0 && (!isChatChannelId(channelId) || isPrivateChatChannel(channelId))) throw new TypeError("channel_unsupported");
 		return { tokens: await listAdminBindTokens(channelId) };
 	},
 	async createAdminBindToken(input = {}) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (input.channelId !== void 0 && (!isChatChannelId(input.channelId) || isPrivateChatChannel(input.channelId))) throw new TypeError("channel_unsupported");
 		const account = input.account?.trim();
 		if (account && (account.length > 100 || /\s/.test(account))) throw new TypeError("invalid_account");
@@ -18511,7 +23233,7 @@ const chat = defineService({
 		return { ok: await revokeAdminBindToken(trimmed) };
 	},
 	async listMembers(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id) || isPrivateChatChannel(id)) throw new TypeError("channel_unsupported");
 		const [config, rawMembers, metas] = await Promise.all([
 			loadStoredConfig$1(id),
@@ -18552,7 +23274,7 @@ const chat = defineService({
 		};
 	},
 	async listKnownGroups(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id) || isPrivateChatChannel(id)) return [];
 		const [config, metas, archivedIds] = await Promise.all([
 			loadStoredConfig$1(id).catch(() => normalizeChatConfig(null)),
@@ -18584,7 +23306,7 @@ const chat = defineService({
 		return result;
 	},
 	async getObserverRules(query, legacyChatId) {
-		ensureBooted$2();
+		ensureBooted$1();
 		const normalized = typeof query === "string" ? {
 			channelId: query,
 			...legacyChatId ? { chatId: legacyChatId } : {},
@@ -18619,7 +23341,7 @@ const chat = defineService({
 		};
 	},
 	async updateObserverCriteria(input) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("invalid_observer_criteria");
 		const allowedKeys = /* @__PURE__ */ new Set([
 			"threadId",
@@ -18923,7 +23645,7 @@ const chat = defineService({
 		};
 	},
 	async listRooms(query) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (query?.channelId !== void 0 && (!isChatChannelId(query.channelId) || isPrivateChatChannel(query.channelId))) throw new TypeError("channel_unsupported");
 		const nowMs = Date.now();
 		const channelIds = query?.channelId ? [query.channelId] : listCollaborativeChatChannelIds();
@@ -18949,7 +23671,7 @@ const chat = defineService({
 		};
 	},
 	async getRoomDetail(channelId, chatId, query) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(channelId)) throw new TypeError("channel_unsupported");
 		const targetChatId = chatId.trim();
 		if (!targetChatId) throw new TypeError("invalid_chat_id");
@@ -19134,7 +23856,7 @@ const chat = defineService({
 		};
 	},
 	async triggerRoomObserver(channelId, chatId, signal) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(channelId) || isPrivateChatChannel(channelId)) throw new TypeError("channel_unsupported");
 		const instance = instances$1.get(channelId);
 		if (!instance) throw new TypeError("channel_unsupported");
@@ -19157,11 +23879,11 @@ const chat = defineService({
 		};
 	},
 	statusOf(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		return instances$1.get(id)?.connectionStatus() ?? { status: "disconnected" };
 	},
 	async saveConfig(id, patch) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
 		if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("invalid_channel_config");
 		const allowedKeys = /* @__PURE__ */ new Set([
@@ -19279,7 +24001,7 @@ const chat = defineService({
 		return chat.buildChannelView(id);
 	},
 	async removeCredentials(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
 		const instance = ensureInstance$1(id);
 		if (!instance) throw new TypeError("channel_unsupported");
@@ -19302,7 +24024,7 @@ const chat = defineService({
 		return chat.buildChannelView(id);
 	},
 	async startAuth(id) {
-		ensureBooted$2();
+		ensureBooted$1();
 		if (!isChatChannelId(id)) throw new TypeError("channel_unsupported");
 		const driver = getChatDriver(id);
 		const startQr = driver?.facets.auth?.startQr;
@@ -19825,481 +24547,6 @@ const askWait = defineService({
 			reason: "aborted",
 			detail
 		});
-	}
-});
-// src/utils/authorization.ts
-function summarizeAuthorization(rows) {
-	const history = [...rows].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-	const current = [...history].reverse().find((row) => row.recheckResult === null) ?? null;
-	const latestRecheck = !current ? null : [...history].reverse().find((row) => row.recheckResult !== null && row.createdAt >= current.createdAt) ?? null;
-	if (!current || !latestRecheck) return {
-		current,
-		latestRecheck: null,
-		state: "pending",
-		reason: null,
-		history
-	};
-	const result = latestRecheck.recheckResult;
-	return {
-		current,
-		latestRecheck,
-		state: result === "allowed" ? "allowed" : "denied",
-		reason: result === "allowed" ? null : latestRecheck.recheckReason,
-		history
-	};
-}
-function parseAuthorizationScope(value) {
-	try {
-		const parsed = JSON.parse(value);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-		const src = parsed;
-		if (typeof src.projectId !== "string" || !Array.isArray(src.threadIds) || !src.threadIds.every((id) => typeof id === "string")) return null;
-		return {
-			projectId: src.projectId,
-			threadIds: src.threadIds,
-			...src.chatScope === "group" || src.chatScope === "direct" ? { chatScope: src.chatScope } : {},
-			...typeof src.chatId === "string" && src.chatId ? { chatId: src.chatId } : {}
-		};
-	} catch {
-		return null;
-	}
-}
-// src/service/authorization.ts
-const CLOSED_STATUS = ["done", "cancelled"];
-const REASON_LABELS = {
-	administrator_removed: "管理员身份已被移除",
-	permission_denied: "当前渠道权限不足",
-	group_disabled: "来源群已停用或权限降级",
-	inference_disabled: "自动推断已关闭或不再允许",
-	approval_invalid: "审批确认已失效",
-	trigger_missing: "来源触发已不存在",
-	actor_mismatch: "来源发送者身份不匹配",
-	source_unlinked: "来源话题已解除关联"
-};
-function authorizationReasonLabel(reason) {
-	return reason && reason in REASON_LABELS ? REASON_LABELS[reason] : "授权已失效";
-}
-function authorizationDenialMessage(ticketId, reason) {
-	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`;
-}
-function canonical(value) {
-	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-	if (value && typeof value === "object") {
-		const record = value;
-		return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
-	}
-	return JSON.stringify(value);
-}
-function sha256(value) {
-	return createHash("sha256").update(canonical(value)).digest("hex");
-}
-function isMessagingChannelId(value) {
-	return isChatChannelId(value) || isBotChannelId(value);
-}
-function extractScopeAndId(channelId, threadIdOrRefId) {
-	return isBotChannelId(channelId) ? extractBotScopeAndId(channelId, threadIdOrRefId) : extractChatScopeAndId(channelId, threadIdOrRefId);
-}
-async function loadChatConfig(channelId) {
-	return isBotChannelId(channelId) ? bot.loadConfig(channelId).catch(() => normalizeChatConfig(null)) : chat.loadConfig(channelId).catch(() => normalizeChatConfig(null));
-}
-async function triggerMeta(channelId, triggerId) {
-	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
-	if (!row) return void 0;
-	try {
-		const parsed = JSON.parse(row.value);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : void 0;
-	} catch {
-		return;
-	}
-}
-async function chatAdminsFor(channelId, senderId) {
-	if (isBotChannelId(channelId)) return bot.administratorsFor(channelId, senderId);
-	return administrator.identities(channelId);
-}
-async function effectiveTicketPolicy(channelId, threadId) {
-	const config = await loadChatConfig(channelId);
-	const { scope, chatId } = extractScopeAndId(channelId, threadId);
-	if (scope === "direct") return "auto_create";
-	return resolveGroupPolicy(config, chatId).passiveTicketPolicy;
-}
-async function actorIsAdmin(trigger, scope) {
-	if (!trigger.human) return false;
-	const channelId = trigger.channelId;
-	if (!isMessagingChannelId(channelId)) return administrator.isAdministrator(channelId, trigger.actorName);
-	const sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName ?? "";
-	if (!sender) return false;
-	const config = await loadChatConfig(channelId);
-	const administrators = await chatAdminsFor(channelId, sender);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return false;
-	return isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId).isAdmin : checkUserAccess(config, sender, administrators, channelId).isAdmin;
-}
-async function policyDigest(channelId, scope) {
-	const settings = await setting.load();
-	const admins = (await administrator.identities(channelId)).sort();
-	if (!isMessagingChannelId(channelId)) return sha256({
-		version: 1,
-		inferred: settings.inferred,
-		admins
-	});
-	const config = await loadChatConfig(channelId);
-	const chatId = scope.chatId ?? "";
-	const group = chatId ? resolveGroupPolicy(config, chatId) : null;
-	return sha256({
-		version: 1,
-		inferred: settings.inferred,
-		admins,
-		channelId,
-		chatScope: scope.chatScope ?? null,
-		chatId: chatId || null,
-		directEnabled: config.directEnabled,
-		publicGroupChatEnabled: config.publicGroupChatEnabled,
-		passiveGroupEnabled: config.passiveGroupEnabled,
-		passiveTicketPolicy: config.passiveTicketPolicy,
-		groupListenMode: config.groupListenMode,
-		groupListened: chatId && (scope.chatScope ?? "group") === "group" ? isGroupListened(config, chatId) : null,
-		effective: group ? {
-			directEnabled: group.directEnabled,
-			publicGroupChatEnabled: group.publicGroupChatEnabled,
-			passiveGroupEnabled: group.passiveGroupEnabled,
-			passiveTicketPolicy: group.passiveTicketPolicy
-		} : null,
-		allowUsers: [...config.access.allowUsers].map((value) => value.toLowerCase()).sort(),
-		denyUsers: [...config.access.denyUsers].map((value) => value.toLowerCase()).sort(),
-		bindings: (config.access.bindings ?? []).map((binding) => ({
-			account: binding.account.toLowerCase(),
-			userIds: binding.userIds.map((value) => value.toLowerCase()).sort()
-		})).sort((left, right) => left.account.localeCompare(right.account))
-	});
-}
-async function scopeFor(ticketId, channelId, threadId, chatScope, chatId) {
-	const links = await db.ticketThread.listByTicket(ticketId);
-	const ticket = await db.ticket.findById(ticketId);
-	const threadIds = [...new Set(links.map((link) => link.threadId))].sort();
-	if (!isMessagingChannelId(channelId) || chatScope && chatId) return {
-		projectId: ticket?.projectId ?? "",
-		threadIds,
-		...chatScope ? { chatScope } : {},
-		...chatId ? { chatId } : {}
-	};
-	const thread = threadId ? await db.thread.findById(threadId) : void 0;
-	if (!thread) return {
-		projectId: ticket?.projectId ?? "",
-		threadIds
-	};
-	const extracted = extractScopeAndId(channelId, thread.refId);
-	return {
-		projectId: ticket?.projectId ?? "",
-		threadIds,
-		chatScope: extracted.scope,
-		chatId: extracted.chatId
-	};
-}
-async function prepareGrant(input) {
-	const trigger = input.triggerId ? await db.trigger.findById(input.triggerId) : void 0;
-	const threadId = input.threadId ?? trigger?.threadId ?? input.threadIds[0] ?? null;
-	const messaging = isMessagingChannelId(input.channelId);
-	const meta = trigger && messaging ? await triggerMeta(input.channelId, trigger.id) : void 0;
-	let chatScope;
-	let chatId;
-	if (messaging) {
-		chatScope = meta?.scope;
-		chatId = meta?.chatId;
-		if ((!chatScope || !chatId) && threadId) {
-			const thread = await db.thread.findById(threadId);
-			if (thread) {
-				const extracted = extractScopeAndId(input.channelId, thread.refId);
-				chatScope ??= extracted.scope;
-				chatId ??= extracted.chatId;
-			}
-		}
-	}
-	let actorName = input.actorName ?? trigger?.actorName ?? null;
-	let actorId = input.actorId;
-	if (actorId === void 0) actorId = messaging ? meta?.senderId ?? trigger?.actorName ?? null : trigger?.actorName ?? null;
-	actorName = actorName?.trim() || null;
-	actorId = actorId?.trim().toLowerCase() || null;
-	const scope = {
-		projectId: input.projectId,
-		threadIds: [...new Set(input.threadIds)].sort(),
-		...chatScope ? { chatScope } : {},
-		...chatId ? { chatId } : {}
-	};
-	return {
-		channelId: input.channelId,
-		triggerId: trigger?.id ?? input.triggerId ?? null,
-		threadId,
-		actorName,
-		actorId,
-		basis: input.basis,
-		scope: JSON.stringify(scope),
-		policyDigest: await policyDigest(input.channelId, scope)
-	};
-}
-async function resolvedScope(grant) {
-	const fallback = await scopeFor(grant.ticketId, grant.channelId, grant.threadId);
-	const parsed = parseAuthorizationScope(grant.scope) ?? fallback;
-	if (!isMessagingChannelId(grant.channelId) || parsed.chatScope && parsed.chatId) return parsed;
-	const threadId = grant.threadId ?? parsed.threadIds[0];
-	const thread = threadId ? await db.thread.findById(threadId) : void 0;
-	if (!thread) return parsed;
-	const extracted = extractScopeAndId(grant.channelId, thread.refId);
-	return {
-		projectId: parsed.projectId,
-		threadIds: parsed.threadIds,
-		chatScope: parsed.chatScope ?? extracted.scope,
-		chatId: parsed.chatId ?? extracted.chatId
-	};
-}
-async function nextAt(ticketId) {
-	const latest = await db.ticketAuthorization.latest(ticketId);
-	return new Date(Math.max(Date.now(), latest ? Date.parse(latest.createdAt) + 1 : 0)).toISOString();
-}
-async function appendGrant(ticketId, prepared) {
-	return db.ticketAuthorization.append({
-		id: randomUUID(),
-		ticketId,
-		...prepared,
-		createdAt: await nextAt(ticketId),
-		recheckedAt: null,
-		recheckResult: null,
-		recheckReason: null,
-		revokedAt: null
-	});
-}
-async function evaluateChatAdmin(channelId, actorId, scope) {
-	const config = await loadChatConfig(channelId);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
-	if (isChatChannelId(channelId) && isPrivateChatChannel(channelId)) return null;
-	const sender = actorId ?? "";
-	if (!sender) return "actor_mismatch";
-	const administrators = await chatAdminsFor(channelId, sender);
-	const decision = isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId) : checkUserAccess(config, sender, administrators, channelId);
-	if (decision.denied) return "permission_denied";
-	if (!decision.isAdmin) return "administrator_removed";
-	return null;
-}
-async function evaluateChatInferred(channelId, grant, scope) {
-	const config = await loadChatConfig(channelId);
-	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
-	if (!isChatChannelId(channelId) || !isPrivateChatChannel(channelId)) {
-		const sender = grant.actorId ?? "";
-		if (!sender) return "actor_mismatch";
-		const administrators = await chatAdminsFor(channelId, sender);
-		const access = isBotChannelId(channelId) ? bot.evaluateAccess(config, {
-			channelId,
-			userId: sender,
-			scope: scope.chatScope ?? "group",
-			chatId: scope.chatId,
-			administrators
-		}) : evaluateChatAccess(config, {
-			channelId,
-			userId: sender,
-			scope: scope.chatScope ?? "group",
-			chatId: scope.chatId,
-			administrators
-		});
-		if (!access.allowed) {
-			const group = scope.chatId ? resolveGroupPolicy(config, scope.chatId) : config;
-			if ((scope.chatScope ?? "group") === "group" && !group.publicGroupChatEnabled && !access.denied) return "group_disabled";
-			return "permission_denied";
-		}
-	}
-	return (scope.chatScope === "direct" ? "auto_create" : await effectiveTicketPolicy(channelId, grant.threadId ?? scope.chatId ?? "")) === "auto_create" ? null : "inference_disabled";
-}
-async function evaluateGrant(grant, ticket, scope) {
-	if (grant.basis === "manual" || grant.basis === "self") return { allowed: true };
-	const channelId = grant.channelId;
-	if (grant.basis === "approval") {
-		const actorId = grant.actorId ?? (grant.actorName === "web" ? "web" : null);
-		if (!actorId || actorId === "web" || actorId === "owner") return { allowed: true };
-		if (isMessagingChannelId(channelId)) {
-			const denied = await evaluateChatAdmin(channelId, actorId, scope);
-			return denied ? {
-				allowed: false,
-				reason: denied
-			} : { allowed: true };
-		}
-		return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : {
-			allowed: false,
-			reason: "administrator_removed"
-		};
-	}
-	if (grant.basis === "inferred") {
-		if (isMessagingChannelId(channelId)) {
-			const denied = await evaluateChatInferred(channelId, grant, scope);
-			return denied ? {
-				allowed: false,
-				reason: denied
-			} : { allowed: true };
-		}
-		return (await setting.load()).inferred === "auto" ? { allowed: true } : {
-			allowed: false,
-			reason: "inference_disabled"
-		};
-	}
-	const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
-	if (!trigger) return {
-		allowed: false,
-		reason: "trigger_missing"
-	};
-	if (!trigger.human) return {
-		allowed: false,
-		reason: "actor_mismatch"
-	};
-	if (grant.basis === "subscribed_follow" && !(await db.ticketThread.listByTicket(ticket.id)).some((link) => link.threadId === trigger.threadId)) return {
-		allowed: false,
-		reason: "source_unlinked"
-	};
-	if (isMessagingChannelId(channelId)) {
-		let sender = grant.actorId;
-		if (sender) {
-			const meta = await triggerMeta(channelId, trigger.id);
-			if (meta?.senderId && meta.senderId.toLowerCase() !== sender.toLowerCase()) return {
-				allowed: false,
-				reason: "actor_mismatch"
-			};
-		} else sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName?.toLowerCase() ?? null;
-		const denied = await evaluateChatAdmin(channelId, sender, scope);
-		return denied ? {
-			allowed: false,
-			reason: denied
-		} : { allowed: true };
-	}
-	const identity = grant.actorId ?? grant.actorName;
-	if (!identity) return {
-		allowed: false,
-		reason: "actor_mismatch"
-	};
-	return await administrator.isAdministrator(channelId, identity) ? { allowed: true } : {
-		allowed: false,
-		reason: "administrator_removed"
-	};
-}
-async function appendRecheck(grant, verdict, digest) {
-	const at = await nextAt(grant.ticketId);
-	return db.ticketAuthorization.append({
-		id: randomUUID(),
-		ticketId: grant.ticketId,
-		channelId: grant.channelId,
-		triggerId: grant.triggerId,
-		threadId: grant.threadId,
-		actorName: grant.actorName,
-		actorId: grant.actorId,
-		basis: grant.basis,
-		scope: grant.scope,
-		policyDigest: digest,
-		createdAt: at,
-		recheckedAt: at,
-		recheckResult: verdict.allowed ? "allowed" : "denied",
-		recheckReason: verdict.allowed ? null : verdict.reason,
-		revokedAt: verdict.allowed ? null : at
-	});
-}
-async function synthesizeLegacyGrant(ticket) {
-	const links = await db.ticketThread.listByTicket(ticket.id);
-	const threadIds = links.map((link) => link.threadId);
-	const thread = links.length ? await db.thread.findById(links[0].threadId) : void 0;
-	const trigger = thread ? await db.trigger.findLatestByThread(thread.id) : void 0;
-	if (!trigger) return appendGrant(ticket.id, await prepareGrant({
-		channelId: ticket.channelId,
-		basis: "manual",
-		projectId: ticket.projectId,
-		threadIds,
-		threadId: links[0]?.threadId ?? null,
-		triggerId: null,
-		actorName: null,
-		actorId: null
-	}));
-	const prepared = await prepareGrant({
-		channelId: trigger.channelId,
-		basis: "inferred",
-		projectId: ticket.projectId,
-		threadIds: threadIds.length ? threadIds : [trigger.threadId],
-		triggerId: trigger.id,
-		threadId: trigger.threadId,
-		actorName: trigger.actorName
-	});
-	const scope = parseAuthorizationScope(prepared.scope);
-	const bots = await db.channelAccount.findByChannel(trigger.channelId);
-	const actor = (trigger.actorName ?? "").toLowerCase();
-	const self = actor !== "" && bots.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
-	const followers = await db.ticketThread.listFollowers(trigger.threadId);
-	const subscribed = trigger.ref !== "passive_batch" && followers.some((row) => !CLOSED_STATUS.includes(row.status));
-	let basis = "inferred";
-	if (self) basis = "self";
-	else if (await actorIsAdmin(trigger, scope)) basis = trigger.mentioned ? "admin_mention" : subscribed ? "subscribed_follow" : "inferred";
-	return appendGrant(ticket.id, {
-		...prepared,
-		basis
-	});
-}
-const authorization = defineService({
-	prepareGrant,
-	async recheck(ticketId, options = {}) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket) throw new Error("工单不存在");
-		let grant = await db.ticketAuthorization.latestGrant(ticketId);
-		if (!grant) grant = await synthesizeLegacyGrant(ticket);
-		const scope = await resolvedScope(grant);
-		const digest = await policyDigest(grant.channelId, scope);
-		const latest = await db.ticketAuthorization.latest(ticketId);
-		if (options.dedupe && latest && latest.id !== grant.id && latest.recheckResult && latest.createdAt >= grant.createdAt && latest.policyDigest === digest) return {
-			allowed: latest.recheckResult === "allowed",
-			reason: latest.recheckResult === "denied" ? latest.recheckReason : null,
-			ticketId,
-			grant,
-			recheck: latest,
-			recorded: false
-		};
-		const verdict = await evaluateGrant(grant, ticket, scope);
-		const recheck = await appendRecheck(grant, verdict, digest);
-		return {
-			allowed: verdict.allowed,
-			reason: verdict.allowed ? null : verdict.reason,
-			ticketId,
-			grant,
-			recheck,
-			recorded: true
-		};
-	},
-	async confirm(ticketId, actorName = "owner") {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket) throw new Error("工单不存在");
-		if (CLOSED_STATUS.includes(ticket.status)) throw new Error("工单已结束");
-		const links = await db.ticketThread.listByTicket(ticketId);
-		const grant = await appendGrant(ticketId, await prepareGrant({
-			channelId: ticket.channelId,
-			basis: "manual",
-			projectId: ticket.projectId,
-			threadIds: links.map((link) => link.threadId),
-			threadId: links[0]?.threadId ?? null,
-			triggerId: null,
-			actorName,
-			actorId: "owner"
-		}));
-		const scope = await resolvedScope(grant);
-		return {
-			grant,
-			recheck: await appendRecheck(grant, { allowed: true }, await policyDigest(grant.channelId, scope))
-		};
-	},
-	async list(ticketId) {
-		return db.ticketAuthorization.listByTicket(ticketId);
-	},
-	async notifyDenied(ticketId, decision) {
-		if (decision.allowed) return;
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || CLOSED_STATUS.includes(ticket.status)) return;
-		await db.inbox.enqueue({
-			id: `supermesh:authorization-denied:${decision.recheck.id}`,
-			type: "manager",
-			projectId: ticket.projectId,
-			origin: "system",
-			kind: "notice",
-			ticketId: ticket.id,
-			title: "授权复核未通过",
-			message: authorizationDenialMessage(ticket.id, decision.reason)
-		}).catch(() => void 0);
 	}
 });
 // src/service/chat-environment.ts
@@ -20981,24 +25228,39 @@ const chatEnvironment = defineService({
 		await syncLoaded(agent, identity, await refreshFull(), revision, options.forceFull);
 	},
 	async attach(agent, identity) {
+		let dispose = () => void 0;
 		if (identity.role === "worker" && agent.ctx) {
-			const binding = { text: "" };
-			workerContexts.set(agent.session.id, binding);
-			agent.ctx.effect(() => {
-				const dispose = agent.ctx.systemPrompt.context({
+			workerContexts.get(agent.session.id)?.dispose?.();
+			const active = { text: "" };
+			workerContexts.set(agent.session.id, active);
+			try {
+				const remove = agent.ctx.systemPrompt.context({
 					name: "supermesh:chat-environment",
 					order: 9e3,
 					required: true,
 					interpolate: false,
-					text: () => binding.text
+					text: () => active.text
 				});
-				return () => {
-					dispose();
-					if (workerContexts.get(agent.session.id) === binding) workerContexts.delete(agent.session.id);
+				let disposed = false;
+				dispose = () => {
+					if (disposed) return;
+					disposed = true;
+					remove();
+					if (workerContexts.get(agent.session.id) === active) workerContexts.delete(agent.session.id);
 				};
-			}, "supermesh:chat-environment");
+				active.dispose = dispose;
+			} catch (error) {
+				if (workerContexts.get(agent.session.id) === active) workerContexts.delete(agent.session.id);
+				throw error;
+			}
 		}
-		await syncLoaded(agent, identity, await refreshFull(), revision, true);
+		try {
+			await syncLoaded(agent, identity, await refreshFull(), revision, true);
+			return dispose;
+		} catch (error) {
+			dispose();
+			throw error;
+		}
 	},
 	async reconcile(agents) {
 		const full = await refreshFull();
@@ -21116,1204 +25378,49 @@ const references = defineService({
 		return refs;
 	}
 });
-// src/utils/branch.ts
-/**
-* 分支名固定为 `dsh/<任务名称>`，只用 ASCII 字母数字：标题里的字母数字压成一段，
-* 标题本身没有可用的 ASCII 时用任务号的短摘要兜底。
-* PR 归哪张票只看会话证据，分支名不参与匹配。
-*/
-function worktreeBranch(title, ticketId) {
-	const slug = title.normalize("NFKD").replace(/[\u0300-\u036F]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "");
-	if (slug.length >= 3) return `dsh/${slug}`;
-	const digest = createHash("sha256").update(ticketId).digest("hex").slice(0, 6);
-	return `dsh/${slug ? `${slug}-${digest}` : `task-${digest}`}`;
-}
-// src/service/worktree.ts
-const execute$1 = promisify(execFile);
-const repoQueues = /* @__PURE__ */ new Map();
-const TRANSIENT_MAX_ATTEMPTS = 3;
-const TRANSIENT_BACKOFF_MS = [150, 400];
-const TRANSIENT_ERROR_CODES = /* @__PURE__ */ new Set([
-	"EPERM",
-	"EBUSY",
-	"EACCES",
-	"EMFILE",
-	"ENFILE",
-	"EAGAIN"
-]);
-const TRANSIENT_ERROR_PATTERNS = [
-	/permission denied/i,
-	/cannot lock ref/i,
-	/sharing violation/i,
-	/used by another process/i,
-	/access is denied/i,
-	/resource temporarily unavailable/i,
-	/unable to create .*\.lock/i,
-	/\b(?:eperm|ebusy|eacces)\b/i
-];
-const OFFICIAL_POOL = [".agents", "worktrees"];
-let controller$2 = new AbortController();
-const worktree = defineService({
-	start() {
-		if (singlet.busy() || repoQueues.size) throw new Error("worktree_busy");
-		controller$2 = new AbortController();
-		return async () => {
-			controller$2.abort(/* @__PURE__ */ new Error("worktree_stopped"));
-			while (singlet.busy() || repoQueues.size) await Promise.allSettled([singlet.drain(), ...repoQueues.values()]);
-		};
-	},
-	peek: singlet((directory) => `worktree:peek:${resolve(directory)}`, async (directory) => {
-		const root = await realpath(directory);
-		let gitEntry;
-		try {
-			gitEntry = await lstat(join(root, ".git"));
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-			throw error;
-		}
-		const isWorktree = gitEntry.isFile();
-		if (gitEntry.isDirectory()) {
-			const parsed = await readOriginFromConfig(join(root, ".git", "config"));
-			if (parsed !== void 0) return {
-				directory: root,
-				remoteUrl: parsed,
-				defaultBranch: await detectBranchFast(root),
-				isWorktree: false
-			};
-		}
-		let gitRoot;
-		try {
-			gitRoot = await git$2(root, ["rev-parse", "--show-toplevel"]);
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === 128 && "stderr" in error && typeof error.stderr === "string" && error.stderr.includes("not a git repository")) return null;
-			throw error;
-		}
-		if (!samePath$3(gitRoot, root)) return null;
-		return {
-			directory: root,
-			remoteUrl: (await git$2(root, ["remote"])).split("\n").filter(Boolean).includes("origin") ? await git$2(root, [
-				"config",
-				"--get",
-				"remote.origin.url"
-			]).catch(() => null) : null,
-			defaultBranch: await detectDefaultBranch(root),
-			isWorktree
-		};
-	}),
-	async detectDefaultBranch(directory) {
-		return detectDefaultBranch(directory);
-	},
-	clone: singlet((remoteUrl, target) => `worktree:clone:${process.platform === "win32" ? resolve(target).toLowerCase() : resolve(target)}:${remoteUrl}`, async (remoteUrl, target, gitlabHost, signal) => {
-		signal?.throwIfAborted();
-		const parsed = /^file:\/\//i.test(remoteUrl) || isAbsolute(remoteUrl) ? null : parseCloneRemote(remoteUrl, gitlabHost);
-		const cloneSource = parsed ? parsed.remoteUrl : remoteUrl;
-		if (!isAbsolute(target) || isForbiddenRepoPath(target)) throw new Error("invalid_repository_path");
-		const existing = await existingClonedRepository(target, parsed?.webUrl ?? null, cloneSource);
-		if (existing) return existing;
-		await mkdir(dirname(target), { recursive: true });
-		const realParent = await realpath(dirname(target));
-		const normalizedTarget = join(realParent, target.slice(dirname(target).length).replace(/^[/\\]+/, ""));
-		const temporary = await mkdtemp(join(realParent, ".supermesh-clone-"));
-		try {
-			await git$2(temporary, [
-				"clone",
-				"--",
-				cloneSource,
-				temporary
-			], signal, 12e4);
-			const facts = await worktree.peek(temporary);
-			if (!facts) throw new Error("repository_clone_failed");
-			signal?.throwIfAborted();
-			controller$2.signal.throwIfAborted();
-			const raced = await existingClonedRepository(normalizedTarget, parsed?.webUrl ?? null, cloneSource);
-			if (raced) return raced;
-			await rename(temporary, normalizedTarget);
-			const finalDir = await realpath(normalizedTarget);
-			const defaultBranch = facts.defaultBranch ?? await detectDefaultBranch(finalDir);
-			return {
-				directory: finalDir,
-				remoteUrl: facts.remoteUrl ?? cloneSource,
-				defaultBranch
-			};
-		} finally {
-			await removeTree$1(temporary).catch(() => void 0);
-		}
-	}),
-	async init(target, defaultBranch = "main", signal) {
-		signal?.throwIfAborted();
-		if (!isAbsolute(target) || isForbiddenRepoPath(target)) throw new Error("invalid_repository_path");
-		const branch = defaultBranch.trim() || "main";
-		if (await pathExists(target)) {
-			if (await worktree.peek(target).catch(() => null)) throw new Error("repository_path_conflict");
-		}
-		await mkdir(target, { recursive: true });
-		const root = await realpath(target);
-		try {
-			await git$2(root, [
-				"init",
-				"-b",
-				branch
-			], signal);
-		} catch {
-			await git$2(root, ["init"], signal);
-			await git$2(root, [
-				"symbolic-ref",
-				"HEAD",
-				`refs/heads/${branch}`
-			], signal);
-		}
-		if (!await git$2(root, [
-			"rev-parse",
-			"--verify",
-			"HEAD"
-		], signal).then(() => true, () => false)) await git$2(root, [
-			"-c",
-			"user.name=SuperMesh",
-			"-c",
-			"user.email=supermesh@local",
-			"commit",
-			"--allow-empty",
-			"-m",
-			"Initial commit"
-		], signal);
-		return {
-			directory: root,
-			defaultBranch: branch
-		};
-	},
-	async assertPreparable(ticketId, repos, options) {
-		for (const repo of repos) {
-			const root = await realpath(repo.directory);
-			const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
-			if (!isSafeWorktreeName(options?.branch?.trim() || repo.branch?.trim() || worktreeBranch(options?.title ?? "", ticketId))) throw new Error("invalid_worktree_name");
-			await git$2(root, [
-				"rev-parse",
-				"--verify",
-				`${await resolveBaseRef$1(root, baseBranch)}^{commit}`
-			]);
-			if (repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0) continue;
-			const ancestor = await existingAncestor(join(root, ...OFFICIAL_POOL));
-			if (ancestor) {
-				const realRoot = await realpath(root);
-				const realAncestor = await realpath(ancestor);
-				if (!samePath$3(realRoot, realAncestor) && !isInside$2(realRoot, realAncestor)) throw new Error("worktree_pool_conflict");
-			}
-		}
-	},
-	async prepareTicketWorkspace(ticketId, repos, options) {
-		if (!repos.length) throw new Error("no_repositories");
-		const entries = [];
-		for (const repo of repos) {
-			controller$2.signal.throwIfAborted();
-			const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? "", options?.agent, options?.enterReused === true);
-			entries.push(prepared);
-		}
-		const legacyRoot = await realpath(ticketWorkspaceDir(ticketId)).catch(() => void 0);
-		const workspaceDir = Boolean(legacyRoot) && entries.every((entry) => isInside$2(legacyRoot, entry.worktreePath)) ? legacyRoot : entries[0].worktreePath;
-		if (options?.agent) {
-			const wd = getServerContext(server).workingDirectory;
-			if (wd && !samePath$3(wd.get(options.agent.session), workspaceDir)) await wd.set(options.agent, workspaceDir, controller$2.signal);
-		}
-		return {
-			workspaceDir,
-			entries
-		};
-	},
-	async removeRepoWorktree(repoDir, worktreePath, options) {
-		const root = await worktreeRoot(repoDir);
-		const actual = resolve(worktreePath);
-		if (!await pathExists(actual)) return {
-			path: null,
-			missing: true
-		};
-		const entryStat = await lstat(actual).catch(() => void 0);
-		if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isDirectory()) return {
-			path: null,
-			missing: false
-		};
-		const realActual = await realpath(actual).catch(() => void 0);
-		if (!realActual || !await isManagedExistingWorktree(root, realActual)) return {
-			path: null,
-			missing: false
-		};
-		return serializeRepo(root || realActual, async () => {
-			const registration = root && !samePath$3(root, realActual) ? await worktreeEntry(root, realActual).catch(() => void 0) : void 0;
-			if (registration && registration.some((field) => field === "locked" || field.startsWith("locked "))) return {
-				path: null,
-				missing: false
-			};
-			if (root) {
-				let removed = false;
-				if (registration) removed = await git$2(root, [
-					"worktree",
-					"remove",
-					"--",
-					realActual
-				]).then(() => true, () => false);
-				if (!removed) removed = await removeEmptyDirectoryTree(realActual);
-				if (!removed) return {
-					path: null,
-					missing: false
-				};
-				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-				if (options?.deleteBranch?.trim()) {
-					const branch = options.deleteBranch.trim();
-					if (await git$2(root, ["branch", "--show-current"]).catch(() => "") !== branch && await refExists(root, branch)) await git$2(root, [
-						"branch",
-						"-D",
-						branch
-					]).catch(() => void 0);
-				}
-				return {
-					path: realActual,
-					missing: !registration
-				};
-			}
-			return {
-				path: await removeEmptyDirectoryTree(realActual) ? realActual : null,
-				missing: false
-			};
-		});
-	},
-	async cleanupTicketWorkspace(ticketId, repos = []) {
-		const ctx = serverContext();
-		const candidates = [];
-		const seen = /* @__PURE__ */ new Set();
-		const addCandidate = (directory, path) => {
-			if (!path) return;
-			const resolved = resolve(path);
-			const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
-			if (seen.has(key)) return;
-			seen.add(key);
-			candidates.push({
-				directory,
-				path: resolved
-			});
-		};
-		for (const repo of repos) {
-			addCandidate(repo.directory, repo.worktreePath);
-			const slug = repo.repositorySlug ?? repo.slug;
-			if (slug) try {
-				addCandidate(repo.directory, ticketRepoWorktreeDir(ticketId, slug));
-			} catch {}
-		}
-		let retained = false;
-		if (ctx) {
-			const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
-			retained = (await db.worker.listByTicket(ticketId).catch(() => [])).some((worker) => worker.status === "running" || worker.status === "queued" || Boolean(worker.startedAt) && !archived.has(worker.id));
-			if (!retained) for (const candidate of candidates) {
-				if (!await pathExists(candidate.path)) continue;
-				if (await isWorktreeReferenced(ctx, candidate.path)) continue;
-				await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
-			}
-		} else for (const candidate of candidates) {
-			if (!await pathExists(candidate.path)) continue;
-			await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => void 0);
-		}
-		const legacyRoot = ticketWorkspaceDir(ticketId);
-		const realLegacy = await realpath(legacyRoot).catch(() => void 0);
-		const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
-		if (!retained && realLegacy && realLegacyHome && isInside$2(realLegacyHome, realLegacy)) await removeEmptyDirectoryTree(realLegacy);
-	},
-	async waitForCleanup(id) {
-		const { worktrees } = getServerContext(server);
-		if (!worktrees?.cleanupOf) return;
-		const cleanup = await worktrees.cleanupOf(id, null).catch(() => null);
-		if (cleanup?.status === "scheduled") await worktrees.cleanupOf(id, cleanup.revision).catch(() => void 0);
-	},
-	async legacyTicketDirectories() {
-		return (await readdir(DSH_TICKET_WORKSPACES_HOME, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && !entry.isSymbolicLink()).map((entry) => entry.name);
-	},
-	verify: singlet((_directory, target) => `worktree:verify:${resolve(target)}`, async (directory, target, branch) => {
-		const root = await realpath(directory);
-		const actual = await realpath(target);
-		if (samePath$3(root, actual)) throw new Error("worktree_path_conflict");
-		if (!await isManagedExistingWorktree(root, actual)) throw new Error("worktree_path_conflict");
-		const registered = await worktreeEntry(root, actual);
-		if (!registered || registered.some((field) => field === "locked" || field.startsWith("locked "))) throw new Error("worktree_registration_conflict");
-		if (!samePath$3(resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"])), resolve(actual, await git$2(actual, ["rev-parse", "--git-common-dir"])))) throw new Error("worktree_registration_conflict");
-		if (await git$2(actual, ["branch", "--show-current"]) !== branch) throw new Error("worktree_branch_conflict");
-	}),
-	reclaim: singlet((_directory, target) => `worktree:reclaim:${resolve(target)}`, async (directory, target) => {
-		return worktree.removeRepoWorktree(directory, target);
-	})
-});
-async function prepareSingleRepoWorktree(ticketId, repo, preferredBranch, title = "", agent, enterReused = false) {
-	const root = await realpath(repo.directory);
-	const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root);
-	const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId);
-	if (!isSafeWorktreeName(desiredBranch)) throw new Error("invalid_worktree_name");
-	const baseRef = await resolveBaseRef$1(root, baseBranch);
-	return serializeRepo(root, async () => {
-		controller$2.signal.throwIfAborted();
-		const recorded = repo.worktreePath && isManagedWorktreePath(root, repo.worktreePath) ? resolve(repo.worktreePath) : void 0;
-		if (recorded) {
-			const reused = await reuseExistingWorktree(repo, root, recorded, desiredBranch, baseBranch, agent, enterReused);
-			if (reused) return reused;
-		}
-		const official = serverContext()?.worktrees;
-		if (agent && official && typeof official.create === "function" && typeof official.restore === "function" && typeof official.enter === "function") return createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef);
-		return createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef);
-	});
-}
-async function reuseExistingWorktree(repo, root, targetPath, desiredBranch, baseBranch, agent, enterReused = false) {
-	const actual = await realpath(resolve(targetPath)).catch(() => void 0);
-	if (!actual || !await isManagedExistingWorktree(root, actual)) return null;
-	const entry = await worktreeEntry(root, actual).catch(() => void 0);
-	if (!entry) return null;
-	if (entry.some((field) => field === "detached" || field.startsWith("prunable"))) return null;
-	let branch = await git$2(actual, ["branch", "--show-current"]).catch(() => "");
-	if (!branch) return null;
-	if (branch !== desiredBranch && desiredBranch) {
-		if (await refExists(root, desiredBranch)) {
-			if (!await isBranchCheckedOutElsewhere(root, desiredBranch, actual)) {
-				controller$2.signal.throwIfAborted();
-				await git$2(actual, ["switch", desiredBranch], controller$2.signal).catch(() => void 0);
-				if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
-			}
-		} else {
-			controller$2.signal.throwIfAborted();
-			await git$2(actual, [
-				"switch",
-				"-c",
-				desiredBranch
-			], controller$2.signal).catch(() => void 0);
-			if (await git$2(actual, ["branch", "--show-current"]).catch(() => "") === desiredBranch) branch = desiredBranch;
-		}
-	}
-	if (enterReused) await enterExistingWorktree(agent, root, actual);
+// src/utils/authorization.ts
+function summarizeAuthorization(rows) {
+	const history = [...rows].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+	const current = [...history].reverse().find((row) => row.recheckResult === null) ?? null;
+	const latestRecheck = !current ? null : [...history].reverse().find((row) => row.recheckResult !== null && row.createdAt >= current.createdAt) ?? null;
+	if (!current || !latestRecheck) return {
+		current,
+		latestRecheck: null,
+		state: "pending",
+		reason: null,
+		history
+	};
+	const result = latestRecheck.recheckResult;
 	return {
-		repositoryId: repo.repositoryId,
-		worktreePath: actual,
-		branch,
-		baseBranch
+		current,
+		latestRecheck,
+		state: result === "allowed" ? "allowed" : "denied",
+		reason: result === "allowed" ? null : latestRecheck.recheckReason,
+		history
 	};
 }
-async function enterExistingWorktree(agent, root, target) {
-	if (!agent) return;
-	const ctx = getServerContext(server);
-	const wd = ctx.workingDirectory;
-	if (!wd) return;
-	const current = wd.get(agent.session);
-	if (samePath$3(current, target)) return;
-	const pool = await realpath(join(root, ...OFFICIAL_POOL)).catch(() => void 0);
-	if (pool && isInside$2(pool, target) && ctx.worktrees.enter) {
-		if (!samePath$3(current, root)) await wd.set(agent, root, controller$2.signal);
-		const name = relative(pool, target).split("\\").join("/");
-		try {
-			await ctx.worktrees.enter(agent, { name }, controller$2.signal);
-			return;
-		} catch (error) {
-			if (controller$2.signal.aborted) throw error;
-		}
-	}
-	if (!samePath$3(wd.get(agent.session), target)) await wd.set(agent, target, controller$2.signal);
-}
-async function createOfficialWorktree(agent, root, repo, desiredBranch, baseBranch, baseRef) {
-	const ctx = getServerContext(server);
-	const wd = ctx.workingDirectory;
-	if (wd && !samePath$3(wd.get(agent.session), root)) await wd.set(agent, root, controller$2.signal);
-	let lastError;
-	for (let suffix = 1; suffix <= 5; suffix++) {
-		controller$2.signal.throwIfAborted();
-		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
-		if (!isSafeWorktreeName(branchName)) break;
-		const poolPath = officialWorktreePath(root, branchName);
-		if (await pathExists(poolPath)) {
-			lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${poolPath}`);
-			continue;
-		}
-		const branchExists = await refExists(root, branchName);
-		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, poolPath)) {
-			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
-			continue;
-		}
-		try {
-			if (branchExists) {
-				const tip = await git$2(root, [
-					"rev-parse",
-					"--verify",
-					`${branchName}^{commit}`
-				], controller$2.signal);
-				await ctx.worktrees.restore(agent, {
-					path: poolPath,
-					branch: branchName,
-					baseCommit: tip,
-					repositoryRoot: root
-				}, controller$2.signal);
-				return {
-					repositoryId: repo.repositoryId,
-					worktreePath: await realpath(poolPath),
-					branch: branchName,
-					baseBranch
-				};
-			}
-			const created = await ctx.worktrees.create(agent, {
-				name: branchName,
-				from: baseRef
-			}, controller$2.signal);
-			return {
-				repositoryId: repo.repositoryId,
-				worktreePath: created.path,
-				branch: created.branch,
-				baseBranch
-			};
-		} catch (error) {
-			lastError = error;
-			if (controller$2.signal.aborted) throw error;
-			if (isAlreadyExistsError(error)) continue;
-			throw worktreeCreateFailure(branchName, baseRef, root, poolPath, ["worktrees.create", branchName], error, 1);
-		}
-	}
-	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
-}
-async function createManualWorktree(root, repo, desiredBranch, baseBranch, baseRef) {
-	const gitCommonDir = resolve(root, await git$2(root, ["rev-parse", "--git-common-dir"]).catch(() => ".git"));
-	await ensureManualPool(root);
-	let lastError;
-	for (let suffix = 1; suffix <= 5; suffix++) {
-		const branchName = suffix === 1 ? desiredBranch : `${desiredBranch}-${suffix}`;
-		if (!isSafeWorktreeName(branchName)) break;
-		const targetPath = officialWorktreePath(root, branchName);
-		if (await pathExists(targetPath)) {
-			if (!await removeEmptyDirectoryTree(targetPath)) {
-				lastError = /* @__PURE__ */ new Error(`worktree_path_conflict:${targetPath}`);
-				continue;
-			}
-		}
-		const branchExists = await refExists(root, branchName);
-		if (branchExists && await isBranchCheckedOutElsewhere(root, branchName, targetPath)) {
-			lastError = /* @__PURE__ */ new Error(`branch_checked_out_elsewhere:${branchName}`);
-			continue;
-		}
-		await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-		const args = branchExists ? [
-			"worktree",
-			"add",
-			targetPath,
-			branchName
-		] : [
-			"worktree",
-			"add",
-			"-b",
-			branchName,
-			targetPath,
-			baseRef
-		];
-		for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
-			controller$2.signal.throwIfAborted();
-			try {
-				await git$2(root, args, controller$2.signal);
-				return {
-					repositoryId: repo.repositoryId,
-					worktreePath: await realpath(targetPath),
-					branch: branchName,
-					baseBranch: baseRef === "HEAD" ? baseBranch : baseRef
-				};
-			} catch (error) {
-				lastError = error;
-				if (controller$2.signal.aborted) throw error;
-				if (isTransientError(error)) {
-					const lockPath = `${join(gitCommonDir, "refs", "heads", ...branchName.split("/"))}.lock`;
-					await rm(lockPath, {
-						force: true,
-						maxRetries: 3,
-						retryDelay: 50
-					}).catch(() => void 0);
-					await removeEmptyDirectoryTree(targetPath);
-					await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-					if (attempt < TRANSIENT_MAX_ATTEMPTS) {
-						await delay(TRANSIENT_BACKOFF_MS[attempt - 1] ?? 400, controller$2.signal);
-						continue;
-					}
-					throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
-				}
-				if (isAlreadyExistsError(error)) break;
-				await removeEmptyDirectoryTree(targetPath);
-				await git$2(root, ["worktree", "prune"]).catch(() => void 0);
-				throw worktreeCreateFailure(branchName, baseRef, root, targetPath, ["git", ...args], error, attempt);
-			}
-		}
-	}
-	throw lastError instanceof Error ? lastError : /* @__PURE__ */ new Error(`worktree_create_failed:${desiredBranch}`);
-}
-async function ensureManualPool(root) {
-	const pool = join(root, ...OFFICIAL_POOL);
-	const existing = await lstat(pool).catch(() => void 0);
-	if (existing) {
-		if (existing.isSymbolicLink() || !existing.isDirectory()) throw new Error("worktree_pool_conflict");
-		if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
-		return;
-	}
-	await mkdir(pool, { recursive: true });
-	if (!isInside$2(await realpath(root), await realpath(pool))) throw new Error("worktree_pool_conflict");
-	await writeFile(join(pool, ".gitignore"), "*\n", { flag: "wx" }).catch(() => void 0);
-}
-function worktreePoolDir(root) {
-	return join(root, ...OFFICIAL_POOL);
-}
-function officialWorktreePath(root, name) {
-	if (!isSafeWorktreeName(name)) throw new Error("invalid_worktree_name");
-	return join(worktreePoolDir(root), ...name.split("/"));
-}
-function isSafeWorktreeName(name) {
-	if (!name || name.startsWith("-") || name.includes("\\") || name.includes(":")) return false;
-	return name.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
-}
-function isManagedWorktreePath(repoRoot, candidate) {
-	if (isInside$2(DSH_TICKET_WORKSPACES_HOME, candidate)) return true;
-	if (repoRoot && isInside$2(worktreePoolDir(repoRoot), candidate)) return true;
-	return false;
-}
-async function isManagedExistingWorktree(repoRoot, candidate) {
-	if (!repoRoot || samePath$3(repoRoot, candidate)) return false;
-	const realRoot = await realpath(repoRoot).catch(() => void 0);
-	if (realRoot && isInside$2(worktreePoolDir(realRoot), candidate)) return true;
-	const realLegacyHome = await realpath(DSH_TICKET_WORKSPACES_HOME).catch(() => void 0);
-	return Boolean(realLegacyHome && isInside$2(realLegacyHome, candidate));
-}
-function worktreeCreateFailure(branch, baseRef, repoRoot, targetPath, argv, error, attempts) {
-	const message = error instanceof Error ? error.message.trim() : String(error);
-	const stderr = error instanceof Error && "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
-	const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
-	const parts = [
-		message,
-		`argv=${argv.join(" ")}`,
-		`request=${JSON.stringify({
-			name: branch,
-			from: baseRef,
-			cwd: repoRoot,
-			path: targetPath
-		})}`,
-		...stderr && !message.includes(stderr) ? [`stderr=${stderr}`] : []
-	];
-	return new Error(`worktree.create(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(" | ")}`, { cause: error });
-}
-async function isWorktreeReferenced(ctx, candidate) {
-	const realTarget = await realpath(candidate).catch(() => void 0);
-	if (!realTarget) return false;
-	const archived = new Set(ctx.workspaceRegistry.archivedSessionIds);
-	const contains = (cwd) => {
-		if (!cwd) return false;
-		const resolved = resolve(cwd);
-		return samePath$3(resolved, realTarget) || isInside$2(realTarget, resolved);
-	};
-	for (const agent of ctx.agents.list()) {
-		if (archived.has(agent.session.id)) continue;
-		if (contains(ctx.workingDirectory?.get?.(agent.session) ?? agent.session.header.cwd)) return true;
-	}
-	if (ctx.sessionQuery?.listSessions) {
-		let records = [];
-		try {
-			records = await ctx.sessionQuery.listSessions(controller$2.signal);
-		} catch {
-			records = [];
-		}
-		for (const record of records) {
-			const id = record.header.id;
-			if (archived.has(id) || record.header.origin === "subagent" || record.header.parentSession) continue;
-			let observation;
-			try {
-				observation = await ctx.sessionQuery.observeSession(id, {
-					signal: controller$2.signal,
-					projectionMode: "all"
-				});
-			} catch {
-				continue;
-			}
-			try {
-				const values = observation.projections?.values ?? {};
-				if (contains(typeof values.workingDirectory === "string" ? values.workingDirectory : void 0)) return true;
-				const creationState = values.worktree;
-				if (creationState?.created?.some((item) => item.worktree?.path && samePath$3(resolve(item.worktree.path), realTarget))) return true;
-				if (creationState?.entered?.some((item) => item.path && samePath$3(resolve(item.path), realTarget))) return true;
-			} finally {
-				try {
-					observation[Symbol.dispose]?.();
-				} catch {}
-			}
-		}
-	}
-	return false;
-}
-function serverContext() {
+function parseAuthorizationScope(value) {
 	try {
-		return getServerContext(server);
-	} catch {
-		return;
-	}
-}
-async function removeEmptyDirectoryTree(target) {
-	const entry = await lstat(target).catch(() => void 0);
-	if (!entry) return true;
-	if (entry.isSymbolicLink()) return false;
-	if (!entry.isDirectory()) return false;
-	let entries;
-	try {
-		entries = await readdir(target);
-	} catch {
-		return false;
-	}
-	for (const child of entries) if (!await removeEmptyDirectoryTree(join(target, child))) return false;
-	try {
-		await rmdir(target);
-		return true;
-	} catch {
-		return false;
-	}
-}
-async function existingAncestor(candidate) {
-	let current = resolve(candidate);
-	while (true) {
-		if (await pathExists(current)) return current;
-		const parent = dirname(current);
-		if (parent === current) return void 0;
-		current = parent;
-	}
-}
-async function resolveBaseRef$1(root, baseBranch) {
-	if (await refExists(root, baseBranch)) return baseBranch;
-	if (await git$2(root, [
-		"show-ref",
-		"--verify",
-		"--quiet",
-		`refs/remotes/origin/${baseBranch}`
-	]).then(() => true, () => false)) return `origin/${baseBranch}`;
-	if (!await git$2(root, [
-		"rev-parse",
-		"--verify",
-		"HEAD"
-	]).then(() => true, () => false)) throw new Error("repository_has_no_commits");
-	return "HEAD";
-}
-async function detectBranchFast(root) {
-	const headText = await readFile(join(root, ".git", "HEAD"), "utf8").catch(() => "");
-	return /^ref:\s*refs\/heads\/(.+)$/.exec(headText.trim())?.[1]?.trim() || null;
-}
-async function detectDefaultBranch(root) {
-	const originHead = await git$2(root, [
-		"symbolic-ref",
-		"--short",
-		"refs/remotes/origin/HEAD"
-	]).catch(() => "");
-	if (originHead.startsWith("origin/")) return originHead.slice(7);
-	const current = await git$2(root, [
-		"symbolic-ref",
-		"--short",
-		"HEAD"
-	]).catch(() => "");
-	if (current) return current;
-	for (const candidate of ["main", "master"]) if (await refExists(root, candidate)) return candidate;
-	return "main";
-}
-async function isBranchCheckedOutElsewhere(root, branch, allowedPath) {
-	const raw = await git$2(root, [
-		"worktree",
-		"list",
-		"--porcelain",
-		"-z"
-	]).catch(() => "");
-	if (!raw) return false;
-	for (const block of raw.split("\0\0")) {
-		const fields = block.split("\0");
-		const wt = fields.find((field) => field.startsWith("worktree "))?.slice(9);
-		if (fields.find((field) => field.startsWith("branch "))?.slice(7) === `refs/heads/${branch}` && wt && !samePath$3(wt, allowedPath)) return true;
-	}
-	return false;
-}
-async function worktreeRoot(directory) {
-	return git$2(directory, ["rev-parse", "--show-toplevel"]).then((value) => realpath(value)).catch(() => "");
-}
-async function worktreeEntry(root, target) {
-	return (await git$2(root, [
-		"worktree",
-		"list",
-		"--porcelain",
-		"-z"
-	])).split("\0\0").map((entry) => entry.split("\0")).find((fields) => fields.some((field) => field.startsWith("worktree ") && samePath$3(field.slice(9), target)));
-}
-function isAlreadyExistsError(error) {
-	if (!(error instanceof Error)) return false;
-	const stderr = "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
-	return `${error.message}\n${stderr}`.includes("already exists");
-}
-function isTransientError(error) {
-	if (error instanceof Error && error.name === "AbortError") return false;
-	const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "";
-	if (TRANSIENT_ERROR_CODES.has(code)) return true;
-	const stderr = error instanceof Error && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
-	const text = `${error instanceof Error ? error.message : String(error)}\n${stderr}`;
-	return TRANSIENT_ERROR_PATTERNS.some((pattern) => pattern.test(text));
-}
-function serializeRepo(key, fn) {
-	const normalizedKey = process.platform === "win32" ? resolve(key).toLowerCase() : resolve(key);
-	const run = (repoQueues.get(normalizedKey) ?? Promise.resolve()).then(fn, fn);
-	const tail = run.then(() => void 0, () => void 0);
-	repoQueues.set(normalizedKey, tail);
-	tail.finally(() => {
-		if (repoQueues.get(normalizedKey) === tail) repoQueues.delete(normalizedKey);
-	});
-	return run;
-}
-async function refExists(repoRoot, branch) {
-	return git$2(repoRoot, [
-		"show-ref",
-		"--verify",
-		"--quiet",
-		`refs/heads/${branch}`
-	]).then(() => true, () => false);
-}
-async function pathExists(target) {
-	return lstat(target).then(() => true, () => false);
-}
-function isInside$2(root, candidate) {
-	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
-	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
-	const rel = relative(base, target);
-	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-async function delay(ms, signal) {
-	signal.throwIfAborted();
-	await new Promise((resolveDelay, rejectDelay) => {
-		let timer;
-		const onAbort = () => {
-			clearTimeout(timer);
-			rejectDelay(signal.reason instanceof Error ? signal.reason : /* @__PURE__ */ new Error("aborted"));
+		const parsed = JSON.parse(value);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		const src = parsed;
+		if (typeof src.projectId !== "string" || !Array.isArray(src.threadIds) || !src.threadIds.every((id) => typeof id === "string")) return null;
+		return {
+			projectId: src.projectId,
+			threadIds: src.threadIds,
+			...src.chatScope === "group" || src.chatScope === "direct" ? { chatScope: src.chatScope } : {},
+			...typeof src.chatId === "string" && src.chatId ? { chatId: src.chatId } : {}
 		};
-		timer = setTimeout(() => {
-			signal.removeEventListener("abort", onAbort);
-			resolveDelay();
-		}, ms);
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-async function existingClonedRepository(target, expectedWebUrl, expectedRemoteUrl) {
-	try {
-		const entry = await lstat(target);
-		if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error("repository_path_conflict");
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-		throw error;
-	}
-	const facts = await worktree.peek(target);
-	if (!facts) throw new Error("repository_path_conflict");
-	if (expectedWebUrl && facts.remoteUrl) try {
-		const parsed = parseCloneRemote(facts.remoteUrl);
-		if (parsed.webUrl && parsed.webUrl !== expectedWebUrl) throw new Error("repository_path_conflict");
-	} catch (error) {
-		if (error instanceof Error && error.message === "repository_path_conflict") throw error;
-	}
-	else if (!facts.remoteUrl && expectedRemoteUrl) throw new Error("repository_path_conflict");
-	return {
-		directory: facts.directory,
-		remoteUrl: facts.remoteUrl ?? expectedRemoteUrl,
-		defaultBranch: facts.defaultBranch ?? await detectDefaultBranch(facts.directory)
-	};
-}
-async function git$2(cwd, args, signal, timeout = 15e3) {
-	const operationSignal = signal ? AbortSignal.any([controller$2.signal, signal]) : controller$2.signal;
-	operationSignal.throwIfAborted();
-	return (await execute$1("git", args, {
-		cwd,
-		signal: operationSignal,
-		timeout,
-		maxBuffer: 4194304,
-		windowsHide: true,
-		env: {
-			...process.env,
-			LC_ALL: "C",
-			GIT_TERMINAL_PROMPT: "0",
-			GCM_INTERACTIVE: "never",
-			GIT_SSH_COMMAND: "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15"
-		}
-	})).stdout.trim();
-}
-function samePath$3(left, right) {
-	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
-}
-async function removeTree$1(target) {
-	await rm(target, {
-		recursive: true,
-		force: true,
-		maxRetries: 3,
-		retryDelay: 50
-	});
-}
-async function readOriginFromConfig(configPath) {
-	let text;
-	try {
-		text = await readFile(configPath, "utf8");
-	} catch {
-		return;
-	}
-	let inOrigin = false;
-	let originUrl = null;
-	for (const raw of text.split(/\r?\n/)) {
-		const line = raw.trim();
-		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-		if (line.startsWith("[")) {
-			const lower = line.toLowerCase();
-			if (lower.startsWith("[include") || lower.startsWith("[url ")) return void 0;
-			inOrigin = /^\[remote\s+"origin"\]$/i.test(line);
-			continue;
-		}
-		if (!inOrigin) continue;
-		const eq = line.indexOf("=");
-		if (eq > 0 && line.slice(0, eq).trim().toLowerCase() === "url") {
-			const value = line.slice(eq + 1).trim();
-			if (value) originUrl = value.startsWith("\"") && value.endsWith("\"") ? value.slice(1, -1) : value;
-		}
-	}
-	return originUrl;
-}
-// src/service/repository.ts
-const ensuringDefaultWorkspace = /* @__PURE__ */ new Map();
-function validateDisplayName(value, fallback) {
-	const name = (value ?? fallback).trim();
-	if (!name || name.length > 200 || [...name].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)) throw new Error("invalid_repository_name");
-	return name;
-}
-function isInside$1(root, candidate) {
-	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
-	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
-	const rel = relative(base, target);
-	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-async function gitlabChannelHost$1() {
-	return (await db.channel.findById("gitlab"))?.host ?? void 0;
-}
-async function resolveOrCreateProject(input, fallbackName) {
-	const explicitId = input.projectId?.trim();
-	if (explicitId) {
-		const existing = await db.project.findById(explicitId);
-		if (!existing) throw new Error("project_not_found");
-		if (!existing.isGroup) throw new Error("project_not_group");
-		return existing;
-	}
-	const name = validateDisplayName(input.projectName, fallbackName);
-	const id = `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-	return db.project.createProject({
-		id,
-		name
-	});
-}
-async function allocateSlug(projectId, desired) {
-	const base = normalizeRepositorySlug(desired, "repo");
-	let candidate = base;
-	let suffix = 2;
-	while (true) {
-		if (!await db.repository.findByProjectSlug(projectId, candidate)) return candidate;
-		candidate = `${base}-${suffix}`;
-		suffix++;
-	}
-}
-async function registerWorkspaceIfAvailable(directory, title) {
-	try {
-		const registry = getServerContext(server).workspaceRegistry;
-		if (!registry) return null;
-		const existing = registry.list().find((item) => samePath$2(item.path, directory));
-		if (existing) return existing.id;
-		return (await registry.create(directory, title)).id;
 	} catch {
 		return null;
 	}
 }
-function samePath$2(left, right) {
-	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
-}
-function normalizeRemoteUrl(raw, gitlabHost) {
-	const trimmed = raw?.trim();
-	if (!trimmed) return null;
-	return tryParseGitRemote(trimmed, gitlabHost)?.webUrl ?? trimmed;
-}
-async function findRepositoryByNormalizedRemote(remoteUrl, gitlabHost) {
-	const target = remoteUrl.toLowerCase();
-	return (await db.repository.listAll()).find((repo) => {
-		const normalized = normalizeRemoteUrl(repo.remoteUrl, gitlabHost);
-		return Boolean(normalized && normalized.toLowerCase() === target);
-	});
-}
-async function persistCreatedRepository(input) {
-	const now = (/* @__PURE__ */ new Date()).toISOString();
-	const shouldRegister = input.registerWorkspace !== false;
-	const existingByDir = await db.repository.findByDirectory(input.directory);
-	if (existingByDir) {
-		if (existingByDir.projectId !== input.projectId) throw new Error("repository_already_registered");
-		const workspaceId = existingByDir.workspaceId ?? (shouldRegister ? await registerWorkspaceIfAvailable(input.directory, input.name) : null);
-		return await db.repository.save(existingByDir.id, {
-			name: input.name,
-			remoteUrl: input.remoteUrl ?? existingByDir.remoteUrl,
-			defaultBranch: input.defaultBranch ?? existingByDir.defaultBranch,
-			workspaceId,
-			enabled: 1,
-			updatedAt: now
-		}) ?? existingByDir;
-	}
-	let created;
-	try {
-		created = await db.repository.createRepository({
-			id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
-			projectId: input.projectId,
-			name: input.name,
-			slug: input.slug,
-			workspaceId: null,
-			directory: input.directory,
-			remoteUrl: input.remoteUrl,
-			defaultBranch: input.defaultBranch,
-			sourceKind: input.sourceKind,
-			enabled: 1,
-			createdAt: now,
-			updatedAt: now
-		});
-	} catch (error) {
-		const raced = await db.repository.findByDirectory(input.directory) ?? await db.repository.findByProjectSlug(input.projectId, input.slug);
-		if (!raced) throw error;
-		if (samePath$2(raced.directory, input.directory)) {
-			if (raced.projectId !== input.projectId) throw new Error("repository_already_registered");
-			created = await db.repository.save(raced.id, {
-				name: input.name,
-				remoteUrl: input.remoteUrl ?? raced.remoteUrl,
-				defaultBranch: input.defaultBranch ?? raced.defaultBranch,
-				enabled: 1,
-				updatedAt: now
-			}) ?? raced;
-		} else {
-			const nextSlug = await allocateSlug(input.projectId, `${input.slug}-${randomUUID().slice(0, 4)}`);
-			created = await db.repository.createRepository({
-				id: `repo_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
-				projectId: input.projectId,
-				name: input.name,
-				slug: nextSlug,
-				workspaceId: null,
-				directory: input.directory,
-				remoteUrl: input.remoteUrl,
-				defaultBranch: input.defaultBranch,
-				sourceKind: input.sourceKind,
-				enabled: 1,
-				createdAt: now,
-				updatedAt: now
-			});
-		}
-	}
-	if (shouldRegister && !created.workspaceId) {
-		const workspaceId = await registerWorkspaceIfAvailable(input.directory, input.name);
-		if (workspaceId) {
-			const withWorkspace = await db.repository.save(created.id, {
-				workspaceId,
-				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-			});
-			if (withWorkspace) return withWorkspace;
-		}
-	}
-	return created;
-}
-const repository = defineService({
-	async list(projectId) {
-		return projectId ? db.repository.listByProject(projectId) : db.repository.listAll();
-	},
-	async get(id) {
-		return db.repository.findById(id);
-	},
-	async addLocal(input) {
-		const rawDir = input.directory?.trim();
-		if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir)) throw new Error("forbidden_repository_path");
-		if (isInside$1(DSH_TICKET_WORKSPACES_HOME, rawDir)) throw new Error("forbidden_repository_path");
-		const facts = await worktree.peek(rawDir).catch(() => null);
-		if (!facts) throw new Error("not_a_git_repository");
-		if (facts.isWorktree && isInside$1(DSH_TICKET_WORKSPACES_HOME, facts.directory)) throw new Error("forbidden_repository_path");
-		const existing = await db.repository.findByDirectory(facts.directory);
-		if (existing) {
-			if (input.projectId && existing.projectId !== input.projectId) throw new Error("repository_already_registered");
-			const owner = await db.project.findById(existing.projectId);
-			if (!owner) throw new Error("project_not_found");
-			return {
-				project: owner,
-				repository: existing
-			};
-		}
-		const gitlabHost = await gitlabChannelHost$1();
-		const remoteUrl = normalizeRemoteUrl(facts.remoteUrl, gitlabHost);
-		if (!input.projectId?.trim() && remoteUrl) {
-			if (await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)) throw new Error("repository_remote_already_registered");
-		}
-		const repoName = validateDisplayName(input.name, basename(facts.directory));
-		const project = await resolveOrCreateProject(input, repoName);
-		const slug = await allocateSlug(project.id, input.slug || repoName);
-		const defaultBranch = input.defaultBranch?.trim() || facts.defaultBranch || await worktree.detectDefaultBranch(facts.directory);
-		return {
-			project,
-			repository: await persistCreatedRepository({
-				projectId: project.id,
-				name: repoName,
-				slug,
-				directory: facts.directory,
-				remoteUrl,
-				defaultBranch,
-				sourceKind: "local"
-			})
-		};
-	},
-	async cloneRemote(input, signal) {
-		const rawUrl = input.url?.trim();
-		if (!rawUrl) throw new Error("invalid_repository_remote");
-		const gitlabHost = await gitlabChannelHost$1();
-		const isFileUrl = /^file:\/\//i.test(rawUrl);
-		const normalizedInputRemote = isFileUrl ? null : normalizeRemoteUrl(rawUrl, gitlabHost);
-		if (normalizedInputRemote) {
-			if (await findRepositoryByNormalizedRemote(normalizedInputRemote, gitlabHost)) throw new Error("repository_remote_already_registered");
-		}
-		const fallbackName = (isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost))?.name ?? basename(rawUrl.replace(/\.git$/i, ""));
-		const repoName = validateDisplayName(input.name, fallbackName);
-		const project = await resolveOrCreateProject(input, repoName);
-		const slug = await allocateSlug(project.id, input.slug || repoName);
-		let targetDir;
-		if (input.directory?.trim()) {
-			const candidate = resolve(input.directory.trim());
-			if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate)) throw new Error("forbidden_repository_path");
-			targetDir = candidate;
-		} else targetDir = managedRepoDir(project.id, slug);
-		const cloned = await worktree.clone(rawUrl, targetDir, gitlabHost, signal);
-		const existing = await db.repository.findByDirectory(cloned.directory);
-		if (existing) {
-			if (existing.projectId !== project.id) throw new Error("repository_already_registered");
-			return {
-				project,
-				repository: existing
-			};
-		}
-		const remoteUrl = normalizeRemoteUrl(cloned.remoteUrl || rawUrl, gitlabHost);
-		const defaultBranch = input.defaultBranch?.trim() || cloned.defaultBranch || await worktree.detectDefaultBranch(cloned.directory);
-		return {
-			project,
-			repository: await persistCreatedRepository({
-				projectId: project.id,
-				name: repoName,
-				slug,
-				directory: cloned.directory,
-				remoteUrl,
-				defaultBranch,
-				sourceKind: "clone"
-			})
-		};
-	},
-	async initLocal(input, signal) {
-		const repoName = validateDisplayName(input.name, "");
-		const project = await resolveOrCreateProject(input, repoName);
-		const slug = await allocateSlug(project.id, input.slug || repoName);
-		let targetDir;
-		if (input.directory?.trim()) {
-			const candidate = resolve(input.directory.trim());
-			if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate)) throw new Error("forbidden_repository_path");
-			targetDir = candidate;
-		} else targetDir = managedRepoDir(project.id, slug);
-		const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || "main", signal);
-		return {
-			project,
-			repository: await persistCreatedRepository({
-				projectId: project.id,
-				name: repoName,
-				slug,
-				directory: initialized.directory,
-				remoteUrl: null,
-				defaultBranch: initialized.defaultBranch,
-				sourceKind: "init"
-			})
-		};
-	},
-	async update(id, patch) {
-		const current = await db.repository.findById(id);
-		if (!current) throw new Error("repository_not_found");
-		const changes = {
-			...patch.name !== void 0 ? { name: validateDisplayName(patch.name, current.name) } : {},
-			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
-			...patch.defaultBranch !== void 0 ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}
-		};
-		const target = patch.addProjectId ?? patch.projectId;
-		const updated = target === void 0 && patch.removeProjectId === void 0 ? await db.repository.save(id, changes) : await db.repository.move(id, target?.trim() ?? null, changes, patch.removeProjectId?.trim());
-		if (!updated) throw new Error("repository_not_found");
-		return updated;
-	},
-	async ensureDefaultWorkspace(projectId, signal) {
-		const existingEnabled = await db.repository.listEnabledByProject(projectId);
-		if (existingEnabled.length) return existingEnabled[0];
-		const inflight = ensuringDefaultWorkspace.get(projectId);
-		if (inflight) return inflight;
-		const task = (async () => {
-			const enabledAgain = await db.repository.listEnabledByProject(projectId);
-			if (enabledAgain.length) return enabledAgain[0];
-			if (!await db.project.findById(projectId)) throw new Error("project_not_found");
-			const existingWorkspace = (await db.repository.listByProject(projectId)).find((repo) => repo.slug === "workspace" && repo.sourceKind === "init");
-			if (existingWorkspace) {
-				await worktree.init(existingWorkspace.directory, existingWorkspace.defaultBranch || "main", signal);
-				return await db.repository.save(existingWorkspace.id, { enabled: 1 }) ?? existingWorkspace;
-			}
-			const slug = await allocateSlug(projectId, "workspace");
-			const targetDir = managedRepoDir(projectId, slug);
-			const initialized = await worktree.init(targetDir, "main", signal);
-			return persistCreatedRepository({
-				projectId,
-				name: "workspace",
-				slug,
-				directory: initialized.directory,
-				remoteUrl: null,
-				defaultBranch: initialized.defaultBranch,
-				sourceKind: "init",
-				registerWorkspace: false
-			});
-		})().finally(() => {
-			if (ensuringDefaultWorkspace.get(projectId) === task) ensuringDefaultWorkspace.delete(projectId);
-		});
-		ensuringDefaultWorkspace.set(projectId, task);
-		return task;
-	},
-	async remove(id) {
-		return db.repository.remove(id);
-	},
-	async executeRepoAction(payload) {
-		if (payload.sourceKind === "local") {
-			if (!payload.directory?.trim()) throw new Error("repository_directory_required");
-			return repository.addLocal({
-				projectId: payload.projectId,
-				projectName: payload.projectName,
-				directory: payload.directory,
-				name: payload.name,
-				slug: payload.slug,
-				defaultBranch: payload.defaultBranch
-			});
-		}
-		if (payload.sourceKind === "clone") {
-			if (!payload.url?.trim()) throw new Error("repository_url_required");
-			return repository.cloneRemote({
-				projectId: payload.projectId,
-				projectName: payload.projectName,
-				url: payload.url,
-				name: payload.name,
-				slug: payload.slug,
-				directory: payload.directory,
-				defaultBranch: payload.defaultBranch
-			});
-		}
-		if (payload.sourceKind === "init") {
-			const name = payload.name?.trim() || payload.projectName?.trim();
-			if (!name) throw new Error("repository_name_required");
-			return repository.initLocal({
-				projectId: payload.projectId,
-				projectName: payload.projectName,
-				name,
-				slug: payload.slug,
-				directory: payload.directory,
-				defaultBranch: payload.defaultBranch
-			});
-		}
-		throw new Error("invalid_repository_source_kind");
-	}
-});
 // src/service/inbox.ts
 const MAX_TRACKED_EXPLICIT_TRIGGERS = 256;
 const MAX_HIGHLIGHTED_PASSIVE_PROPOSALS = 3;
 const MAX_CHAT_CONTEXT_TEXT_LENGTH = 300;
 const remindedExplicitChatTriggers = /* @__PURE__ */ new Set();
-let stopped$3 = false;
+let stopped$2 = false;
 function isBotThreadId(threadId) {
 	if (!threadId) return false;
 	const sep = threadId.indexOf(":");
@@ -22394,7 +25501,7 @@ const inbox = defineService({
 					revision: reminderRevision
 				}
 			});
-			if (stopped$3 || !await session.resolve(agent.session.id)) return;
+			if (stopped$2 || !await session.resolve(agent.session.id)) return;
 			agent.followup(reminderMessage);
 			return;
 		}
@@ -22448,7 +25555,7 @@ const inbox = defineService({
 					revision
 				}
 			});
-			if (stopped$3 || !await session.resolve(agent.session.id)) return;
+			if (stopped$2 || !await session.resolve(agent.session.id)) return;
 			agent.followup(inlineMsg);
 			return;
 		}
@@ -22477,7 +25584,7 @@ const inbox = defineService({
 				revision
 			}
 		});
-		if (stopped$3 || !await session.resolve(agent.session.id)) return;
+		if (stopped$2 || !await session.resolve(agent.session.id)) return;
 		agent.followup(message);
 	}),
 	async peek(id, ids) {
@@ -22719,9 +25826,9 @@ const inbox = defineService({
 	},
 	start() {
 		if (singlet.busy("inbox:delivery") || singlet.busy("inbox:answers")) throw new Error("inbox_busy");
-		stopped$3 = false;
+		stopped$2 = false;
 		return async () => {
-			stopped$3 = true;
+			stopped$2 = true;
 			await Promise.allSettled([singlet.drain()]);
 		};
 	},
@@ -22730,7 +25837,7 @@ const inbox = defineService({
 		const notified = /* @__PURE__ */ new Set();
 		const woken = /* @__PURE__ */ new Set();
 		for (const message of await db.inbox.listDelivery()) {
-			if (stopped$3) break;
+			if (stopped$2) break;
 			const key = [
 				message.type,
 				message.mainAgentId ?? "default",
@@ -22760,7 +25867,7 @@ const inbox = defineService({
 					if (askWait.interruptScope(scopeKey, detail) === 0) askWait.interruptSession(id, detail);
 				}
 				const agent = await session.activate(id);
-				if (stopped$3) break;
+				if (stopped$2) break;
 				if (agent.status === "idle" && !woken.has(id)) {
 					woken.add(id);
 					await inbox.notify(agent);
@@ -22768,7 +25875,7 @@ const inbox = defineService({
 				notified.add(key);
 				if (message.deliveryState !== "sent" || !message.deliveredAt) await db.inbox.resetDelivery(message.id);
 			} catch (error) {
-				if (stopped$3) break;
+				if (stopped$2) break;
 				const reason = error instanceof Error ? error.message : String(error);
 				const attempts = message.deliveryAttempts + 1;
 				const delay = Math.min(2 ** Math.min(attempts, 20), settings.deliveryRetryCeilingSeconds) * 1e3;
@@ -22855,7 +25962,7 @@ const inbox = defineService({
 	},
 	deliverAnswers: singlet("inbox:answers", async () => {
 		for (const message of await db.inbox.listAnswered()) {
-			if (stopped$3) break;
+			if (stopped$2) break;
 			if (!message.answer || message.nextRetryAt && message.nextRetryAt > (/* @__PURE__ */ new Date()).toISOString()) continue;
 			try {
 				if (message.origin !== "worker") {
@@ -22903,7 +26010,7 @@ const inbox = defineService({
 				await session.send(worker.id, `[Answer ${refs.short("i", message.id)}] ${refs.text(message.answer)}`, "reply", `supermesh:answer:${message.id}`);
 				await db.inbox.finishAnswer(message.id, (/* @__PURE__ */ new Date()).toISOString());
 			} catch (error) {
-				if (stopped$3) break;
+				if (stopped$2) break;
 				const reason = error instanceof Error ? error.message : String(error);
 				const settings = await setting.load();
 				const attempts = message.deliveryAttempts + 1;
@@ -22992,15 +26099,15 @@ const instances = /* @__PURE__ */ new Map();
 const configLocks = /* @__PURE__ */ new Map();
 const accountLocks = /* @__PURE__ */ new Map();
 let roleWriteLock = Promise.resolve();
-let booted$1 = false;
-function ensureBooted$1() {
-	if (booted$1) return;
+let booted = false;
+function ensureBooted() {
+	if (booted) return;
 	registerBotDriver(dsBotDriver);
 	for (const driver of listBotDrivers()) if (!instances.has(driver.id)) instances.set(driver.id, buildBotInstance(driver));
-	booted$1 = true;
+	booted = true;
 }
 function ensureInstance(id) {
-	ensureBooted$1();
+	ensureBooted();
 	const existing = instances.get(id);
 	if (existing) return existing;
 	const driver = getBotDriver(id);
@@ -23181,7 +26288,7 @@ function pickBestRoomTitle(candidates) {
 	return "";
 }
 async function buildChannelViewInternal(id, row, members) {
-	ensureBooted$1();
+	ensureBooted();
 	const resolvedRow = row ?? await db.channel.findById(id);
 	const resolvedMembers = members ?? (await db.channelAccount.findByChannel(id)).map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({
 		id: accountId,
@@ -23241,7 +26348,7 @@ async function buildChannelViewInternal(id, row, members) {
 	};
 }
 async function buildRoomsOverviewInternal(id) {
-	ensureBooted$1();
+	ensureBooted();
 	const driver = instances.get(id)?.driver ?? getBotDriver(id);
 	const [row, config, metas, archivedIds, threads, mesh] = await Promise.all([
 		db.channel.findById(id),
@@ -23353,19 +26460,19 @@ async function buildRoomsOverviewInternal(id) {
 }
 const bot = defineService({
 	async start(signal) {
-		ensureBooted$1();
+		ensureBooted();
 		for (const instance of instances.values()) await instance.start(signal).catch(() => void 0);
 	},
 	async stop() {
 		for (const instance of instances.values()) await instance.stop().catch(() => void 0);
 	},
 	async reconcile(id = "ds-bot", signal) {
-		ensureBooted$1();
+		ensureBooted();
 		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
 		await ensureInstance(id)?.reconcile(signal);
 	},
 	async flushAll(signal) {
-		ensureBooted$1();
+		ensureBooted();
 		const results = [];
 		for (const instance of instances.values()) {
 			signal?.throwIfAborted();
@@ -23381,7 +26488,7 @@ const bot = defineService({
 		return isBotChannelId(id) ? ensureInstance(id) : void 0;
 	},
 	statusOf(id = "ds-bot") {
-		ensureBooted$1();
+		ensureBooted();
 		return instances.get(id)?.connectionStatus() ?? { status: "disconnected" };
 	},
 	meshBot() {
@@ -23407,7 +26514,7 @@ const bot = defineService({
 	},
 	deleteRole(botId) {
 		return serializeRoleWrite(async () => {
-			ensureBooted$1();
+			ensureBooted();
 			const mesh = await resolveMeshBot();
 			if (!mesh.dsBotAvailable) throw new ChannelError("mesh_bot_unavailable");
 			if (!mesh.hasCredential || mesh.appId !== botId) throw new ChannelError("mesh_bot_changed");
@@ -23447,7 +26554,7 @@ const bot = defineService({
 		return loadStoredConfig(id);
 	},
 	async saveConfig(id, patch) {
-		ensureBooted$1();
+		ensureBooted();
 		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
 		if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("invalid_channel_config");
 		const allowedKeys = /* @__PURE__ */ new Set([
@@ -23523,7 +26630,7 @@ const bot = defineService({
 		return buildChannelViewInternal(id);
 	},
 	async removeCredentials(id = "ds-bot") {
-		ensureBooted$1();
+		ensureBooted();
 		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
 		const instance = ensureInstance(id);
 		await db.channel.removeCredentials(id);
@@ -23535,7 +26642,7 @@ const bot = defineService({
 		return buildChannelViewInternal(id, row, members);
 	},
 	async listMembers(id = "ds-bot") {
-		ensureBooted$1();
+		ensureBooted();
 		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
 		const [config, rawMembers, metas, mesh] = await Promise.all([
 			loadStoredConfig(id),
@@ -23588,7 +26695,7 @@ const bot = defineService({
 		};
 	},
 	async getRoomDetail(id, chatId, query) {
-		ensureBooted$1();
+		ensureBooted();
 		if (!isBotChannelId(id)) throw new TypeError("channel_unsupported");
 		const targetChatId = chatId.trim();
 		if (!targetChatId) throw new TypeError("invalid_chat_id");
@@ -23729,4109 +26836,1378 @@ const bot = defineService({
 		return isDirectBotDelegation(thread);
 	}
 });
-// src/service/project.ts
-let syncing;
-let controller$1 = new AbortController();
-let stopped$2 = false;
-const factsCache = /* @__PURE__ */ new Map();
-const FACTS_TTL_MS = 3e4;
-const COLLECTION_STATE = "collection_status";
-function encodeNullableBoolean(value) {
-	return value === null ? null : value ? 1 : 0;
-}
-const project = defineService({
-	start() {
-		if (syncing) throw new Error("project_busy");
-		controller$1 = new AbortController();
-		stopped$2 = false;
-		factsCache.clear();
-		return async () => {
-			stopped$2 = true;
-			factsCache.clear();
-			controller$1.abort(/* @__PURE__ */ new Error("project_stopped"));
-			await Promise.allSettled(syncing ? [syncing] : []);
-		};
-	},
-	async list() {
-		const [rows, gitlabHost, statuses] = await Promise.all([
-			db.project.listVisible(),
-			gitlabChannelHost(),
-			db.sourceState.listBySuffix(COLLECTION_STATE)
-		]);
-		const allRepos = await db.repository.listByProjectIds(rows.map((row) => row.id));
-		const collection = new Map(statuses.map((row) => [row.name.slice(0, row.name.length - 17 - 1), collectionStatus(row.value)]));
-		const reposByProject = /* @__PURE__ */ new Map();
-		const availability = /* @__PURE__ */ new Map();
-		for (const repo of allRepos) {
-			if (!availability.has(repo.id)) availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost).then((facts) => Boolean(facts && samePath$1(facts.directory, repo.directory))).catch(() => false));
-			const list = reposByProject.get(repo.projectId);
-			if (list) list.push(repo);
-			else reposByProject.set(repo.projectId, [repo]);
-		}
-		return Promise.all(rows.map(async (current) => {
-			const projectRepos = reposByProject.get(current.id) ?? [];
-			const repositories = await Promise.all(projectRepos.map(async (repo) => ({
-				...repo,
-				available: await availability.get(repo.id)
-			})));
-			const available = repositories.length === 0 || repositories.some((repo) => repo.available);
-			return {
-				...current,
-				available,
-				repositories,
-				collection: collection.get(current.id) ?? null
-			};
-		}));
-	},
-	async create(input) {
-		const name = input.name.trim();
-		if (!name || name.length > 200) throw new Error("invalid_project_name");
-		const id = `proj_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-		return db.project.createProject({
-			id,
-			name,
-			isGroup: 1,
-			enabled: input.enabled === false ? 0 : 1,
-			uiVideoDemo: encodeNullableBoolean(input.uiVideoDemo ?? null),
-			defaultMainAgentId: input.defaultMainAgentId ?? null
-		});
-	},
-	async update(id, patch) {
-		if (!await db.project.findById(id)) throw new Error("project_not_found");
-		const updated = await db.project.save(id, {
-			...patch.name !== void 0 ? { name: patch.name.trim() } : {},
-			...patch.enabled !== void 0 ? { enabled: patch.enabled ? 1 : 0 } : {},
-			...patch.uiVideoDemo !== void 0 ? { uiVideoDemo: encodeNullableBoolean(patch.uiVideoDemo) } : {},
-			...patch.defaultMainAgentId !== void 0 ? { defaultMainAgentId: patch.defaultMainAgentId } : {}
-		});
-		if (!updated) throw new Error("project_not_found");
-		return updated;
-	},
-	async remove(id) {
-		return db.project.remove(id);
-	},
-	async addRepository(remoteUrl, name, signal) {
-		if (stopped$2) throw new Error("project_stopped");
-		const combined = signal ? AbortSignal.any([controller$1.signal, signal]) : controller$1.signal;
-		const result = await repository.cloneRemote({
-			url: remoteUrl,
-			name
-		}, combined);
-		return {
-			...result,
-			workspaceId: result.repository.workspaceId
-		};
-	},
-	sync() {
-		if (stopped$2) return Promise.reject(/* @__PURE__ */ new Error("project_stopped"));
-		return queueSync();
-	}
-});
-function queueSync() {
-	const task = (syncing ? syncing.then(synchronize, synchronize) : synchronize()).finally(() => {
-		if (syncing === task) syncing = void 0;
-	});
-	syncing = task;
-	return task;
-}
-function isIgnoredWorkspacePath(candidate) {
-	const resolved = resolve(candidate);
-	if (isForbiddenRepoPath(resolved)) return true;
-	if (isInside(DSH_TICKET_WORKSPACES_HOME, resolved) || isInside(DSH_WORKSPACE_HOME, resolved)) return true;
-	if (samePath$1(resolved, DSH_PLUGIN_HOME)) return true;
-	if (resolved.replaceAll("\\", "/").includes("/.agents/worktrees/")) return true;
-	return false;
-}
-async function synchronize() {
-	factsCache.clear();
-	const registry = getServerContext(server).workspaceRegistry;
-	const gitlabHost = await gitlabChannelHost();
-	await registerMeshWorkspaces(bot.workspaceDirectories(), registry, gitlabHost);
-	const previouslyEnabled = (await db.repository.listAll()).filter((row) => row.enabled).map((row) => row.id);
-	const available = [];
-	const now = (/* @__PURE__ */ new Date()).toISOString();
-	for (const workspace of registry.list()) {
-		if (await workspace.status() !== "ok") continue;
-		if (isIgnoredWorkspacePath(workspace.path)) continue;
-		const facts = await repositoryFacts(workspace.path, gitlabHost);
-		if (!facts || facts.isWorktree) continue;
-		available.push(workspace.id);
-		const existingRepo = await db.repository.findByWorkspace(workspace.id) ?? await db.repository.findByDirectory(facts.directory);
-		let projectId = existingRepo?.projectId;
-		if (!projectId) {
-			const existingProject = await db.project.findById(workspace.id);
-			if (existingProject) projectId = existingProject.id;
-			else projectId = (await db.project.createProject({
-				id: workspace.id,
-				name: workspace.title || basename(facts.directory),
-				createdAt: now,
-				updatedAt: now
-			})).id;
-		}
-		const slugBase = existingRepo?.slug ?? normalizeRepositorySlug(workspace.title || basename(facts.directory), workspace.id);
-		await db.repository.upsertWorkspace({
-			id: existingRepo?.id ?? `repo_${workspace.id}`,
-			projectId,
-			workspaceId: workspace.id,
-			name: workspace.title || basename(facts.directory),
-			slug: slugBase,
-			directory: facts.directory,
-			remoteUrl: facts.remoteUrl,
-			defaultBranch: facts.defaultBranch,
-			sourceKind: existingRepo?.sourceKind ?? (facts.remoteUrl ? "clone" : "local")
-		}, now);
-	}
-	await db.repository.disableUnavailableWorkspaces(available, now);
-	await db.repository.keepSingleEnabledPerRemote(previouslyEnabled, now);
-	await db.repository.rebindMovedThreads(available, gitlabHost);
-	return db.project.listVisible();
-}
-async function registerMeshWorkspaces(directories, registry, gitlabHost) {
-	const registered = registry.list();
-	for (const directory of directories) {
-		if (!isAbsolute(directory) || isIgnoredWorkspacePath(directory) || registered.some((item) => samePath$1(item.path, directory))) continue;
-		try {
-			const facts = await repositoryFacts(directory, gitlabHost);
-			if (facts && !facts.isWorktree && samePath$1(facts.directory, directory) && !stopped$2) await registry.create(facts.directory, basename(facts.directory));
-		} catch (error) {
-			console.warn("[supermesh:ds-bot] 群工作区同步失败", error instanceof Error && "code" in error ? error.code : "workspace_unavailable");
-		}
-	}
-}
-async function repositoryFacts(directory, gitlabHost) {
-	const key = `${resolve(directory)}\0${gitlabHost ?? ""}`;
-	const cached = factsCache.get(key);
-	if (cached && cached.expiresAt > Date.now()) return cached.value;
-	let facts;
-	try {
-		facts = await worktree.peek(directory);
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-		throw error;
-	}
-	let resolved;
-	if (!facts) resolved = null;
-	else {
-		const normalizedRemote = facts.remoteUrl ? tryParseGitRemote(facts.remoteUrl, gitlabHost)?.webUrl ?? facts.remoteUrl : null;
-		resolved = {
-			directory: facts.directory,
-			remoteUrl: normalizedRemote,
-			defaultBranch: facts.defaultBranch,
-			isWorktree: facts.isWorktree
-		};
-	}
-	factsCache.set(key, {
-		value: resolved,
-		expiresAt: Date.now() + FACTS_TTL_MS
-	});
-	return resolved;
-}
-async function gitlabChannelHost() {
-	return (await db.channel.findById("gitlab"))?.host ?? void 0;
-}
-function collectionStatus(value) {
-	let parsed;
-	try {
-		parsed = JSON.parse(value);
-	} catch {
-		return null;
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("ok" in parsed) || !("reasons" in parsed) || !("collectedAt" in parsed)) return null;
-	const { ok, reasons, collectedAt } = parsed;
-	if (typeof ok !== "boolean" || !Array.isArray(reasons) || typeof collectedAt !== "string") return null;
-	return {
-		ok,
-		reasons: reasons.filter((reason) => typeof reason === "string"),
-		collectedAt
-	};
-}
-function samePath$1(left, right) {
-	return process.platform === "win32" ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right);
-}
-function isInside(root, candidate) {
-	const base = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
-	const target = process.platform === "win32" ? resolve(candidate).toLowerCase() : resolve(candidate);
-	const rel = relative(base, target);
-	return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-// src/channel/git/adapter.ts
-const SERVER_POLL_TTL_MS = 3e5;
-var GitChannel = class {
-	id;
-	category = "git";
-	provider;
-	runner;
-	ports;
-	probes = /* @__PURE__ */ new Map();
-	serverPoll = null;
-	constructor(provider, runner = provider.createRunner()) {
-		this.id = provider.id;
-		this.provider = provider;
-		this.runner = runner;
-		this.ports = createGitBinding(provider, this);
-	}
-	site() {
-		return this.provider.site();
-	}
-	async request(site, path, signal, method = "GET", body, headers) {
-		signal?.throwIfAborted();
-		return this.runner.request({
-			site,
-			path,
-			method,
-			body,
-			headers,
-			signal
-		});
-	}
-	async requestMetadata(site, path, signal, headers) {
-		signal?.throwIfAborted();
-		const value = await this.runner.request({
-			site,
-			method: "GET",
-			path,
-			withEtag: true,
-			...headers ? { headers } : {},
-			...signal ? { signal } : {}
-		});
-		if (!value || typeof value !== "object") throw new ChannelError("invalid_response");
-		if (!("body" in value) || !("etag" in value || "notModified" in value || "pollInterval" in value || "oauthScopes" in value)) return {
-			body: value,
-			etag: null,
-			pollInterval: null,
-			oauthScopes: void 0,
-			notModified: false
-		};
-		const meta = value;
-		return {
-			body: meta.body ?? null,
-			etag: typeof meta.etag === "string" ? meta.etag : null,
-			pollInterval: typeof meta.pollInterval === "number" ? meta.pollInterval : null,
-			oauthScopes: typeof meta.oauthScopes === "string" ? meta.oauthScopes : meta.oauthScopes === null ? null : void 0,
-			notModified: meta.notModified === true
-		};
-	}
-	async pages(site, path, signal, options) {
-		if (this.provider.conditionalFirstPageOnly) {
-			const stamp = Boolean(options?.since && this.provider.supportsUpdatedAfter?.(path)) ? `&updated_after=${encodeURIComponent(options.since)}` : "";
-			return courier.pages(async (page) => {
-				const url = `${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}${stamp}`;
-				const headers = page === 1 && options?.etag ? { "if-none-match": options.etag } : void 0;
-				const value = await this.requestMetadata(site, url, signal, headers);
-				if (value.notModified) return {
-					rows: [],
-					notModified: true,
-					etag: value.etag
-				};
-				return {
-					rows: array(value.body).map(record$2),
-					notModified: false,
-					etag: value.etag
-				};
-			});
-		}
-		return courier.pages(async (page) => ({ rows: array(await this.request(site, `${path + (path.includes("?") ? "&" : "?")}per_page=100&page=${page}`, signal)).map(record$2) }));
-	}
-	async repositories(projectId) {
-		const listItem = this.provider.requiresAvailableProject ? (await project.list()).find((item) => item.id === projectId) : void 0;
-		const row = this.provider.requiresAvailableProject ? listItem : await db.project.findById(projectId);
-		if (!row) throw new ChannelError("unknown_repository");
-		if (!row.enabled) throw new ChannelError("project_disabled");
-		if (listItem && !listItem.available) throw new ChannelError("project_unavailable");
-		const site = await this.site();
-		const repos = (listItem ? listItem.repositories.filter((repo) => repo.enabled && repo.available) : await db.repository.listEnabledByProject(projectId)).filter((repo) => Boolean(this.provider.remote(repo.remoteUrl, site)));
-		if (!repos.length) throw new ChannelError("unknown_repository");
-		if (repos.length > 1) {
-			const primary = await this.primaryIds(projectId);
-			repos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
-		}
-		return {
-			project: row,
-			repos
-		};
-	}
-	async primaryIds(projectId) {
-		return new Set((await db.repository.listEnabled()).filter((repo) => repo.projectId === projectId).map((repo) => repo.id));
-	}
-	async project(projectId) {
-		const { project } = await this.repositories(projectId);
-		return project;
-	}
-	async bindingProject(site, repository) {
-		const enabledProjects = new Set((await db.project.listEnabled()).map((project) => project.id));
-		const projectIds = new Set((await db.repository.listEnabled()).filter((repo) => enabledProjects.has(repo.projectId) && this.provider.remote(repo.remoteUrl, site)?.repository === repository).map((repo) => repo.projectId));
-		return projectIds.size === 1 ? [...projectIds][0] : null;
-	}
-	async projectForRepository(repository, site, ticketProjectId) {
-		const resolvedSite = site ?? await this.site();
-		const match = async (name) => {
-			const enabledProjects = await db.project.listEnabled();
-			const byId = new Map(enabledProjects.map((project) => [project.id, project]));
-			const repos = (await db.repository.listEnabled()).filter((repo) => {
-				if (!byId.has(repo.projectId)) return false;
-				const remote = this.provider.remote(repo.remoteUrl, resolvedSite);
-				return Boolean(remote && (this.provider.source(remote) === name || remote.repository === name));
-			});
-			const matchedIds = new Set(repos.map((repo) => repo.projectId));
-			if (ticketProjectId !== void 0 && matchedIds.size === 1 && !matchedIds.has(ticketProjectId)) {
-				const project = byId.get(ticketProjectId);
-				const members = await db.repository.listEnabledByProject(ticketProjectId);
-				if (!project || !repos.some((repo) => members.some((member) => member.id === repo.id))) throw new ChannelError("scope_denied");
-				return [project];
-			}
-			return [...matchedIds].map((id) => byId.get(id));
-		};
-		let matches = await match(repository);
-		if (!matches.length && this.provider.canonicalRepository) {
-			const canonical = await this.provider.canonicalRepository(this, resolvedSite, repository);
-			if (canonical) matches = await match(canonical);
-		}
-		if (matches.length !== 1) throw new ChannelError(matches.length ? "ambiguous_repository" : "unknown_repository");
-		return matches[0];
-	}
-	async scopesOf(project$1) {
-		const site = await this.site();
-		let repos;
-		if (this.provider.requiresAvailableProject) {
-			const current = "available" in project$1 && "repositories" in project$1 ? project$1 : (await project.list()).find((row) => row.id === project$1.id);
-			if (!current || !current.available) return [];
-			repos = current.repositories.filter((repo) => repo.enabled && repo.available);
-		} else repos = await db.repository.listEnabledByProject(project$1.id);
-		const primary = await this.primaryIds(project$1.id);
-		const scopes = /* @__PURE__ */ new Set();
-		for (const repo of repos) {
-			if (!primary.has(repo.id)) continue;
-			const target = this.provider.remote(repo.remoteUrl, site);
-			if (target) scopes.add(this.provider.source(target));
-		}
-		return [...scopes];
-	}
-	async probe(projectId, signal, scope) {
-		return (await this.probeRepository(projectId, scope, signal)).environment;
-	}
-	async probeRepository(projectId, scope, signal) {
-		const { repos } = await this.repositories(projectId);
-		const site = await this.site();
-		const repo = repos.find((row) => !scope || this.provider.source(this.provider.remote(row.remoteUrl, site)) === scope);
-		if (!repo) throw new ChannelError("unknown_repository");
-		const key = JSON.stringify([
-			projectId,
-			repo.id,
-			site,
-			repo.remoteUrl
-		]);
-		const ttl = this.provider.probeTtlMs;
-		if (!ttl) return this.verify(repo, site, signal);
-		const cached = this.probes.get(key);
-		if (cached && Date.now() - cached.at < ttl) return cached.identity;
-		const pending = this.verify(repo, site, signal);
-		const entry = {
-			at: Date.now(),
-			identity: pending
-		};
-		this.probes.set(key, entry);
-		pending.catch(() => {
-			if (this.probes.get(key) === entry) this.probes.delete(key);
-		});
-		return pending;
-	}
-	async verify(repo, site, signal) {
-		if (!(await db.channel.findById(this.provider.id))?.enabled) throw new ChannelError("channel_disabled");
-		const target = this.provider.remote(repo.remoteUrl, site);
-		const bots = (await db.channelAccount.findByRole(this.provider.id, "bot")).filter((account) => account.status === "online");
-		let accountRow;
-		if (this.provider.id === "github") {
-			const userMeta = await this.requestMetadata(site, "user", signal);
-			accountRow = record$2(userMeta.body);
-			if (userMeta.oauthScopes) await db.sourceState.set("github", "token_scopes", userMeta.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
-			else if (userMeta.oauthScopes === null) await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
-		} else accountRow = record$2(await this.request(site, "user", signal));
-		const verified = this.provider.parseIdentity(accountRow);
-		if (!bots.some((bot) => bot.name.toLowerCase() === verified.login.toLowerCase()) || this.provider.verifyAccountActive && !this.provider.verifyAccountActive(accountRow)) throw new ChannelError("account_mismatch");
-		const repoRow = await this.provider.fetchRepository(this, site, target.repository, signal);
-		const { canonical, repositoryId, defaultBranch } = await this.provider.verifyRepository(this, site, target, repoRow, repo);
-		const scope = this.provider.source({
-			site,
-			repository: canonical
-		});
-		const result = {
-			providerId: verified.providerId,
-			login: verified.login,
-			repositoryId,
-			...defaultBranch !== null ? { defaultBranch } : this.provider.id === "github" ? { defaultBranch: null } : {}
-		};
-		const previous = await courier.state(this.provider.id, scope, "verified_environment");
-		if (previous && (previous.providerId !== result.providerId || previous.repositoryId !== result.repositoryId)) throw new ChannelError("environment_identity_changed");
-		await courier.record(this.provider.id, scope, "verified_environment", result);
-		return {
-			scope,
-			environment: result
-		};
-	}
-	async stream(input) {
-		if (this.provider.conditionalFirstPageOnly) {
-			await courier.stream({
-				channel: this.provider.id,
-				scope: input.scope,
-				name: input.name,
-				initial: this.provider.initialCursor(input.baseline),
-				read: (cursor) => this.pages(input.site, input.path, input.signal, {
-					since: cursor.since,
-					etag: cursor.etag ?? void 0
-				}),
-				advance: (cursor, rows, startedAt) => this.provider.advanceCursor(cursor, rows, startedAt),
-				accept: input.accept,
-				signal: input.signal
-			});
-			return;
-		}
-		await courier.stream({
-			channel: this.provider.id,
-			scope: input.scope,
-			name: input.name,
-			initial: this.provider.initialCursor(input.baseline),
-			read: async (cursor) => {
-				const conditional = cursor.etag && cursor.etagSince === cursor.since ? { "If-None-Match": cursor.etag } : void 0;
-				const separator = input.path.includes("?") ? "&" : "?";
-				const value = await this.requestMetadata(input.site, `${input.path}${separator}since=${encodeURIComponent(cursor.since)}&per_page=100`, input.signal, conditional);
-				if (value.notModified) return {
-					rows: [],
-					notModified: true,
-					etag: cursor.etag ?? value.etag
-				};
-				return {
-					rows: array(value.body).map(record$2),
-					notModified: false,
-					etag: value.etag
-				};
-			},
-			advance: (cursor, rows, startedAt) => this.provider.advanceCursor(cursor, rows, startedAt),
-			accept: input.accept,
-			signal: input.signal
-		});
-	}
-	async ensureThread(target, row, projectId) {
-		const url = this.provider.topicUrl ? this.provider.topicUrl(row) : text(row.html_url ?? row.web_url);
-		return recordThread({
-			channel: this.provider.id,
-			refId: this.provider.threadRefId(target),
-			kind: target.kind,
-			title: text(row.title),
-			url,
-			createdAt: timestamp(row.created_at),
-			updatedAt: timestamp(row.updated_at),
-			projectId
-		});
-	}
-	async threadClosed(projectId, thread, outcome, at) {
-		await closeThread({
-			channel: this.provider.id,
-			projectId,
-			thread,
-			outcome,
-			at,
-			closeIssue: async (url) => {
-				const target = this.provider.parse(url, await this.site());
-				if (target.kind !== "issue") return;
-				await this.provider.closeIssue(this, target);
-			}
-		});
-	}
-	async read(value, offset = 0, limit = 50, signal) {
-		const site = await this.site();
-		const target = this.provider.parse(value, site);
-		const project = await this.projectForRepository(this.provider.source(target), site);
-		await this.probe(project.id, signal);
-		const main = record$2(await this.request(target.site, this.provider.apiRoot(target), signal));
-		this.provider.validateTopic(main, target);
-		const items = [this.provider.item(main, target.kind, target)];
-		const comments = (await this.pages(target.site, this.provider.commentsPath(target), signal)).rows;
-		for (const row of comments) items.push(this.provider.item(row, "comment", target));
-		if (this.provider.readExtraStreams) {
-			const extra = await this.provider.readExtraStreams(this, target, signal);
-			items.push(...extra);
-		}
-		items.splice(1, items.length - 1, ...items.slice(1).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)));
-		return {
-			...courier.page(items, offset, limit),
-			next_resource: null
-		};
-	}
-	async normalize(value) {
-		return this.provider.url(this.provider.parse(value, await this.site()));
-	}
-	async readable(value) {
-		try {
-			await this.normalize(value);
-			return true;
-		} catch {
-			return false;
-		}
-	}
-	harvest(signal) {
-		return courier.harvest(this.ports.collector, signal);
-	}
-	collect(projectId, branch, signal) {
-		return courier.collect(this.ports.collector, projectId, branch, signal);
-	}
-	collectProject(context, signal) {
-		return this.provider.collectProject(this, context, this.ports, signal);
-	}
-	publish(inboxId, signal) {
-		return courier.publish(this.ports.delivery, inboxId, signal);
-	}
-	flush(signal) {
-		return courier.flush(this.ports.delivery, signal);
-	}
-	async pollInterval(signal) {
-		if (!this.provider.fetchPollInterval) return 60;
-		if (this.serverPoll && Date.now() - this.serverPoll.at < SERVER_POLL_TTL_MS) return this.serverPoll.seconds;
-		try {
-			const seconds = await this.provider.fetchPollInterval(this, signal);
-			this.serverPoll = {
-				at: Date.now(),
-				seconds: seconds ?? 60
-			};
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			this.serverPoll = {
-				at: Date.now(),
-				seconds: 60
-			};
-		}
-		return this.serverPoll.seconds;
-	}
-	pollIntervalSeconds() {
-		return this.serverPoll?.seconds ?? 60;
-	}
+// src/service/authorization.ts
+const CLOSED_STATUS$1 = ["done", "cancelled"];
+const REASON_LABELS = {
+	administrator_removed: "管理员身份已被移除",
+	permission_denied: "当前渠道权限不足",
+	group_disabled: "来源群已停用或权限降级",
+	inference_disabled: "自动推断已关闭或不再允许",
+	approval_invalid: "审批确认已失效",
+	trigger_missing: "来源触发已不存在",
+	actor_mismatch: "来源发送者身份不匹配",
+	source_unlinked: "来源话题已解除关联"
 };
-function createGitChannel(provider, runner) {
-	return new GitChannel(provider, runner);
+function authorizationReasonLabel(reason) {
+	return reason && reason in REASON_LABELS ? REASON_LABELS[reason] : "授权已失效";
 }
-// src/channel/_shared/mention.ts
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const QUOTE_LINE = /^ {0,3}>/;
-/**
-* 平台不会把围栏代码块、行内代码和引用块里的 @ 解析成 mention，
-* 判定点名之前先剥掉这些区域，避免「引用 bot 名字」被当成点名。
-*/
-function stripCodeAndQuotes(body) {
-	const visible = [];
-	let close = null;
-	for (const line of body.split("\n")) {
-		if (close) {
-			if (close.test(line)) close = null;
-			continue;
-		}
-		const open = FENCE_OPEN.exec(line);
-		if (open) {
-			const marker = open[1];
-			close = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`);
-			continue;
-		}
-		if (QUOTE_LINE.test(line)) continue;
-		visible.push(line);
+function authorizationDenialMessage(ticketId, reason) {
+	return `工单 ${ticketId} 授权复核未通过：${authorizationReasonLabel(reason)}。请在工单详情页点击「重新确认授权」，或由管理员重新确认后再继续。`;
+}
+function canonical(value) {
+	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+	if (value && typeof value === "object") {
+		const record = value;
+		return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
 	}
-	return stripInlineCode(visible.join("\n"));
+	return JSON.stringify(value);
 }
-function stripInlineCode(text) {
-	let visible = "";
-	let index = 0;
-	while (index < text.length) {
-		if (text[index] !== "`") {
-			visible += text[index];
-			index += 1;
-			continue;
-		}
-		let size = 1;
-		while (text[index + size] === "`") size += 1;
-		const marker = "`".repeat(size);
-		let cursor = index + size;
-		let end = -1;
-		while (cursor < text.length) {
-			const found = text.indexOf(marker, cursor);
-			if (found < 0) break;
-			cursor = found + size;
-			if (text[found - 1] !== "`" && text[cursor] !== "`") {
-				end = cursor;
-				break;
-			}
-		}
-		if (end < 0) {
-			visible += marker;
-			index += size;
-			continue;
-		}
-		visible += " ";
-		index = end;
-	}
-	return visible;
+function sha256(value) {
+	return createHash("sha256").update(canonical(value)).digest("hex");
 }
-const MENTION_PATTERNS = {
-	github: {
-		bot: (name) => new RegExp(`@${escapeRegex$1(name)}(?![a-z0-9-])`, "i"),
-		token: /^@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?![a-z0-9-])/i
-	},
-	gitlab: {
-		bot: (name) => new RegExp(`(?:^|[^a-z0-9_@])@${escapeRegex$1(name)}(?![a-z0-9_.-])`, "i"),
-		token: /^@\w[\w.-]*/
-	}
-};
-function mentionTargets(body, bots, platform) {
-	const visible = stripCodeAndQuotes(body);
-	const pattern = MENTION_PATTERNS[platform];
-	const mentioned = bots.some((bot) => pattern.bot(bot.name).test(visible));
-	const names = new Set(bots.map((bot) => bot.name.toLowerCase()));
-	let mentionedOthers = false;
-	for (let index = visible.indexOf("@"); index >= 0; index = visible.indexOf("@", index + 1)) {
-		const previous = index > 0 ? visible[index - 1] : "";
-		if (previous && /[\w@]/.test(previous)) continue;
-		const match = pattern.token.exec(visible.slice(index));
-		if (!match) continue;
-		const name = match[0].slice(1).toLowerCase();
-		if (!names.has(name)) {
-			mentionedOthers = true;
-			break;
-		}
-	}
-	return {
-		mentioned,
-		mentionedOthers
-	};
+function isMessagingChannelId(value) {
+	return isChatChannelId(value) || isBotChannelId(value);
 }
-/** GitHub 的 @ 只要求后面不是用户名字符。 */
-function githubMentioned(body, bots) {
-	return mentionTargets(body, bots, "github").mentioned;
+function extractScopeAndId(channelId, threadIdOrRefId) {
+	return isBotChannelId(channelId) ? extractBotScopeAndId(channelId, threadIdOrRefId) : extractChatScopeAndId(channelId, threadIdOrRefId);
 }
-/** GitLab 的 @ 还要求前面不是用户名字符，避免把邮箱当成点名。 */
-function gitlabMentioned(body, bots) {
-	return mentionTargets(body, bots, "gitlab").mentioned;
+async function loadChatConfig(channelId) {
+	return isBotChannelId(channelId) ? bot.loadConfig(channelId).catch(() => normalizeChatConfig(null)) : chat.loadConfig(channelId).catch(() => normalizeChatConfig(null));
 }
-function githubMentionTargets(body, bots) {
-	return mentionTargets(body, bots, "github");
-}
-function gitlabMentionTargets(body, bots) {
-	return mentionTargets(body, bots, "gitlab");
-}
-// src/channel/git/change-request.ts
-function isStaleChangeRequestSnapshot(previous, updatedAt, state) {
-	return Boolean(previous && (previous.updatedAt > updatedAt || previous.state === "merged" && state !== "merged"));
-}
-async function isSettledChangeRequest(ticketIds) {
-	if (!ticketIds.length) return false;
-	const [tickets, repoLinks] = await Promise.all([Promise.all(ticketIds.map((id) => db.ticket.findById(id))), db.ticketRepository.listByTickets(ticketIds)]);
-	const reposByTicket = /* @__PURE__ */ new Map();
-	for (const row of repoLinks) {
-		const list = reposByTicket.get(row.ticketId);
-		if (list) list.push(row);
-		else reposByTicket.set(row.ticketId, [row]);
-	}
-	return tickets.every((ticket) => {
-		if (!ticket || !["done", "cancelled"].includes(ticket.status)) return false;
-		const withPr = (reposByTicket.get(ticket.id) ?? []).filter((repo) => Boolean(repo.prUrl));
-		return withPr.length > 0 && withPr.every((repo) => repo.prState === "merged" || repo.prState === "closed");
-	});
-}
-async function syncChangeRequestState(input) {
-	const { projectId, repositoryId, thread, title, state, ciState, skipClosedTickets = false, closedAt, onClosed } = input;
-	if (typeof title === "string" && title && thread.title !== title) await db.thread.setTitle(thread.id, title);
-	const owners = thread.url ? await db.ticket.listByPullRequest(projectId, thread.url) : [];
-	if (thread.url) {
-		for (const ticket of owners) {
-			if (skipClosedTickets && ["done", "cancelled"].includes(ticket.status)) continue;
-			await db.ticketThread.ownPullRequest(ticket.id, thread.id, now());
-			if (repositoryId) {
-				const repoRow = await db.ticketRepository.find(ticket.id, repositoryId);
-				if (repoRow) await db.ticketRepository.setPullRequest(ticket.id, repositoryId, thread.url, state, ciState === void 0 ? repoRow.ciState : ciState);
-			}
-		}
-		for (const link of await db.ticketRepository.listByPullRequest(thread.url)) {
-			const owner = owners.find((ticket) => ticket.id === link.ticketId) ?? await db.ticket.findById(link.ticketId);
-			if (skipClosedTickets && owner && ["done", "cancelled"].includes(owner.status)) continue;
-			await db.ticketRepository.setPullRequest(link.ticketId, link.repositoryId, thread.url, state, ciState === void 0 ? link.ciState : ciState);
-		}
-	}
-	const subscriptions = await db.ticketThread.listTicketIds(thread.id);
-	if (state !== "open" && closedAt && onClosed) await onClosed(projectId, thread, state, closedAt);
-	return subscriptions;
-}
-async function recordChangeRequestCiRevision(input) {
-	const { channelId, projectId, threadId, threadUrl, ref, head, fingerprint, message, subscriptions } = input;
-	const { row: watch } = await db.ciWatch.recordRevision({
-		id: `${channelId}:pull:${ref}`,
-		channelId,
-		kind: "pull",
-		ref,
-		fingerprint,
-		head,
-		updatedAt: now()
-	});
-	const triggerId = `${watch.id}:revision:${watch.revision}`;
-	const at = now();
-	let created = false;
-	if (!await db.trigger.exists(triggerId)) {
-		await db.trigger.ingest({
-			id: triggerId,
-			channelId,
-			threadId,
-			kind: "ci",
-			actorName: null,
-			human: 0,
-			mentioned: 0,
-			text: message,
-			url: threadUrl,
-			at,
-			ref: head
-		});
-		await triggerRouting.recordAdmitted(triggerId, "PR 检查状态变化，进入关联工单评估", at);
-		created = true;
-	}
-	const deliveries = [];
-	for (const ticketId of subscriptions) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (ticket?.projectId === projectId && !["done", "cancelled"].includes(ticket.status)) deliveries.push({
-			target: ticketTarget(ticket),
-			inboxId: `${triggerId}:ticket:${ticketId}`,
-			origin: "system",
-			kind: "notice",
-			title: message,
-			message,
-			threadId,
-			reason: `发给工单 ${ticketId} 的项目编排`
-		});
-	}
-	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
-	else if (created) await triggerRouting.recordEvaluationSkipped(triggerId, "没有可接收该 CI 变化的工单", at);
-}
-// src/channel/_shared/ci.ts
-/** 分支 CI 变更落成 ciWatch、ci 话题与触发；只有订阅了这条话题的票才收到通知。 */
-async function notifyBranchCi(input) {
-	const { row: watch } = await db.ciWatch.recordRevision({
-		id: `${input.channel}:${input.ref}`,
-		channelId: input.channel,
-		kind: "branch",
-		ref: input.ref,
-		fingerprint: input.fingerprint,
-		head: input.head,
-		updatedAt: now()
-	});
-	if (input.silent && watch.revision === 0) return;
-	const threadId = `${input.channel}:${input.ref}`;
-	await db.thread.record({
-		id: threadId,
-		channelId: input.channel,
-		refId: input.ref,
-		kind: "ci",
-		title: input.title,
-		url: null,
-		projectId: input.projectId,
-		triage: "claimed",
-		triagedAt: now(),
-		createdAt: now(),
-		updatedAt: now()
-	});
-	const triggerId = `${watch.id}:revision:${watch.revision}`;
-	const at = now();
-	await db.trigger.ingest({
-		id: triggerId,
-		channelId: input.channel,
-		threadId,
-		kind: "ci",
-		actorName: null,
-		human: 0,
-		mentioned: 0,
-		text: input.message,
-		url: input.url,
-		at,
-		ref: input.head
-	});
-	await triggerRouting.recordAdmitted(triggerId, "分支 CI 检查结果变化，进入关联工单评估", at);
-	const deliveries = [];
-	for (const ticketId of await db.ticketThread.listTicketIds(threadId)) {
-		const ticket = await db.ticket.findById(ticketId);
-		if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
-		deliveries.push({
-			target: ticketTarget(ticket),
-			inboxId: `${triggerId}:ticket:${ticketId}`,
-			origin: "system",
-			kind: "notice",
-			title: input.message,
-			message: input.message,
-			threadId,
-			reason: `发给工单 ${ticketId} 的项目编排`
-		});
-	}
-	if (deliveries.length) await triggerRouting.deliver(triggerId, deliveries, void 0, at);
-	else await triggerRouting.recordEvaluationSkipped(triggerId, "没有订阅该话题的活工单，仅记录 CI 变化", at);
-}
-// src/channel/git/ci.ts
-async function reportBranchCi(input) {
-	await notifyBranchCi(input);
-}
-async function isBranchCiObserved(channelId, projectId, ref, branch) {
-	const threadId = `${channelId}:${ref}`;
-	if ((await db.ticketThread.listFollowers(threadId)).some((follower) => !["done", "cancelled"].includes(follower.status))) return true;
-	const known = await db.ciWatch.findTarget(channelId, "branch", ref);
-	const thread = await db.thread.findById(threadId);
-	if (known && thread) return false;
-	if (!thread) {
-		const at = now();
-		await db.thread.record({
-			id: threadId,
-			channelId,
-			refId: ref,
-			kind: "ci",
-			title: `CI ${branch}`,
-			url: null,
-			projectId,
-			triage: "claimed",
-			triagedAt: at,
-			createdAt: at,
-			updatedAt: at
-		});
-	}
-	return !known;
-}
-async function collectBranchesCi(context, remote, branches, signal) {
-	const seen = /* @__PURE__ */ new Set();
-	for (const branch of branches) {
-		if (!branch || seen.has(branch)) continue;
-		seen.add(branch);
-		try {
-			await remote.provider.collectBranchCi(remote, context.projectId, branch, signal);
-		} catch (error) {
-			if (signal?.aborted) return;
-			context.fail(error, `ci:${branch}`);
-		}
-	}
-}
-// src/channel/git/github/resource.ts
-const GITHUB_SITE = "https://github.com";
-const githubResource = defineService({
-	of(remoteUrl) {
-		if (!remoteUrl) return null;
-		const ssh = /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(remoteUrl);
-		if (ssh) return ssh[1].toLowerCase();
-		try {
-			const url = new URL(remoteUrl);
-			if (!["https:", "ssh:"].includes(url.protocol) || url.hostname !== "github.com" || url.password || url.search || url.hash || url.port) return null;
-			return /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.pathname)?.[1]?.toLowerCase() ?? null;
-		} catch {
-			return null;
-		}
-	},
-	remote(remoteUrl) {
-		const repository = githubResource.of(remoteUrl);
-		return repository ? {
-			site: GITHUB_SITE,
-			repository
-		} : null;
-	},
-	renamed(configured, fullName) {
-		const canonical = githubResource.of(`${GITHUB_SITE}/${fullName}`);
-		if (!canonical) throw new ChannelError("invalid_response");
-		return canonical === configured ? null : canonical;
-	},
-	parse(value) {
-		const short = /^github:([^/:]+\/[^/:]+):(issue|pull):([1-9]\d*)$/.exec(value);
-		if (short) return {
-			site: GITHUB_SITE,
-			repository: short[1].toLowerCase(),
-			kind: short[2],
-			number: Number(short[3])
-		};
-		let url;
-		try {
-			url = new URL(value.startsWith("github/") ? `${GITHUB_SITE}/${value.slice(7)}` : value);
-		} catch {
-			throw new ChannelError("invalid_resource");
-		}
-		const match = /^\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/([1-9]\d*)\/?$/i.exec(url.pathname);
-		if (url.protocol !== "https:" || url.hostname !== "github.com" || url.username || url.password || url.port || !match) throw new ChannelError("invalid_resource");
-		return {
-			site: GITHUB_SITE,
-			repository: match[1].toLowerCase(),
-			kind: match[2] === "pull" ? "pull" : "issue",
-			number: Number(match[3])
-		};
-	},
-	source(target) {
-		return target.repository;
-	},
-	url(target) {
-		return `${GITHUB_SITE}/${target.repository}/${target.kind === "pull" ? "pull" : "issues"}/${target.number}`;
-	},
-	apiRoot(target) {
-		return `repos/${target.repository}/${target.kind === "pull" ? "pulls" : "issues"}/${target.number}`;
-	},
-	commentsPath(target) {
-		return `repos/${target.repository}/issues/${target.number}/comments`;
-	},
-	threadRefId(target) {
-		return `${target.repository}:${target.number}`;
-	},
-	validate(row, target) {
-		const url = githubResource.parse(text(row.html_url));
-		if (number(row.number) !== target.number || url.repository !== target.repository || url.kind !== target.kind) throw new ChannelError("source_repository_mismatch");
-	},
-	item(row, kind) {
-		const replyToId = row.in_reply_to_id;
-		const replyTo = kind === "review_comment" && typeof replyToId === "number" && Number.isSafeInteger(replyToId) && replyToId > 0 ? String(replyToId) : void 0;
-		return {
-			id: identity(row.id),
-			kind,
-			actor: text(record$2(row.user).login),
-			body: typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
-			url: text(row.html_url),
-			createdAt: timestamp(row.created_at ?? row.submitted_at),
-			updatedAt: timestamp(row.updated_at ?? row.submitted_at ?? row.created_at),
-			...replyTo ? { replyTo } : {}
-		};
-	}
-});
-// src/channel/git/github/ci.ts
-const githubCi = defineService({
-	async snapshot(remote, root, head, signal) {
-		const previous = await courier.state("github", root.slice(6), `ci_runs:${head}`);
-		const checks = /* @__PURE__ */ new Map();
-		const statuses = /* @__PURE__ */ new Map();
-		const acceptCheck = (check) => {
-			if (check.head_sha !== head) return;
-			const key = `${identity(record$2(check.app).id)}:${text(check.name)}`;
-			const prior = checks.get(key);
-			if (!prior || number(check.id) > number(prior.id) || check.id === prior.id && !(prior.status === "completed" && check.status !== "completed") && timestamp(check.completed_at ?? check.started_at ?? check.created_at) >= timestamp(prior.completed_at ?? prior.started_at ?? prior.created_at)) checks.set(key, check);
-		};
-		const acceptStatus = (status) => {
-			const key = text(status.context);
-			const prior = statuses.get(key);
-			if (!prior || timestamp(status.updated_at ?? status.created_at) > timestamp(prior.updated_at ?? prior.created_at) || timestamp(status.updated_at ?? status.created_at) === timestamp(prior.updated_at ?? prior.created_at) && number(status.id) > number(prior.id)) statuses.set(key, status);
-		};
-		for (const check of previous?.checks ?? []) acceptCheck(check);
-		for (const status of previous?.statuses ?? []) acceptStatus(status);
-		for (const kind of ["check-runs", "status"]) for (let page = 1;; page++) {
-			const response = record$2(await remote.request(GITHUB_SITE, `${root}/commits/${encodeURIComponent(head)}/${kind}?per_page=100&page=${page}`, signal));
-			if (kind === "status" && response.sha !== head) throw new ChannelError("ci_head_mismatch");
-			const rows = array(response[kind === "check-runs" ? "check_runs" : "statuses"]).map(record$2);
-			for (const row of rows) (kind === "check-runs" ? acceptCheck : acceptStatus)(row);
-			if (rows.length < 100) break;
-		}
-		const states = [...checks.values()].map((check) => check.status === "in_progress" ? "running" : check.status !== "completed" ? "pending" : [
-			"success",
-			"neutral",
-			"skipped"
-		].includes(String(check.conclusion)) ? "passing" : "failing");
-		states.push(...[...statuses.values()].map((status) => status.state === "success" ? "passing" : status.state === "pending" ? "pending" : "failing"));
-		const result = {
-			state: states.includes("failing") ? "failing" : states.includes("running") ? "running" : !states.length || states.includes("pending") ? "pending" : "passing",
-			checks: [...checks.values()],
-			statuses: [...statuses.values()]
-		};
-		await courier.record("github", root.slice(6), `ci_runs:${head}`, result);
-		return result;
-	},
-	async branch(remote, projectId, branch, signal, scope) {
-		await remote.project(projectId);
-		const repos = (await db.repository.listEnabledByProject(projectId)).map((repo) => githubResource.of(repo.remoteUrl)).filter((name) => Boolean(name));
-		for (const repository of [...new Set(repos)]) {
-			if (scope && scope !== repository) continue;
-			const ref = `${repository}:branch:${branch}`;
-			if (!await isBranchCiObserved("github", projectId, ref, branch)) continue;
-			await remote.probe(projectId, signal, repository);
-			const head = text(record$2(await remote.request(GITHUB_SITE, `repos/${repository}/commits/${encodeURIComponent(branch)}`, signal)).sha);
-			const snapshot = await githubCi.snapshot(remote, `repos/${repository}`, head, signal);
-			const failing = snapshot.checks.filter((check) => check.status === "completed" && ![
-				"success",
-				"neutral",
-				"skipped"
-			].includes(String(check.conclusion))).map((check) => text(check.name));
-			failing.push(...snapshot.statuses.filter((status) => !["success", "pending"].includes(String(status.state))).map((status) => text(status.context)));
-			await reportBranchCi({
-				channel: "github",
-				projectId,
-				ref,
-				fingerprint: digest({
-					state: snapshot.state,
-					failing: failing.sort()
-				}),
-				head,
-				title: `CI ${branch}`,
-				message: `${branch} CI ${snapshot.state}${failing.length ? `: ${failing.join(", ")}` : ""}`,
-				url: `${GITHUB_SITE}/${repository}/commit/${head}`,
-				silent: !failing.length
-			});
-		}
-	}
-});
-const githubPull = defineService({ async collect(remote, projectId, threadId, signal) {
-	return singlet.immediate(`github:exclusive:pull:${threadId}`, async () => {
-		await remote.project(projectId);
-		const thread = await db.thread.findById(threadId);
-		if (!thread?.url || thread.kind !== "pull") throw new ChannelError("invalid_pull_request");
-		const target = githubResource.parse(thread.url);
-		const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => githubResource.of(repo.remoteUrl) === target.repository);
-		if (!matchedRepo) throw new ChannelError("source_repository_mismatch");
-		await remote.probe(projectId, signal, target.repository);
-		const root = `repos/${target.repository}`;
-		const detail = record$2(await remote.request(GITHUB_SITE, `${root}/pulls/${target.number}`, signal));
-		githubResource.validate(detail, target);
-		const head = text(record$2(detail.head).sha);
-		const base = record$2(detail.base);
-		if (text(record$2(base.repo).full_name).toLowerCase() !== target.repository) throw new ChannelError("pull_request_mismatch");
-		const state = detail.merged === true ? "merged" : detail.state === "open" ? "open" : detail.state === "closed" ? "closed" : null;
-		if (!state) throw new ChannelError("invalid_response");
-		const previous = await courier.state("github", target.repository, `pr_fact:${target.number}`);
-		const updatedAt = timestamp(detail.updated_at);
-		if (isStaleChangeRequestSnapshot(previous, updatedAt, state)) return {
-			ok: false,
-			reason: "stale_pr_snapshot"
-		};
-		let ciState = previous?.head === head ? previous.ciState : "pending";
-		let ciError;
-		let ciLocation;
-		let snapshot;
-		try {
-			snapshot = await githubCi.snapshot(remote, root, head, signal);
-			ciState = snapshot.state;
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			ciError = courier.failure(error, false);
-			ciLocation = `pull:${target.number}:ci`;
-		}
-		const fact = {
-			head,
-			base: text(base.ref),
-			state,
-			ciState,
-			collectedAt: now(),
-			updatedAt,
-			ciError,
-			url: text(detail.html_url)
-		};
-		await courier.record("github", target.repository, `pr_fact:${target.number}`, fact);
-		const closedAt = state === "merged" ? timestamp(detail.merged_at ?? detail.closed_at ?? detail.updated_at) : state === "closed" ? timestamp(detail.closed_at ?? detail.updated_at) : void 0;
-		const subscriptions = await syncChangeRequestState({
-			projectId,
-			repositoryId: matchedRepo.id,
-			thread,
-			title: typeof detail.title === "string" ? detail.title : null,
-			state,
-			ciState,
-			closedAt,
-			onClosed: (id, row, outcome, at) => remote.threadClosed(id, row, outcome, at)
-		});
-		const fingerprint = digest({
-			head,
-			state,
-			ciState,
-			ciError,
-			checks: snapshot?.checks,
-			statuses: snapshot?.statuses
-		});
-		const ref = `${target.repository}:${target.number}`;
-		const message = `PR #${target.number}: ${state}, CI ${ciState}${ciError ? ` (${ciError})` : ""}`;
-		await recordChangeRequestCiRevision({
-			channelId: "github",
-			projectId,
-			threadId,
-			threadUrl: thread.url,
-			ref,
-			head,
-			fingerprint,
-			message,
-			subscriptions
-		});
-		return {
-			ok: !ciError,
-			...ciError ? {
-				reason: ciError,
-				location: ciLocation
-			} : {}
-		};
-	});
-} });
-// src/channel/_shared/proxy.ts
-async function channelProxyEnvironment(url, inherited) {
-	const env = { ...inherited };
-	const overlay = proxyEnvironmentForChild();
-	const explicit = Object.entries(inherited).some(([name, value]) => /^(?:https?|all)_proxy$/i.test(name) && Boolean(value?.trim()));
-	for (const [name, value] of Object.entries(overlay)) if (value === void 0) delete env[name];
-	else env[name] = value;
-	if (process.platform !== "win32" || explicit || Object.keys(overlay).length) return env;
-	const settings = await new Promise((resolve) => {
-		execFile("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
-			windowsHide: true,
-			timeout: 3e3,
-			maxBuffer: 65536
-		}, (error, stdout) => resolve(error ? "" : stdout));
-	});
-	if (!/^\s*ProxyEnable\s+REG_DWORD\s+0x0*1\s*$/im.test(settings)) return env;
-	if ((/^\s*ProxyOverride\s+REG_SZ\s+(\S.*)$/im.exec(settings)?.[1].trim())?.split(";").some((pattern) => bypasses(url.hostname, pattern.trim()))) return env;
-	const raw = /^\s*ProxyServer\s+REG_SZ\s+(\S.*)$/im.exec(settings)?.[1].trim();
-	if (!raw) return env;
-	const selected = raw.includes("=") ? raw.split(";").map((part) => part.trim()).find((part) => part.toLowerCase().startsWith(`${url.protocol.slice(0, -1)}=`))?.slice(url.protocol.length) : raw;
-	if (!selected) return env;
+async function triggerMeta(channelId, triggerId) {
+	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
+	if (!row) return void 0;
 	try {
-		const proxy = new URL(selected.includes("://") ? selected : `http://${selected}`);
-		if (!["http:", "https:"].includes(proxy.protocol) || !proxy.hostname || proxy.pathname !== "/" || proxy.search || proxy.hash) return env;
-		env.HTTP_PROXY = proxy.href;
-		env.HTTPS_PROXY = proxy.href;
-		delete env.http_proxy;
-		delete env.https_proxy;
-	} catch {}
-	return env;
-}
-function bypasses(hostname, pattern) {
-	if (!pattern) return false;
-	if (pattern.toLowerCase() === "<local>") return !hostname.includes(".") && !hostname.includes(":");
-	const escaped = pattern.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replaceAll("*", ".*");
-	return new RegExp(`^${escaped}$`, "i").test(hostname);
-}
-// src/channel/git/github/response.ts
-function parseResponse(raw) {
-	const text = raw.replaceAll("\r\n", "\n");
-	const separator = text.indexOf("\n\n");
-	const header = separator < 0 ? text : text.slice(0, separator);
-	const body = separator < 0 ? "" : text.slice(separator + 2).trim();
-	const status = Number(/^HTTP\/\S+ (\d+)/m.exec(header)?.[1]);
-	if (!Number.isSafeInteger(status)) throw new ChannelError("invalid_response");
-	const headers = {};
-	for (const line of header.split("\n")) {
-		const colon = line.indexOf(":");
-		if (colon <= 0) continue;
-		const name = line.slice(0, colon).trim().toLowerCase();
-		if (!/^[\w-]+$/.test(name)) continue;
-		headers[name] = line.slice(colon + 1).trim();
-	}
-	if (!body) return {
-		status,
-		headers,
-		body: null
-	};
-	try {
-		return {
-			status,
-			headers,
-			body: JSON.parse(body)
-		};
+		const parsed = JSON.parse(row.value);
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : void 0;
 	} catch {
-		throw new ChannelError("invalid_response");
-	}
-}
-// src/channel/git/registry.ts
-const providers = /* @__PURE__ */ new Map();
-const builtinIds$1 = ["github", "gitlab"];
-const builtinNames$1 = new Set(builtinIds$1);
-function registerGitProvider(provider) {
-	providers.set(provider.id, provider);
-}
-function getGitProvider(id) {
-	return providers.get(id);
-}
-function listGitProviders() {
-	return [...providers.values()];
-}
-function listGitChannelIds() {
-	if (providers.size > 0) return listGitProviders().map((provider) => provider.id);
-	return [...builtinIds$1];
-}
-function isGitChannelId(value) {
-	return builtinNames$1.has(value) || providers.has(value);
-}
-function hasGitCapability(capabilities, capability) {
-	if (capabilities instanceof Set) return capabilities.has(capability);
-	return capabilities.includes(capability);
-}
-function toChannelGitCapabilities(provider) {
-	return {
-		customHost: hasGitCapability(provider.capabilities, "custom_host"),
-		allowHttp: hasGitCapability(provider.capabilities, "allow_http"),
-		deviceAuth: hasGitCapability(provider.capabilities, "device_auth"),
-		tokenAuth: hasGitCapability(provider.capabilities, "token_auth"),
-		pollInterval: hasGitCapability(provider.capabilities, "poll_interval")
-	};
-}
-async function resolveGitProviderForRemote(url, host) {
-	if (!url) return null;
-	for (const provider of listGitProviders()) {
-		let site;
-		try {
-			site = host !== void 0 ? provider.normalizeSite(host) : await provider.site();
-		} catch {
-			continue;
-		}
-		const target = provider.remote(url, site);
-		if (target) return {
-			provider,
-			target
-		};
-	}
-	return null;
-}
-async function resolveGitProviderForResource(value, host) {
-	for (const provider of listGitProviders()) {
-		let site;
-		try {
-			site = host !== void 0 ? provider.normalizeSite(host) : await provider.site();
-		} catch {
-			continue;
-		}
-		try {
-			return {
-				provider,
-				resource: provider.parse(value, site)
-			};
-		} catch {
-			continue;
-		}
-	}
-	return null;
-}
-// src/service/shell.ts
-const directory = join(DSH_PLUGIN_HOME, "role-cli");
-const bin = join(directory, "bin");
-const pctBin = join(directory, "pct-bin");
-const gitconfig = join(directory, "gitconfig");
-const tokens = [
-	"GH_TOKEN",
-	"GITHUB_TOKEN",
-	"GH_ENTERPRISE_TOKEN",
-	"GITHUB_ENTERPRISE_TOKEN",
-	"GITLAB_TOKEN",
-	"GLAB_TOKEN",
-	"OAUTH_TOKEN",
-	"CI_JOB_TOKEN"
-];
-const cleared = [
-	...tokens,
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_INDEX_FILE",
-	"GIT_PREFIX",
-	"GIT_COMMON_DIR",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_NAMESPACE",
-	"GIT_CONFIG",
-	"GIT_CONFIG_COUNT",
-	"GIT_CONFIG_PARAMETERS",
-	"SSH_ASKPASS",
-	"GIT_AUTHOR_NAME",
-	"GIT_AUTHOR_EMAIL",
-	"GIT_COMMITTER_NAME",
-	"GIT_COMMITTER_EMAIL"
-];
-const HOST_DEFAULT_UNSET = [
-	"GH_CONFIG_DIR",
-	"GH_HOST",
-	...tokens
-];
-const ROLE_MARKER = "DSH_SUPERMESH_ROLE";
-const AUTO_MERGE_REJECT = "gh-default only allows auto-merge: pr merge --auto --merge --match-head-commit SHA --repo OWNER/REPO, or pr merge --disable-auto. Publish with the bot gh.";
-const ROLE_ENV_REJECT = "Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.";
-const SHELL_TOOL_NAMES = /* @__PURE__ */ new Set([
-	"pwsh",
-	"bash",
-	"run_code"
-]);
-const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i;
-const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i;
-const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i;
-const CLI_PUBLISH_OPERATION = /(?:^|[\s'"`(,[\]])(?:pr\s+(?:create|merge|edit|close|comment|review)|mr\s+(?:create|merge|edit|close|note|approve)|api(?=[\s'"`),\]&|;]|$)|repo\s+(?:create|delete|edit|fork)|release\s+create|issue\s+create|auth\s+(?:login|logout|refresh|switch|setup-git))/i;
-const CLI_SPAWN_PUBLISH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`](?:gh|glab)['"`][^\n]*?['"`](?:api|create|merge|auth|repo)['"`]/i;
-let restore;
-let writing$2 = Promise.resolve();
-let basePath = "";
-let roleProviderEnvironment = {};
-let providerReady = {};
-function cliNamesPattern() {
-	const names = listGitProviders().map((provider) => escapeRegex$1(provider.cliName));
-	return names.length ? names.join("|") : "gh|glab";
-}
-const shell = defineService({
-	async start() {
-		if (restore) throw new Error("shell_already_started");
-		basePath = (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
-		await refresh();
-		const ctx = getServerContext(server);
-		const active = new AsyncLocalStorage();
-		const disposers = [ctx.shellEnv.register({
-			name: "supermesh-role",
-			variables: { DSH_SUPERMESH_ROLE: { description: "Supermesh 角色会话标记。" } },
-			resolve: (execution) => {
-				const agent = execution.agent;
-				const role = agent ? session.roleOf(agent) : null;
-				return role ? { DSH_SUPERMESH_ROLE: role } : {};
-			}
-		})];
-		const dispose = () => {
-			for (const remove of disposers.reverse()) remove();
-			active.disable();
-		};
-		try {
-			disposers.push(ctx.tools.guard(({ agent, name, arguments: args, host }) => {
-				if (!SHELL_TOOL_NAMES.has(name) || !agent || !session.roleOf(agent)) return;
-				if (host) return "Supermesh 机器人身份只在本机 Shell 可用。";
-				if (name === "run_code") return;
-				const command = args && typeof args === "object" && "command" in args && typeof args.command === "string" ? args.command : void 0;
-				if (command === void 0) return "缺少 Shell 命令。";
-				if (writesAuthentication(command)) return "禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。";
-				const unavailable = unavailablePublishIdentity(command);
-				if (unavailable) return unavailable;
-			}));
-			disposers.push(ctx.on("tools/execute", ({ name, agent }, next) => {
-				if (!SHELL_TOOL_NAMES.has(name) || !agent) return next();
-				const role = session.roleOf(agent);
-				if (!role) return next();
-				const dialect = name === "pwsh" ? "pwsh" : name === "bash" ? "bash" : void 0;
-				return active.run({
-					role,
-					tool: name,
-					...dialect ? { dialect } : {}
-				}, next);
-			}));
-			disposers.push(ctx.on("internal/get", (_ctx, key, _error, next) => {
-				const current = key === "shell" ? active.getStore() : void 0;
-				if (!current?.dialect) return next();
-				return roleShell(next(), current.dialect, current.role);
-			}));
-			const restoreSubprocess = patchSubprocess(active);
-			if (restoreSubprocess) disposers.push(restoreSubprocess);
-			restore = dispose;
-		} catch (error) {
-			dispose();
-			throw error;
-		}
-		return async () => {
-			const release = restore;
-			restore = void 0;
-			release?.();
-			await writing$2;
-		};
-	},
-	commandEnvironment() {
-		return { ...process.env };
-	},
-	hostDefaultCommandEnvironment() {
-		const env = { ...process.env };
-		for (const key of HOST_DEFAULT_UNSET) delete env[key];
-		env.PATH = effectiveBasePath();
-		return env;
-	},
-	async hostDefaultCli(cli) {
-		return nativeCli(cli, effectiveBasePath());
-	},
-	botCommandEnvironment() {
-		const env = { ...process.env };
-		for (const key of tokens) delete env[key];
-		const currentPath = effectiveBasePath();
-		env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin;
-		env[ROLE_MARKER] = "worker";
-		env.GIT_CONFIG_GLOBAL = gitconfig;
-		env.GIT_CONFIG_NOSYSTEM = "1";
-		env.GIT_ASKPASS = "";
-		env.GIT_TERMINAL_PROMPT = "0";
-		Object.assign(env, roleProviderEnvironment);
-		return env;
-	},
-	refresh() {
-		if (!restore) return Promise.resolve();
-		const next = writing$2.then(refresh);
-		writing$2 = next.catch(() => void 0);
-		return next;
-	}
-});
-function roleEnvironment(role, currentPath = basePath, includePctBin = false) {
-	return {
-		[ROLE_MARKER]: role,
-		PATH: rolePath(currentPath, includePctBin),
-		GIT_CONFIG_GLOBAL: gitconfig,
-		GIT_CONFIG_NOSYSTEM: "1",
-		GIT_ASKPASS: "",
-		GIT_TERMINAL_PROMPT: "0",
-		...roleProviderEnvironment
-	};
-}
-function rolePath(currentPath, includePctBin = false) {
-	const prefixes = includePctBin ? [pctBin, bin] : [bin];
-	const generated = new Set(prefixes.map((path) => resolve(path).toLowerCase()));
-	return [...prefixes, ...currentPath.split(delimiter).filter((path) => path && !generated.has(resolve(path).toLowerCase()))].join(delimiter);
-}
-function patchSubprocess(active) {
-	const service = getServerContext(server).get("subprocess");
-	if (!service) return void 0;
-	const original = service[Symbol.for("cordis.original")];
-	const raw = original && typeof original === "object" ? original : service;
-	const restores = [];
-	const spawnOriginal = raw.spawn;
-	if (typeof spawnOriginal === "function") {
-		const hadOwn = Object.hasOwn(raw, "spawn");
-		raw.spawn = (spec) => {
-			const current = active.getStore();
-			return spawnOriginal.call(raw, current ? applyRoleSpawnEnvironment(spec, current) : spec);
-		};
-		restores.push(() => {
-			if (hadOwn) raw.spawn = spawnOriginal;
-			else Reflect.deleteProperty(raw, "spawn");
-		});
-	}
-	const terminalOriginal = raw.spawnTerminal;
-	if (typeof terminalOriginal === "function") {
-		const hadOwn = Object.hasOwn(raw, "spawnTerminal");
-		raw.spawnTerminal = (spec) => {
-			const current = active.getStore();
-			return terminalOriginal.call(raw, current ? applyRoleTerminalEnvironment(spec, current) : spec);
-		};
-		restores.push(() => {
-			if (hadOwn) raw.spawnTerminal = terminalOriginal;
-			else Reflect.deleteProperty(raw, "spawnTerminal");
-		});
-	}
-	return () => {
-		for (const restoreMethod of restores.reverse()) restoreMethod();
-	};
-}
-function applyRoleSpawnEnvironment(spec, current) {
-	const env = spec.env ?? {};
-	const currentPath = readEnvironment(env, "PATH") ?? basePath;
-	const overrides = { ...roleEnvironment(current.role, currentPath, current.tool === "run_code") };
-	for (const key of tokens) overrides[key] = void 0;
-	for (const key of cleared) overrides[key] = void 0;
-	return {
-		...spec,
-		env: mergeEnvironment(env, overrides)
-	};
-}
-function applyRoleTerminalEnvironment(spec, current) {
-	const env = spec.env ?? {};
-	const currentPath = readEnvironment(env, "PATH") ?? basePath;
-	return {
-		...spec,
-		env: mergeEnvironment(env, roleEnvironment(current.role, currentPath, current.tool === "run_code"))
-	};
-}
-function readEnvironment(env, name) {
-	if (Object.hasOwn(env, name)) return env[name];
-	if (process.platform !== "win32") return void 0;
-	const key = Object.keys(env).find((item) => item.toLowerCase() === name.toLowerCase());
-	return key ? env[key] : void 0;
-}
-function mergeEnvironment(base, overrides) {
-	const result = { ...base };
-	for (const [key, value] of Object.entries(overrides)) {
-		if (process.platform === "win32") {
-			for (const existing of Object.keys(result)) if (existing !== key && existing.toLowerCase() === key.toLowerCase()) delete result[existing];
-		}
-		result[key] = value;
-	}
-	return result;
-}
-function roleShell(executor, dialect, role) {
-	const resolveRequest = (request) => {
-		const env = { ...request.env };
-		for (const key of tokens) delete env[key];
-		return executor.resolve({
-			...request,
-			command: initialization(dialect) + request.command,
-			env: {
-				...env,
-				...roleEnvironment(role, env.PATH ?? basePath)
-			}
-		});
-	};
-	return new Proxy(executor, { get(target, property) {
-		if (property === "resolve") return resolveRequest;
-		if (property === "execute") return target.execute.bind(target);
-		return Reflect.get(target, property);
-	} });
-}
-function writesAuthentication(command) {
-	const cliAuthPattern = new RegExp(`\\b(?:${cliNamesPattern()})(?:\\.exe|\\.cmd)?\\s+auth\\s+(?:setup-git|login|logout|switch|refresh)\\b`, "i");
-	return command.replaceAll(/["'`]/g, "").split(/[;&|\n]/).some((part) => {
-		if (cliAuthPattern.test(part)) return true;
-		const words = part.toLowerCase().trim().split(/\s+/);
-		const gitIndex = words.findIndex((word) => /(?:^|[\\/])git(?:\.exe)?$/.test(word));
-		const config = words.indexOf("config", gitIndex + 1);
-		if (gitIndex < 0 || config < 0) return false;
-		for (const word of words.slice(config + 1)) {
-			if (/^(?:--get(?:-all|-regexp|-urlmatch)?|--list|get|list)$/.test(word)) return false;
-			if (/^(?:credential\.|http\..*extraheader|include(?:if)?\.)/.test(word)) return true;
-		}
-		return false;
-	});
-}
-function publishesOrAccounts(command) {
-	return GIT_PUSH.test(command) || GIT_SPAWN_PUSH.test(command) || CLI_CALL.test(command) && CLI_PUBLISH_OPERATION.test(command) || CLI_SPAWN_PUBLISH.test(command);
-}
-function unavailablePublishIdentity(command) {
-	if (!publishesOrAccounts(command)) return void 0;
-	const usesGh = /(?<![\w-])gh(?![\w-])/.test(command);
-	const usesGlab = /(?<![\w-])glab(?![\w-])/.test(command);
-	if (usesGh && !providerReady.github) return "GitHub 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitHub 渠道，不会回退到宿主凭据。";
-	if (usesGlab && !providerReady.gitlab) return "GitLab 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitLab 渠道，不会回退到宿主凭据。";
-	if (!usesGh && !usesGlab && !providerReady.github && !providerReady.gitlab) return "GitHub / GitLab 机器人凭据不可用，禁止在角色会话中推送或发布；请先连接渠道，不会回退到宿主凭据。";
-}
-async function writeAutoMergeDefaultShim(cli, shellPath) {
-	const native = await nativeCli(cli);
-	const escaping = HOST_DEFAULT_UNSET;
-	const shGuard = [
-		"gh_allowed=",
-		"if [ \"$1\" = pr ] && [ \"$2\" = merge ]; then",
-		"  gh_auto=; gh_merge=; gh_match=; gh_disable=",
-		"  for gh_arg in \"$@\"; do",
-		"    case \"$gh_arg\" in",
-		"      --auto) gh_auto=1 ;;",
-		"      --merge) gh_merge=1 ;;",
-		"      --match-head-commit) gh_match=1 ;;",
-		"      --disable-auto) gh_disable=1 ;;",
-		"    esac",
-		"  done",
-		"  if [ -n \"$gh_disable\" ] || { [ -n \"$gh_auto\" ] && [ -n \"$gh_merge\" ] && [ -n \"$gh_match\" ]; }; then gh_allowed=1; fi",
-		"fi",
-		`if [ -z "$gh_allowed" ]; then echo ${quote(AUTO_MERGE_REJECT)} >&2; exit 1; fi`
-	];
-	const cmdGuard = [
-		"if /I not \"%~1\"==\"pr\" goto reject",
-		"if /I not \"%~2\"==\"merge\" goto reject",
-		"set \"GH_AUTO=\"",
-		"set \"GH_MERGE=\"",
-		"set \"GH_MATCH=\"",
-		"set \"GH_DISABLE=\"",
-		":guard",
-		"if \"%~1\"==\"\" goto guard_done",
-		"if /I \"%~1\"==\"--auto\" set \"GH_AUTO=1\"",
-		"if /I \"%~1\"==\"--merge\" set \"GH_MERGE=1\"",
-		"if /I \"%~1\"==\"--match-head-commit\" set \"GH_MATCH=1\"",
-		"if /I \"%~1\"==\"--disable-auto\" set \"GH_DISABLE=1\"",
-		"shift",
-		"goto guard",
-		":guard_done",
-		"if defined GH_DISABLE goto allow",
-		"if defined GH_AUTO if defined GH_MERGE if defined GH_MATCH goto allow",
-		":reject",
-		`echo ${AUTO_MERGE_REJECT} 1>&2`,
-		"exit /b 1",
-		":allow"
-	];
-	const shim = `${cli}-default`;
-	await own(join(bin, shim), [
-		"#!/bin/sh",
-		...wrapperRoleGuardSh(),
-		...shGuard,
-		...escaping.map((key) => `unset ${key}`),
-		`export PATH=${quote(shellPath)}`,
-		native ? `exec ${quote(native.replaceAll("\\", "/"))} "$@"` : `echo ${cli} is not installed >&2; exit 127`,
-		""
-	].join("\n"), 448);
-	await own(join(bin, `${shim}.cmd`), [
-		"@echo off",
-		"setlocal",
-		...wrapperRoleGuardCmd(),
-		...cmdGuard,
-		...escaping.map((key) => `set "${key}="`),
-		`set "PATH=${basePath.replaceAll("%", "%%")}"`,
-		native ? `"${native.replaceAll("%", "%%")}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
-		"exit /b %errorlevel%",
-		":missing",
-		`echo ${ROLE_ENV_REJECT} 1>&2`,
-		"exit /b 1",
-		""
-	].join("\r\n"), 448);
-}
-async function refresh() {
-	const providers = listGitProviders();
-	const [channelRows, accountRows, repositories] = await Promise.all([
-		db.channel.listAll(),
-		db.channelAccount.listAll(),
-		db.repository.listAll()
-	]);
-	const entries = await Promise.all(providers.map(async (provider) => {
-		const [connection, view] = await Promise.all([git$1.connection(provider.id), git$1.buildChannelView(provider.id, channelRows, accountRows)]);
-		const site = provider.normalizeSite(connection.host ?? provider.defaultHost);
-		return {
-			provider,
-			connection,
-			view,
-			site,
-			host: new URL(site).host
-		};
-	}));
-	await Promise.all([
-		bin,
-		pctBin,
-		...providers.map((provider) => join(directory, provider.cliName))
-	].map((path) => mkdir(path, {
-		recursive: true,
-		mode: 448
-	})));
-	const shellPath = shellPathOf(basePath);
-	const cmd = (value) => value.replaceAll("%", "%%");
-	const nativeGit = await nativeCli("git");
-	if (process.platform === "win32") {
-		await rm(join(pctBin, "git"), { force: true });
-		await own(join(pctBin, "git.cmd"), [
-			"@echo off",
-			"setlocal",
-			...[...tokens, ...cleared].map((key) => `set "${key}="`),
-			`set "${ROLE_MARKER}=worker"`,
-			`set "GIT_CONFIG_GLOBAL=${cmd(gitconfig)}"`,
-			"set \"GIT_CONFIG_NOSYSTEM=1\"",
-			"set \"GIT_ASKPASS=\"",
-			"set \"GIT_TERMINAL_PROMPT=0\"",
-			nativeGit ? `"${cmd(nativeGit)}" %*` : "echo git is not installed 1>&2 & exit /b 127",
-			"exit /b %errorlevel%",
-			""
-		].join("\r\n"), 448);
-	} else {
-		await rm(join(pctBin, "git.cmd"), { force: true });
-		await own(join(pctBin, "git"), [
-			"#!/bin/sh",
-			...[...tokens, ...cleared].map((key) => `unset ${key}`),
-			`export ${ROLE_MARKER}=worker`,
-			`export GIT_CONFIG_GLOBAL=${quote(gitconfig)}`,
-			"export GIT_CONFIG_NOSYSTEM=1",
-			"export GIT_ASKPASS=",
-			"export GIT_TERMINAL_PROMPT=0",
-			nativeGit ? `exec ${quote(nativeGit)} "$@"` : "echo git is not installed >&2; exit 127",
-			""
-		].join("\n"), 448);
-	}
-	providerReady = Object.fromEntries(entries.map((entry) => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]));
-	roleProviderEnvironment = {};
-	for (const { provider, host } of entries) {
-		roleProviderEnvironment[provider.cliEnv.configEnv] = join(directory, provider.cliName);
-		if (provider.cliEnv.hostEnv) roleProviderEnvironment[provider.cliEnv.hostEnv] = host;
-		for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) roleProviderEnvironment[key] = value;
-	}
-	for (const { provider, connection, view, site, host } of entries) {
-		const bot = view.accounts.find((account) => account.role === "bot")?.name ?? "";
-		if (provider.hostsConfig) {
-			const configFile = provider.cliConfigFile ?? "config.yml";
-			const activeToken = connection.enabled && connection.token ? connection.token : "";
-			await own(join(directory, provider.cliName, configFile), provider.hostsConfig(site, activeToken, bot));
-		}
-		const cli = provider.cliName;
-		if (!connection.enabled || !connection.token) {
-			await own(join(bin, cli), `#!/bin/sh\necho '${cli} bot is disabled' >&2\nexit 1\n`, 448);
-			await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 448);
-		} else {
-			const executable = await nativeCli(cli);
-			const keyringEntries = Object.entries(provider.cliEnv.keyringEnv ?? {});
-			const botEnv = [
-				...tokens.map((key) => `unset ${key}`),
-				`export PATH=${quote(shellPath)}`,
-				`export ${provider.cliEnv.configEnv}=${quote(join(directory, cli).replaceAll("\\", "/"))}`,
-				...provider.cliEnv.hostEnv ? [`export ${provider.cliEnv.hostEnv}=${quote(host)}`] : [],
-				...keyringEntries.map(([key, value]) => `export ${key}=${value}`)
-			];
-			await own(join(bin, cli), [
-				"#!/bin/sh",
-				...wrapperRoleGuardSh(),
-				...botEnv,
-				executable ? `exec ${quote(executable.replaceAll("\\", "/"))} "$@"` : `echo '${cli} is not installed' >&2; exit 127`,
-				""
-			].join("\n"), 448);
-			const botCmd = [
-				...tokens.map((key) => `set "${key}="`),
-				`set "PATH=${cmd(basePath)}"`,
-				`set "${provider.cliEnv.configEnv}=${cmd(join(directory, cli))}"`,
-				...provider.cliEnv.hostEnv ? [`set "${provider.cliEnv.hostEnv}=${host}"`] : [],
-				...keyringEntries.map(([key, value]) => `set "${key}=${value}"`)
-			];
-			await own(join(bin, `${cli}.cmd`), [
-				"@echo off",
-				"setlocal",
-				...wrapperRoleGuardCmd(),
-				...botCmd,
-				executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`,
-				"exit /b %errorlevel%",
-				":missing",
-				`echo ${ROLE_ENV_REJECT} 1>&2`,
-				"exit /b 1",
-				""
-			].join("\r\n"), 448);
-		}
-		if (hasGitCapability(provider.capabilities, "auto_merge_default_cli")) await writeAutoMergeDefaultShim(cli, shellPath);
-	}
-	const gitQuote = (value) => JSON.stringify(value);
-	const cliPath = (cli) => quote(join(bin, cli).replaceAll("\\", "/"));
-	const effectiveIdentityOf = (entry) => {
-		const botLogin = entry.view.accounts.find((account) => account.role === "bot")?.name?.trim() ?? "";
-		const name = entry.view.commitName.trim() || botLogin;
-		const email = entry.view.commitEmail.trim() || entry.view.commitEmailSuggestion.trim() || (botLogin ? `${botLogin}@users.noreply.${entry.host}` : "");
-		return name && email ? {
-			name,
-			email
-		} : null;
-	};
-	const defaultEntry = entries.find((entry) => entry.provider.id === "github" && effectiveIdentityOf(entry)) ?? entries.find((entry) => effectiveIdentityOf(entry));
-	const defaultIdentity = defaultEntry ? effectiveIdentityOf(defaultEntry) : null;
-	const lines = [
-		"[user]",
-		...defaultIdentity ? [`\tname = ${gitQuote(defaultIdentity.name)}`, `\temail = ${gitQuote(defaultIdentity.email)}`] : [],
-		"	useConfigOnly = true",
-		"[credential]",
-		"	helper ="
-	];
-	for (const { provider, site } of entries) if (provider.gitCredentialHelper) lines.push(`[credential "${site}"]`, `\thelper = ${gitQuote(provider.gitCredentialHelper(site, cliPath(provider.cliName)))}`);
-	for (const { provider, site } of entries) {
-		const rules = provider.gitInsteadOf?.(site) ?? [];
-		const grouped = /* @__PURE__ */ new Map();
-		for (const [targetUrl, sourceUrl] of rules) {
-			const list = grouped.get(targetUrl) ?? [];
-			list.push(sourceUrl);
-			grouped.set(targetUrl, list);
-		}
-		for (const [targetUrl, sources] of grouped) lines.push(`[url "${targetUrl}"]`, ...sources.map((sourceUrl) => `\tinsteadOf = ${sourceUrl}`));
-	}
-	lines.push("[filter \"lfs\"]", "	clean = git-lfs clean -- %f", "	smudge = git-lfs smudge -- %f", "	process = git-lfs filter-process", "	required = true");
-	const entriesById = new Map(entries.map((entry) => [entry.provider.id, entry]));
-	const resolveProviderId = async (remoteUrl) => {
-		return (await git$1.resolveForRemote(remoteUrl))?.provider.id ?? null;
-	};
-	for (const repo of repositories) {
-		if (!repo.remoteUrl) continue;
-		const providerId = await resolveProviderId(repo.remoteUrl);
-		const entry = providerId ? entriesById.get(providerId) : void 0;
-		const resolvedIdentity = entry ? effectiveIdentityOf(entry) : null;
-		if (!resolvedIdentity) continue;
-		const identity = join(directory, `${repo.id}.gitconfig`);
-		await own(identity, `[user]\n\tname = ${gitQuote(resolvedIdentity.name)}\n\temail = ${gitQuote(resolvedIdentity.email)}\n`);
-		const repositoryGitdir = join(repo.directory, ".git").replaceAll("\\", "/");
-		for (const pattern of [repositoryGitdir, `${repositoryGitdir}/`]) lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`);
-	}
-	await own(gitconfig, `${lines.join("\n")}\n`);
-}
-function initialization(dialect) {
-	const check = String.raw`git config --show-scope --name-only --get-regexp '^(credential\..*|http\..*extraheader)$'`;
-	const conflict = "Supermesh: cannot verify isolated credentials; check local/worktree Git configuration.";
-	if (dialect === "pwsh") return [
-		...cleared.map((key) => `$env:${key} = $null`),
-		`$supermeshScopes = ${check}`,
-		`if ($LASTEXITCODE -ne 0 -or $supermeshScopes -match '^(local|worktree)\\s') { throw '${conflict}' }`,
-		""
-	].join("\r\n");
-	return [
-		`unset ${cleared.join(" ")}`,
-		`supermesh_scopes=$(${check}) || exit 1`,
-		`if [[ $supermesh_scopes =~ (^|[[:space:]])(local|worktree)[[:space:]] ]]; then echo '${conflict}' >&2; exit 1; fi`,
-		""
-	].join("\n");
-}
-function shellPathOf(value) {
-	if (process.platform !== "win32") return value;
-	return value.split(delimiter).map((path) => path.replaceAll("\\", "/").replace(/^([a-z]):/i, (_, drive) => `/${drive.toLowerCase()}`)).join(":");
-}
-function effectiveBasePath() {
-	return basePath || (process.env.PATH ?? "").split(delimiter).filter((path) => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter);
-}
-async function nativeCli(cli, searchPath = basePath) {
-	for (const folder of searchPath.split(delimiter)) {
-		if (!folder) continue;
-		const executable = join(folder, process.platform === "win32" ? `${cli}.exe` : cli);
-		try {
-			await access$1(executable);
-			return executable;
-		} catch (error) {
-			if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-		}
-	}
-}
-async function own(path, content, mode = 384) {
-	const temporary = `${path}.${process.pid}.tmp`;
-	await writeFile(temporary, content, { mode });
-	await rename(temporary, path);
-}
-function quote(value) {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
-function wrapperRoleGuardSh() {
-	return [
-		"supermesh_role_path=",
-		`case "$PATH" in ${[.../* @__PURE__ */ new Set([pctBin.replaceAll("\\", "/"), shellPathOf(pctBin)])].map((value) => `*"${value.replaceAll("\"", "\\\"")}"*`).join("|")}) supermesh_role_path=1 ;; esac`,
-		`if [ -z "$${ROLE_MARKER}" ] && [ -z "$supermesh_role_path" ]; then echo ${quote(ROLE_ENV_REJECT)} >&2; exit 1; fi`
-	];
-}
-function wrapperRoleGuardCmd() {
-	return [
-		"set \"SM_ROLE_PATH=\"",
-		`if /I not "%PATH:${pctBin.replaceAll("%", "%%")}=%"=="%PATH%" set "SM_ROLE_PATH=1"`,
-		`if not defined ${ROLE_MARKER} if not defined SM_ROLE_PATH goto missing`
-	];
-}
-// src/utils/remove-tree.ts
-function isMissing(error) {
-	return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-/**
-* Electron treats `.asar` paths as archives on Windows. Unlink those files explicitly; otherwise
-* `fs.rm` recurses into them as directories and retries indefinitely when it cannot remove them.
-*/
-async function unlinkAsarFiles(target) {
-	let info;
-	try {
-		info = await lstat(target);
-	} catch (error) {
-		if (isMissing(error)) return;
-		throw error;
-	}
-	if (!info.isDirectory()) {
-		if (target.toLowerCase().endsWith(".asar")) await unlink(target).catch((error) => {
-			if (!isMissing(error)) throw error;
-		});
 		return;
 	}
-	let entries;
-	try {
-		entries = await readdir(target, { withFileTypes: true });
-	} catch (error) {
-		if (isMissing(error)) return;
-		throw error;
-	}
-	for (const entry of entries) {
-		const child = join(target, entry.name);
-		if (entry.isDirectory()) await unlinkAsarFiles(child);
-		else if (entry.name.toLowerCase().endsWith(".asar")) await unlink(child).catch((error) => {
-			if (!isMissing(error)) throw error;
-		});
-	}
 }
-async function removeTree(target) {
-	await unlinkAsarFiles(target);
-	await rm(target, {
-		recursive: true,
-		force: true,
-		maxRetries: 3,
-		retryDelay: 50
+async function chatAdminsFor(channelId, senderId) {
+	if (isBotChannelId(channelId)) return bot.administratorsFor(channelId, senderId);
+	return administrator.identities(channelId);
+}
+async function effectiveTicketPolicy(channelId, threadId) {
+	const config = await loadChatConfig(channelId);
+	const { scope, chatId } = extractScopeAndId(channelId, threadId);
+	if (scope === "direct") return "auto_create";
+	return resolveGroupPolicy(config, chatId).passiveTicketPolicy;
+}
+async function actorIsAdmin(trigger, scope) {
+	if (!trigger.human) return false;
+	const channelId = trigger.channelId;
+	if (!isMessagingChannelId(channelId)) return administrator.isAdministrator(channelId, trigger.actorName);
+	const sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName ?? "";
+	if (!sender) return false;
+	const config = await loadChatConfig(channelId);
+	const administrators = await chatAdminsFor(channelId, sender);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return false;
+	return isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId).isAdmin : checkUserAccess(config, sender, administrators, channelId).isAdmin;
+}
+async function policyDigest(channelId, scope) {
+	const settings = await setting.load();
+	const admins = (await administrator.identities(channelId)).sort();
+	if (!isMessagingChannelId(channelId)) return sha256({
+		version: 1,
+		inferred: settings.inferred,
+		admins
+	});
+	const config = await loadChatConfig(channelId);
+	const chatId = scope.chatId ?? "";
+	const group = chatId ? resolveGroupPolicy(config, chatId) : null;
+	return sha256({
+		version: 1,
+		inferred: settings.inferred,
+		admins,
+		channelId,
+		chatScope: scope.chatScope ?? null,
+		chatId: chatId || null,
+		directEnabled: config.directEnabled,
+		publicGroupChatEnabled: config.publicGroupChatEnabled,
+		passiveGroupEnabled: config.passiveGroupEnabled,
+		passiveTicketPolicy: config.passiveTicketPolicy,
+		groupListenMode: config.groupListenMode,
+		groupListened: chatId && (scope.chatScope ?? "group") === "group" ? isGroupListened(config, chatId) : null,
+		effective: group ? {
+			directEnabled: group.directEnabled,
+			publicGroupChatEnabled: group.publicGroupChatEnabled,
+			passiveGroupEnabled: group.passiveGroupEnabled,
+			passiveTicketPolicy: group.passiveTicketPolicy
+		} : null,
+		allowUsers: [...config.access.allowUsers].map((value) => value.toLowerCase()).sort(),
+		denyUsers: [...config.access.denyUsers].map((value) => value.toLowerCase()).sort(),
+		bindings: (config.access.bindings ?? []).map((binding) => ({
+			account: binding.account.toLowerCase(),
+			userIds: binding.userIds.map((value) => value.toLowerCase()).sort()
+		})).sort((left, right) => left.account.localeCompare(right.account))
 	});
 }
-// src/service/git.ts
-const channels = /* @__PURE__ */ new Map();
-const lastCollectedAt = /* @__PURE__ */ new Map();
-const authentications = /* @__PURE__ */ new Map();
-const activeAuths = /* @__PURE__ */ new Map();
-const AUTH_LIFETIME_MS = 6e5;
-let writing$1 = Promise.resolve();
-let booted = false;
-function ensureBooted() {
-	if (booted) return;
-	booted = true;
-	if (!getGitProvider(githubProvider.id)) registerGitProvider(githubProvider);
-	if (!getGitProvider(gitlabProvider.id)) registerGitProvider(gitlabProvider);
-	if (!channels.has("github")) channels.set("github", github);
-	if (!channels.has("gitlab")) channels.set("gitlab", gitlab);
-}
-function serialize(action) {
-	const operation = writing$1.then(action);
-	writing$1 = operation.then(() => void 0, () => void 0);
-	return operation;
-}
-function requireProvider(id) {
-	ensureBooted();
-	const provider = getGitProvider(id);
-	if (!provider) throw new TypeError("channel_unsupported");
-	return provider;
-}
-function getOrCreateChannel(id) {
-	ensureBooted();
-	const existing = channels.get(id);
-	if (existing) return existing;
-	const created = createGitChannel(requireProvider(id));
-	channels.set(id, created);
-	return created;
-}
-function credentials() {
-	return getServerContext(server).credentials;
-}
-async function resolveGitCredential(provider) {
-	const ref = credentialRef(provider.credentialRef);
-	const stored = await credentials().resolve(ref);
-	if (stored?.value.trim()) return {
-		ref,
-		stored
+async function scopeFor(ticketId, channelId, threadId, chatScope, chatId) {
+	const links = await db.ticketThread.listByTicket(ticketId);
+	const ticket = await db.ticket.findById(ticketId);
+	const threadIds = [...new Set(links.map((link) => link.threadId))].sort();
+	if (!isMessagingChannelId(channelId) || chatScope && chatId) return {
+		projectId: ticket?.projectId ?? "",
+		threadIds,
+		...chatScope ? { chatScope } : {},
+		...chatId ? { chatId } : {}
 	};
-	if (provider.legacyCredentialRef) {
-		const legacy = credentialRef(provider.legacyCredentialRef);
-		const fallback = await credentials().resolve(legacy);
-		if (fallback) return {
-			ref: legacy,
-			stored: fallback
-		};
+	const thread = threadId ? await db.thread.findById(threadId) : void 0;
+	if (!thread) return {
+		projectId: ticket?.projectId ?? "",
+		threadIds
+	};
+	const extracted = extractScopeAndId(channelId, thread.refId);
+	return {
+		projectId: ticket?.projectId ?? "",
+		threadIds,
+		chatScope: extracted.scope,
+		chatId: extracted.chatId
+	};
+}
+async function prepareGrant(input) {
+	const trigger = input.triggerId ? await db.trigger.findById(input.triggerId) : void 0;
+	const threadId = input.threadId ?? trigger?.threadId ?? input.threadIds[0] ?? null;
+	const messaging = isMessagingChannelId(input.channelId);
+	const meta = trigger && messaging ? await triggerMeta(input.channelId, trigger.id) : void 0;
+	let chatScope;
+	let chatId;
+	if (messaging) {
+		chatScope = meta?.scope;
+		chatId = meta?.chatId;
+		if ((!chatScope || !chatId) && threadId) {
+			const thread = await db.thread.findById(threadId);
+			if (thread) {
+				const extracted = extractScopeAndId(input.channelId, thread.refId);
+				chatScope ??= extracted.scope;
+				chatId ??= extracted.chatId;
+			}
+		}
 	}
+	let actorName = input.actorName ?? trigger?.actorName ?? null;
+	let actorId = input.actorId;
+	if (actorId === void 0) actorId = messaging ? meta?.senderId ?? trigger?.actorName ?? null : trigger?.actorName ?? null;
+	actorName = actorName?.trim() || null;
+	actorId = actorId?.trim().toLowerCase() || null;
+	const scope = {
+		projectId: input.projectId,
+		threadIds: [...new Set(input.threadIds)].sort(),
+		...chatScope ? { chatScope } : {},
+		...chatId ? { chatId } : {}
+	};
 	return {
-		ref,
-		stored: void 0
+		channelId: input.channelId,
+		triggerId: trigger?.id ?? input.triggerId ?? null,
+		threadId,
+		actorName,
+		actorId,
+		basis: input.basis,
+		scope: JSON.stringify(scope),
+		policyDigest: await policyDigest(input.channelId, scope)
 	};
 }
-function readMetadata(raw) {
-	if (!raw) return {
-		commitName: "",
-		commitEmail: "",
-		providerId: ""
-	};
-	const value = JSON.parse(raw);
-	if (!value || typeof value !== "object" || !("commitName" in value) || !("commitEmail" in value) || typeof value.commitName !== "string" || typeof value.commitEmail !== "string" || "providerId" in value && value.providerId !== void 0 && typeof value.providerId !== "string") throw new Error("invalid_channel_metadata");
+async function resolvedScope(grant) {
+	const fallback = await scopeFor(grant.ticketId, grant.channelId, grant.threadId);
+	const parsed = parseAuthorizationScope(grant.scope) ?? fallback;
+	if (!isMessagingChannelId(grant.channelId) || parsed.chatScope && parsed.chatId) return parsed;
+	const threadId = grant.threadId ?? parsed.threadIds[0];
+	const thread = threadId ? await db.thread.findById(threadId) : void 0;
+	if (!thread) return parsed;
+	const extracted = extractScopeAndId(grant.channelId, thread.refId);
 	return {
-		commitName: value.commitName,
-		commitEmail: value.commitEmail,
-		providerId: "providerId" in value && typeof value.providerId === "string" ? value.providerId : ""
+		projectId: parsed.projectId,
+		threadIds: parsed.threadIds,
+		chatScope: parsed.chatScope ?? extracted.scope,
+		chatId: parsed.chatId ?? extracted.chatId
 	};
 }
-const git$1 = defineService({
-	getChannel(id) {
-		return getOrCreateChannel(id);
-	},
-	listChannels() {
-		ensureBooted();
-		return listGitProviders().map((provider) => getOrCreateChannel(provider.id));
-	},
-	isGitChannel(id) {
-		return isGitChannelId(id);
-	},
-	async resolveForRemote(url, host) {
-		ensureBooted();
-		const resolved = await resolveGitProviderForRemote(url, host);
-		if (!resolved) return null;
-		return {
-			...resolved,
-			channel: getOrCreateChannel(resolved.provider.id)
-		};
-	},
-	async resolveForResource(value, host) {
-		ensureBooted();
-		const resolved = await resolveGitProviderForResource(value, host);
-		if (!resolved) return null;
-		return {
-			...resolved,
-			channel: getOrCreateChannel(resolved.provider.id)
-		};
-	},
-	async harvestChannel(id, configuredIntervalSeconds, signal, beforeHarvest) {
-		const instance = getOrCreateChannel(id);
-		const last = lastCollectedAt.get(id) ?? 0;
-		if (!pollDue(last, Math.max(configuredIntervalSeconds, instance.pollIntervalSeconds()))) return null;
-		if (hasGitCapability(instance.provider.capabilities, "poll_interval")) {
-			if (!pollDue(last, pollInterval(configuredIntervalSeconds, await instance.pollInterval(signal)))) return null;
-		}
-		try {
-			if (beforeHarvest) await beforeHarvest();
-			return await instance.harvest(signal);
-		} finally {
-			lastCollectedAt.set(id, Date.now());
-		}
-	},
-	async harvestDue(configuredIntervalSeconds, signal, options) {
-		const results = [];
-		for (const instance of git$1.listChannels()) {
-			const outcomes = await git$1.harvestChannel(instance.id, configuredIntervalSeconds, signal, options?.beforeHarvest ? () => options.beforeHarvest(instance.id) : void 0);
-			if (outcomes) results.push({
-				channelId: instance.id,
-				outcomes
-			});
-		}
-		return results;
-	},
-	async flushAll(signal) {
-		return (await Promise.all(git$1.listChannels().map(async (instance) => (await instance.flush(signal)).map((entry) => ({
-			channelId: instance.id,
-			...entry
-		}))))).flat();
-	},
-	collectProject(id, projectId, branch, signal) {
-		return getOrCreateChannel(id).collect(projectId, branch, signal);
-	},
-	connection(id) {
-		const provider = requireProvider(id);
-		return serialize(async () => {
-			const row = await db.channel.findById(id);
-			const token = await git$1.resolveCredential(id);
-			const defaultHost = hasGitCapability(provider.capabilities, "custom_host") ? provider.defaultHost : null;
-			return Object.freeze({
-				host: row?.host ?? defaultHost,
-				token,
-				enabled: Boolean(row?.enabled)
-			});
-		});
-	},
-	async resolveCredential(id) {
-		return (await resolveGitCredential(requireProvider(id))).stored?.value;
-	},
-	async storeCredential(id, token) {
-		const provider = requireProvider(id);
-		const ref = credentialRef(provider.credentialRef);
-		const previous = await credentials().resolve(ref);
-		await credentials().set(ref, token);
-		return previous?.value;
-	},
-	async clearCredential(id) {
-		const provider = requireProvider(id);
-		const ref = credentialRef(provider.credentialRef);
-		const previous = await credentials().resolve(ref);
-		await credentials().unset(ref);
-		return previous?.value;
-	},
-	verificationRequest(id, site, token) {
-		return requireProvider(id).verificationRequest(site, token);
-	},
-	async buildChannelView(id, rows, accounts) {
-		const provider = requireProvider(id);
-		const row = rows.find((item) => item.id === id);
-		const members = accounts.filter((account) => account.channelId === id).map(({ id: accountId, channelId, role, name, avatar, status, createdAt }) => ({
-			id: accountId,
+async function nextAt(ticketId) {
+	const latest = await db.ticketAuthorization.latest(ticketId);
+	return new Date(Math.max(Date.now(), latest ? Date.parse(latest.createdAt) + 1 : 0)).toISOString();
+}
+async function appendGrant(ticketId, prepared) {
+	return db.ticketAuthorization.append({
+		id: randomUUID(),
+		ticketId,
+		...prepared,
+		createdAt: await nextAt(ticketId),
+		recheckedAt: null,
+		recheckResult: null,
+		recheckReason: null,
+		revokedAt: null
+	});
+}
+async function evaluateChatAdmin(channelId, actorId, scope) {
+	const config = await loadChatConfig(channelId);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
+	if (isChatChannelId(channelId) && isPrivateChatChannel(channelId)) return null;
+	const sender = actorId ?? "";
+	if (!sender) return "actor_mismatch";
+	const administrators = await chatAdminsFor(channelId, sender);
+	const decision = isBotChannelId(channelId) ? bot.checkAccess(config, sender, administrators, channelId) : checkUserAccess(config, sender, administrators, channelId);
+	if (decision.denied) return "permission_denied";
+	if (!decision.isAdmin) return "administrator_removed";
+	return null;
+}
+async function evaluateChatInferred(channelId, grant, scope) {
+	const config = await loadChatConfig(channelId);
+	if ((scope.chatScope ?? "group") === "group" && scope.chatId && !isGroupListened(config, scope.chatId)) return "group_disabled";
+	if (!isChatChannelId(channelId) || !isPrivateChatChannel(channelId)) {
+		const sender = grant.actorId ?? "";
+		if (!sender) return "actor_mismatch";
+		const administrators = await chatAdminsFor(channelId, sender);
+		const access = isBotChannelId(channelId) ? bot.evaluateAccess(config, {
 			channelId,
-			role,
-			name,
-			avatar,
-			status,
-			createdAt
-		}));
-		const [credential, stored, rejected, scopeState] = await Promise.all([
-			resolveGitCredential(provider),
-			db.sourceState.find(id, "configuration"),
-			db.triggerDisposition.latestRejected(id),
-			id === "github" ? db.sourceState.find(id, "token_scopes") : Promise.resolve(void 0)
-		]);
-		const hasCredential = Boolean(credential.stored?.value.trim());
-		const enabled = Boolean(row?.enabled);
-		const configured = hasCredential || members.length > 0 || Boolean(stored);
-		const metadata = readMetadata(stored?.value);
-		const bot = members.find((account) => account.role === "bot");
-		const defaultHost = hasGitCapability(provider.capabilities, "custom_host") ? provider.defaultHost : null;
-		const suggestion = bot ? provider.noreplyEmail(bot.name, metadata.providerId, row?.host ?? provider.defaultHost) : "";
-		const missingScopes = id === "github" && hasCredential ? missingGithubScopes(scopeState?.value) : [];
-		const lastDrop = rejected ? {
-			reason: rejected.outcome,
-			actor: rejected.actorName?.trim() || "unknown",
-			at: rejected.at
-		} : null;
-		return {
-			id: provider.id,
-			kind: provider.id,
-			category: "git",
-			mainAgentId: null,
-			name: row?.name ?? provider.name,
-			host: row?.host ?? defaultHost,
-			enabled,
-			createdAt: row?.createdAt ?? "",
-			accounts: members,
-			configured,
-			supported: true,
-			hasCredential,
-			credentialLocations: [credentialLocation(credential.ref, credential.stored?.source)],
-			status: !configured ? "unconfigured" : !enabled ? "disabled" : members.some((account) => account.role === "bot" && account.status === "online") ? "online" : "offline",
-			commitName: metadata.commitName,
-			commitEmail: metadata.commitEmail,
-			commitEmailSuggestion: suggestion,
-			providerId: metadata.providerId,
-			lastDrop,
-			authMethods: [...provider.authMethods],
-			defaultHost: provider.defaultHost,
-			supportsMultiInstance: false,
-			gitCapabilities: toChannelGitCapabilities(provider),
-			...missingScopes.length ? { missingScopes } : {}
+			userId: sender,
+			scope: scope.chatScope ?? "group",
+			chatId: scope.chatId,
+			administrators
+		}) : evaluateChatAccess(config, {
+			channelId,
+			userId: sender,
+			scope: scope.chatScope ?? "group",
+			chatId: scope.chatId,
+			administrators
+		});
+		if (!access.allowed) {
+			const group = scope.chatId ? resolveGroupPolicy(config, scope.chatId) : config;
+			if ((scope.chatScope ?? "group") === "group" && !group.publicGroupChatEnabled && !access.denied) return "group_disabled";
+			return "permission_denied";
+		}
+	}
+	return (scope.chatScope === "direct" ? "auto_create" : await effectiveTicketPolicy(channelId, grant.threadId ?? scope.chatId ?? "")) === "auto_create" ? null : "inference_disabled";
+}
+async function evaluateGrant(grant, ticket, scope) {
+	if (grant.basis === "manual" || grant.basis === "self") return { allowed: true };
+	const channelId = grant.channelId;
+	if (grant.basis === "approval") {
+		const actorId = grant.actorId ?? (grant.actorName === "web" ? "web" : null);
+		if (!actorId || actorId === "web" || actorId === "owner") return { allowed: true };
+		if (isMessagingChannelId(channelId)) {
+			const denied = await evaluateChatAdmin(channelId, actorId, scope);
+			return denied ? {
+				allowed: false,
+				reason: denied
+			} : { allowed: true };
+		}
+		return await administrator.isAdministrator(channelId, actorId) ? { allowed: true } : {
+			allowed: false,
+			reason: "administrator_removed"
 		};
-	},
-	async startAuth(id, host) {
-		const provider = requireProvider(id);
-		const customHost = hasGitCapability(provider.capabilities, "custom_host");
-		const origin = host !== void 0 ? provider.normalizeSite(host) : customHost ? void 0 : provider.defaultHost;
-		const pending = activeAuths.get(id);
-		if (pending) {
-			if (origin && pending.origin && origin !== pending.origin) throw new Error("channel_auth_in_progress");
-			return snapshot(pending);
+	}
+	if (grant.basis === "inferred") {
+		if (isMessagingChannelId(channelId)) {
+			const denied = await evaluateChatInferred(channelId, grant, scope);
+			return denied ? {
+				allowed: false,
+				reason: denied
+			} : { allowed: true };
 		}
-		pruneAuths();
-		const task = {
-			view: {
-				id: randomUUID(),
-				channelId: id,
-				status: "pending",
-				output: id === "github" ? "Waiting for GitHub authorization." : `Waiting for ${provider.name} device authorization.`
-			},
-			provider,
-			origin,
-			controller: new AbortController(),
-			done: Promise.resolve()
+		return (await setting.load()).inferred === "auto" ? { allowed: true } : {
+			allowed: false,
+			reason: "inference_disabled"
 		};
-		const dispose = getServerContext(server).effect(() => () => cancelTask(task), "supermesh:git");
-		authentications.set(task.view.id, task);
-		activeAuths.set(id, task);
-		task.done = Promise.resolve().then(() => authenticate(task)).finally(() => {
-			activeAuths.delete(id);
-			task.finishedAt = Date.now();
-		});
-		task.done.then(() => dispose());
-		return snapshot(task);
-	},
-	lookupAuth(id, authenticationId) {
-		pruneAuths();
-		const task = authentications.get(authenticationId);
-		return task?.view.channelId === id ? snapshot(task) : null;
-	},
-	async cancelAuth(id) {
-		requireProvider(id);
-		const pending = activeAuths.get(id);
-		if (pending) await cancelTask(pending);
-	},
-	async cleanup() {
-		await Promise.all([...activeAuths.values()].map(cancelTask));
-	},
-	save(id, patch) {
-		return serialize(() => saveConfiguration(id, patch)).then(async (view) => {
-			await shell.refresh();
-			return view;
-		});
-	},
-	removeCredentials(id) {
-		return serialize(() => clearConfigurationCredentials(id)).then(async (view) => {
-			await shell.refresh();
-			return view;
-		});
 	}
-});
-async function currentView(id) {
-	const [rows, accounts] = await Promise.all([db.channel.listAll(), db.channelAccount.listAll()]);
-	return git$1.buildChannelView(id, rows, accounts);
-}
-async function clearConfigurationCredentials(id) {
-	requireProvider(id);
-	const previous = await git$1.clearCredential(id);
-	try {
-		await db.channel.removeCredentials(id);
-		if (id === "github") await db.sourceState.remove(id, "token_scopes").catch(() => void 0);
-	} catch {
-		if (previous) await git$1.storeCredential(id, previous);
-		throw new Error("channel_credentials_delete_failed");
-	}
-	return currentView(id);
-}
-async function saveConfiguration(id, patch) {
-	const provider = requireProvider(id);
-	if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((key) => ![
-		"host",
-		"enabled",
-		"commitName",
-		"commitEmail",
-		"token"
-	].includes(key)) || patch.enabled !== void 0 && typeof patch.enabled !== "boolean" || [
-		"host",
-		"commitName",
-		"commitEmail",
-		"token"
-	].some((key) => patch[key] !== void 0 && typeof patch[key] !== "string")) throw new TypeError("invalid_channel_config");
-	if (patch.token !== void 0 && (!patch.token.trim() || patch.token.length > 8192 || /[\r\n]/.test(patch.token))) throw new TypeError("invalid_channel_token");
-	if ((patch.commitName?.length ?? 0) > 200 || (patch.commitEmail?.length ?? 0) > 254 || /[\r\n]/.test((patch.commitName ?? "") + (patch.commitEmail ?? "")) || patch.commitEmail && !/^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/.test(patch.commitEmail.trim())) throw new TypeError("invalid_commit_identity");
-	const current = await currentView(id);
-	const customHost = hasGitCapability(provider.capabilities, "custom_host");
-	const origin = provider.normalizeSite(patch.host ?? current.host ?? provider.defaultHost);
-	const url = new URL(origin);
-	const hostChanged = customHost && url.origin !== new URL(current.host ?? provider.defaultHost).origin;
-	const token = patch.token?.trim();
-	let account;
-	if (hostChanged && (current.hasCredential || current.accounts.length > 0) && !token) throw new TypeError("channel_account_required");
-	if (token) account = await verifyToken(provider, url, token);
-	const enabled = patch.enabled ?? (Boolean(account) || current.enabled);
-	if (enabled && !account && !current.accounts.some((member) => member.role === "bot" && member.status === "online")) throw new TypeError("channel_account_required");
-	let identity = account;
-	if (!identity && !current.providerId && (patch.commitName !== void 0 || patch.commitEmail !== void 0)) {
-		const stored = await git$1.resolveCredential(id);
-		if (stored) identity = await verifyToken(provider, url, stored).catch(() => void 0);
-	}
-	const providerId = identity?.providerId ?? current.providerId;
-	const login = identity?.name ?? current.accounts.find((member) => member.role === "bot")?.name ?? "";
-	const commitName = (patch.commitName !== void 0 ? patch.commitName.trim() : current.commitName.trim()) || login;
-	const commitEmail = (patch.commitEmail !== void 0 ? patch.commitEmail.trim() : current.commitEmail.trim()) || provider.noreplyEmail(login, providerId, url.origin) || (login ? `${login}@users.noreply.${url.hostname}` : "");
-	const previous = token ? await git$1.storeCredential(id, token) : void 0;
-	try {
-		await db.channel.saveConfiguration(id, current.name, customHost ? url.origin : null, enabled, {
-			commitName,
-			commitEmail,
-			providerId
-		}, account, ...hostChanged ? [true] : []);
-		if (id === "github" && account) {
-			if (account.oauthScopes !== void 0 && account.oauthScopes !== null) await db.sourceState.set("github", "token_scopes", account.oauthScopes, (/* @__PURE__ */ new Date()).toISOString()).catch(() => void 0);
-			else await db.sourceState.remove("github", "token_scopes").catch(() => void 0);
-		}
-	} catch {
-		if (token) {
-			if (previous) await git$1.storeCredential(id, previous);
-			else await git$1.clearCredential(id);
-		}
-		throw new Error("channel_save_failed");
-	}
-	return currentView(id);
-}
-function missingGithubScopes(raw) {
-	if (!raw?.trim()) return [];
-	const scopes = new Set(raw.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean));
-	if (scopes.size === 0) return [];
-	return scopes.has("workflow") ? [] : ["workflow"];
-}
-async function verifyToken(provider, url, token) {
-	const { endpoint, headers } = provider.verificationRequest(url, token);
-	const env = await channelProxyEnvironment(endpoint, process.env);
-	const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
-	try {
-		let response;
-		try {
-			response = await fetch$1(endpoint, {
-				dispatcher,
-				headers,
-				signal: AbortSignal.timeout(15e3),
-				redirect: "error"
-			});
-		} catch {
-			throw new Error("channel_verification_failed");
-		}
-		if (!response.ok) {
-			await response.body?.cancel();
-			throw new Error(response.status === 401 ? "channel_auth_failed" : "channel_verification_failed");
-		}
-		let body;
-		try {
-			body = await response.json();
-		} catch {
-			throw new Error("channel_verification_failed");
-		}
-		if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("channel_verification_failed");
-		try {
-			const verified = provider.parseIdentity(body);
-			const login = verified.login.trim();
-			if (!login || login.length > 200 || /[\r\n]/.test(login) || !/^\d+$/.test(verified.providerId)) throw new Error("channel_verification_failed");
-			const oauthScopes = provider.id === "github" ? response.headers.get("x-oauth-scopes") : null;
-			return {
-				name: login,
-				avatar: null,
-				providerId: verified.providerId,
-				oauthScopes
+	const trigger = grant.triggerId ? await db.trigger.findById(grant.triggerId) : void 0;
+	if (!trigger) return {
+		allowed: false,
+		reason: "trigger_missing"
+	};
+	if (!trigger.human) return {
+		allowed: false,
+		reason: "actor_mismatch"
+	};
+	if (grant.basis === "subscribed_follow" && !(await db.ticketThread.listByTicket(ticket.id)).some((link) => link.threadId === trigger.threadId)) return {
+		allowed: false,
+		reason: "source_unlinked"
+	};
+	if (isMessagingChannelId(channelId)) {
+		let sender = grant.actorId;
+		if (sender) {
+			const meta = await triggerMeta(channelId, trigger.id);
+			if (meta?.senderId && meta.senderId.toLowerCase() !== sender.toLowerCase()) return {
+				allowed: false,
+				reason: "actor_mismatch"
 			};
-		} catch {
-			throw new Error("channel_verification_failed");
-		}
-	} finally {
-		await dispatcher.close();
+		} else sender = (await triggerMeta(channelId, trigger.id))?.senderId ?? trigger.actorName?.toLowerCase() ?? null;
+		const denied = await evaluateChatAdmin(channelId, sender, scope);
+		return denied ? {
+			allowed: false,
+			reason: denied
+		} : { allowed: true };
 	}
-}
-function snapshot(task) {
-	return {
-		...task.view,
-		...task.view.account ? { account: { ...task.view.account } } : {}
+	const identity = grant.actorId ?? grant.actorName;
+	if (!identity) return {
+		allowed: false,
+		reason: "actor_mismatch"
+	};
+	return await administrator.isAdministrator(channelId, identity) ? { allowed: true } : {
+		allowed: false,
+		reason: "administrator_removed"
 	};
 }
-function pruneAuths() {
-	for (const [id, task] of authentications) if (task.finishedAt && (Date.now() - task.finishedAt > AUTH_LIFETIME_MS || authentications.size >= 32)) authentications.delete(id);
-}
-async function cancelTask(task) {
-	if (!task.finishedAt) task.controller.abort();
-	await task.done;
-}
-async function authenticate(task) {
-	const { provider } = task;
-	const directory = join(DSH_PLUGIN_HOME, `${provider.id}-auth`, task.view.id);
-	let env = Object.fromEntries(Object.entries(shell.commandEnvironment()).filter(([key]) => key === "GITLAB_CLIENT_ID" || !/^(?:GH_|GITHUB_|GLAB_|GITLAB_|OAUTH_TOKEN$|CI_JOB_TOKEN$|GL_HOST$|BROWSER$|API_PROTOCOL$|SKIP_TLS_VERIFY$|NO_PROMPT$|PROMPT_DISABLED$)/i.test(key)));
-	env.GH_CONFIG_DIR = directory;
-	env.GLAB_CONFIG_DIR = directory;
-	env.GH_HOST = "github.com";
-	env.GH_BROWSER = `"${process.execPath.replaceAll("\\", "/")}" -e "process.exit(0)"`;
-	env.ELECTRON_RUN_AS_NODE = "1";
-	env.GLAB_BROWSER = env.GH_BROWSER;
-	env.GLAB_CHECK_UPDATE = "false";
-	env.GLAB_SKIP_TLS_VERIFY = "false";
-	env.GLAB_API_PROTOCOL = "https";
-	env.GLAB_USE_KEYRING = "false";
-	env.GH_PAGER = "cat";
-	env.NO_COLOR = "1";
-	for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {})) env[key] = value;
-	const timeout = setTimeout(() => task.controller.abort(), AUTH_LIFETIME_MS);
-	timeout.unref();
-	try {
-		task.controller.signal.throwIfAborted();
-		await mkdir(directory, {
-			recursive: true,
-			mode: 448
-		});
-		if (!task.origin) {
-			const existing = await db.channel.findById(provider.id);
-			task.origin = provider.normalizeSite(existing?.host ?? provider.defaultHost);
-		}
-		env = await channelProxyEnvironment(new URL(task.origin), env);
-		if (!hasGitCapability(provider.capabilities, "device_auth")) throw new TypeError(provider.id === "gitlab" ? "channel_gitlab_token_only" : "channel_device_auth_unsupported");
-		const hostname = new URL(task.origin).host;
-		await runAuthCommand(task, provider.id === "github" ? [
-			"auth",
-			"login",
-			"--hostname",
-			hostname,
-			"--git-protocol",
-			"https",
-			"--scopes",
-			"repo,read:org,workflow",
-			"--web",
-			"--insecure-storage"
-		] : [
-			"auth",
-			"login",
-			"--hostname",
-			hostname,
-			"--git-protocol",
-			"https",
-			"--web",
-			"--insecure-storage"
-		], env, true);
-		task.controller.signal.throwIfAborted();
-		const token = (await runAuthCommand(task, [
-			"auth",
-			"token",
-			"--hostname",
-			hostname
-		], env, false)).trim();
-		if (!token || token.length > 8192 || /[\r\n]/.test(token)) throw new Error("channel_auth_token_failed");
-		task.controller.signal.throwIfAborted();
-		const account = (await git$1.save(provider.id, {
-			token,
-			...hasGitCapability(provider.capabilities, "custom_host") ? { host: task.origin } : {}
-		})).accounts.find((member) => member.role === "bot");
-		if (!account) throw new Error("channel_auth_verification_failed");
-		task.view.account = { login: account.name };
-		task.view.status = "succeeded";
-	} catch (error) {
-		task.view.status = "failed";
-		const missing = error instanceof Error && error.code === "ENOENT";
-		task.view.error = task.controller.signal.aborted ? "channel_auth_cancelled" : missing ? `${provider.cliName}_missing` : task.networkTimeout ? "channel_auth_network_timeout" : "channel_auth_failed";
-		publishAuthOutput(task.view, missing ? `Required CLI is not installed: ${provider.cliName}.` : task.controller.signal.aborted ? "Authentication cancelled." : task.networkTimeout ? `连接授权服务器超时，尚未完成登录。${env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy ? "CLI已继承代理配置（宿主或Windows已启用配置），请检查代理连通性及绕过规则。" : "CLI未收到HTTP(S)代理配置，当前使用直连；请检查宿主或Windows系统代理设置。"}终端可登录不代表宿主子进程使用相同网络路径。` : "Authentication failed. Review the CLI output above.");
-	} finally {
-		clearTimeout(timeout);
-		try {
-			await removeTree(directory);
-		} catch {
-			if (task.view.status !== "succeeded") task.view.status = "failed";
-			task.view.error = "channel_auth_cleanup_failed";
-		}
-	}
-}
-function runAuthCommand(task, args, env, login) {
-	return new Promise((resolve, reject) => {
-		task.controller.signal.throwIfAborted();
-		const child = spawn(task.provider.cliName, args, {
-			env,
-			cwd: env[task.provider.cliEnv.configEnv],
-			windowsHide: true,
-			stdio: [
-				"pipe",
-				"pipe",
-				"pipe"
-			],
-			signal: task.controller.signal
-		});
-		let output = "";
-		const stdout = createLineReader(task);
-		const stderr = createLineReader(task);
-		let failure;
-		let force;
-		const abort = () => {
-			force = setTimeout(() => child.kill("SIGKILL"), 1e3);
-			force.unref();
-		};
-		task.controller.signal.addEventListener("abort", abort, { once: true });
-		child.on("error", (error) => {
-			failure = error;
-		});
-		child.stdin.on("error", () => {});
-		child.stdout.on("data", (chunk) => {
-			if (login) stdout.write(chunk);
-			else {
-				output = (output + chunk.toString("utf8")).slice(0, 8193);
-				if (output.length > 8192) {
-					failure = /* @__PURE__ */ new Error("channel_auth_output_limit");
-					task.controller.abort();
-				}
-			}
-		});
-		child.stderr.on("data", (chunk) => {
-			if (login) stderr.write(chunk);
-		});
-		child.once("close", (code) => {
-			clearTimeout(force);
-			task.controller.signal.removeEventListener("abort", abort);
-			if (login) {
-				stdout.end();
-				stderr.end();
-			}
-			if (failure || code !== 0 || task.controller.signal.aborted) {
-				if (login && code !== 0 && !task.controller.signal.aborted && !failure) publishAuthOutput(task.view, `CLI exited with status ${code ?? "unknown"}.`);
-				reject(failure ?? /* @__PURE__ */ new Error("channel_auth_process_failed"));
-			} else resolve(output);
-		});
-		child.stdin.end(login ? "\n" : void 0);
+async function appendRecheck(grant, verdict, digest) {
+	const at = await nextAt(grant.ticketId);
+	return db.ticketAuthorization.append({
+		id: randomUUID(),
+		ticketId: grant.ticketId,
+		channelId: grant.channelId,
+		triggerId: grant.triggerId,
+		threadId: grant.threadId,
+		actorName: grant.actorName,
+		actorId: grant.actorId,
+		basis: grant.basis,
+		scope: grant.scope,
+		policyDigest: digest,
+		createdAt: at,
+		recheckedAt: at,
+		recheckResult: verdict.allowed ? "allowed" : "denied",
+		recheckReason: verdict.allowed ? null : verdict.reason,
+		revokedAt: verdict.allowed ? null : at
 	});
 }
-function authorizeLine(task, raw) {
-	const view = task.view;
-	const content = stripVTControlCharacters(raw);
-	const code = /(?:one[- ]time|device|user) code[:\s]+([A-Z0-9]{4}-[A-Z0-9]{4})\b/i.exec(content);
-	if (code) view.userCode = code[1].toUpperCase();
-	const allowed = task.provider.authDevicePaths ?? [];
-	for (const match of content.matchAll(/https:\/\/[^\s'"<>]+/gi)) try {
-		const url = new URL(match[0]);
-		if (url.origin === task.origin && !url.username && !url.password && !url.search && !url.hash && allowed.includes(url.pathname)) view.verificationUri = url.href;
-	} catch {}
-	publishAuthOutput(view, content);
-}
-function publishAuthOutput(view, line) {
-	view.output = [view.output, line].filter(Boolean).join("\n").slice(-1024);
-}
-function createLineReader(task) {
-	const decoder = new StringDecoder("utf8");
-	let pending = "";
-	let discarded = false;
-	const allowedPaths = task.provider.authAllowedPaths ?? [];
-	const complete = () => {
-		const line = [...stripVTControlCharacters(pending)].filter((char) => char.charCodeAt(0) >= 32 || char === "	").join("").trim();
-		if (!discarded && /(?:dial tcp|connectex|connection|connect|i\/o|TLS handshake|request|context deadline).*(?:timed? out|timeout|deadline exceeded)|(?:timed? out|timeout).*(?:connect|request)/i.test(line)) task.networkTimeout = true;
-		if (!discarded && line && !/token|password|authorization|secret|gh[pousr]_|github_pat_|glpat[-_]|Bearer\s|\b[\w=-]{40,}\b/i.test(line)) authorizeLine(task, line.replace(/https?:\/\/[^\s'"<>]+/gi, (raw) => {
-			try {
-				const url = new URL(raw);
-				if (url.origin === task.origin && !url.username && !url.password && allowedPaths.includes(url.pathname)) return `${url.origin}${url.pathname}`;
-			} catch {}
-			return "[URL omitted]";
-		}));
-		pending = "";
-		discarded = false;
-	};
-	return {
-		write(chunk) {
-			const parts = decoder.write(chunk).split("\n");
-			for (let index = 0; index < parts.length; index++) {
-				if (!discarded) {
-					if (pending.length + parts[index].length > 4096) {
-						pending = "";
-						discarded = true;
-					} else pending += parts[index];
-				}
-				if (index < parts.length - 1) complete();
-			}
-		},
-		end() {
-			pending += decoder.end();
-			complete();
-		}
-	};
-}
-// src/channel/git/github/runner.ts
-var GhError = class extends ChannelError {};
-var ExecFileGhRunner = class {
-	async request(request) {
-		if (request.signal?.aborted) throw new GhError("interrupted");
-		const token = await git$1.resolveCredential("github");
-		if (request.signal?.aborted) throw new GhError("interrupted");
-		if (!token?.trim()) throw new GhError("not_logged_in");
-		const url = new URL(request.site.includes("://") ? request.site : `https://${request.site}`);
-		const hostname = url.host;
-		const env = await channelProxyEnvironment(url, shell.commandEnvironment());
-		for (const key of Object.keys(env)) if ([
-			"GH_TOKEN",
-			"GITHUB_TOKEN",
-			"GH_ENTERPRISE_TOKEN",
-			"GITHUB_ENTERPRISE_TOKEN"
-		].includes(key.toUpperCase())) delete env[key];
-		env.GH_TOKEN = token;
-		const args = [
-			"api",
-			"--hostname",
-			hostname,
-			"--method",
-			request.method,
-			"--include",
-			request.path
-		];
-		for (const [key, value] of Object.entries(request.headers ?? {})) args.push("-H", `${key}: ${value}`);
-		if (request.body) args.push("--input", "-");
-		const location = `${request.method} ${request.path.split("?")[0]}`;
-		return new Promise((resolve, reject) => {
-			const child = execFile("gh", args, {
-				signal: request.signal,
-				timeout: 3e4,
-				maxBuffer: 16777216,
-				env
-			}, (error, stdout, stderr) => {
-				let parsed;
-				try {
-					parsed = parseResponse(stdout);
-				} catch {}
-				if (parsed?.status === 304) {
-					resolve(metadata$1(parsed, true));
-					return;
-				}
-				if (error) {
-					const code = error.code;
-					const status = parsed?.status;
-					const retryAfter = parsed?.headers["retry-after"];
-					reject(new GhError(code === "ENOENT" ? "gh_missing" : status === 401 || /gh auth login|not logged/i.test(stderr) ? "not_logged_in" : status === 429 || /rate limit/i.test(stderr) ? "rate_limited" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status !== void 0 && status >= 400 && status < 500 ? "remote_rejected" : code === "ABORT_ERR" ? "interrupted" : "transport_unknown", retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : void 0, location));
-					return;
-				}
-				if (!parsed) {
-					reject(new GhError("invalid_response", void 0, location));
-					return;
-				}
-				resolve(request.withEtag ? metadata$1(parsed, false) : parsed.body);
-			});
-			if (request.body) child.stdin.end(JSON.stringify(request.body));
-		});
-	}
-};
-function metadata$1(parsed, notModified) {
-	const poll = parsed.headers["x-poll-interval"];
-	return {
-		body: notModified ? null : parsed.body,
-		etag: parsed.headers.etag ?? null,
-		pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
-		oauthScopes: parsed.headers["x-oauth-scopes"] ?? null,
-		notModified
-	};
-}
-// src/channel/git/github/provider.ts
-const CAPABILITIES$1 = /* @__PURE__ */ new Set([
-	"device_auth",
-	"token_auth",
-	"poll_interval",
-	"repo_rename",
-	"official_forge_session",
-	"branch_ci_gate",
-	"auto_merge_default_cli",
-	"review_stream"
-]);
-async function collectPullRequest(remote, projectId, threadId, prNumber, signal) {
-	try {
-		const result = await githubPull.collect(remote, projectId, threadId, signal);
-		if (!result.ok) throw new ChannelError(result.reason, void 0, result.location ?? `pull:${prNumber}`);
-	} catch (error) {
-		if (error instanceof ChannelError && !error.location) error.location = `pull:${prNumber}`;
-		throw error;
-	}
-}
-const githubProvider = {
-	id: "github",
-	category: "git",
-	name: "GitHub",
-	defaultHost: GITHUB_SITE,
-	capabilities: CAPABILITIES$1,
-	authMethods: ["device", "token"],
-	uiCapabilities: {
-		customHost: false,
-		allowHttp: false,
-		deviceAuth: true,
-		tokenAuth: true,
-		pollInterval: true
-	},
-	credentialRef: "SUPERMESH_GITHUB_TOKEN",
-	legacyCredentialRef: "NEXUS_GITHUB_TOKEN",
-	cliName: "gh",
-	cliConfigFile: "hosts.yml",
-	cliEnv: {
-		configEnv: "GH_CONFIG_DIR",
-		hostEnv: "GH_HOST"
-	},
-	authDevicePaths: ["/login/device"],
-	authAllowedPaths: [
-		"/login/device",
-		"/login/device/code",
-		"/login/oauth/access_token"
-	],
-	detailErrors: false,
-	skipReasons: [],
-	changeRequestLabel: "PR",
-	changeRequestSymbol: "#",
-	probeTtlMs: 6e5,
-	normalizeSite(host) {
-		let url;
-		try {
-			url = new URL(host ?? "https://github.com");
-		} catch {
-			throw new TypeError("invalid_channel_host");
-		}
-		if (url.protocol !== "https:" || url.origin !== "https://github.com" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new TypeError("invalid_channel_host");
-		return url.origin;
-	},
-	noreplyEmail(login, providerId = "") {
-		const name = login.trim();
-		const id = providerId.trim();
-		if (!name || !/^\d+$/.test(id)) return "";
-		return `${id}+${name}@users.noreply.github.com`;
-	},
-	verificationRequest(_site, token) {
-		return {
-			endpoint: new URL("https://api.github.com/user"),
-			headers: {
-				authorization: `Bearer ${token}`,
-				accept: "application/vnd.github+json"
-			}
-		};
-	},
-	parseIdentity(account) {
-		return {
-			providerId: identity(account.id),
-			login: text(account.login),
-			avatar: null
-		};
-	},
-	hostsConfig(_site, token, login) {
-		return JSON.stringify(token ? { "github.com": {
-			oauth_token: token,
-			user: login,
-			git_protocol: "https"
-		} } : {});
-	},
-	gitCredentialHelper(_site, cliPath = "gh") {
-		return `!${cliPath} auth git-credential`;
-	},
-	gitInsteadOf() {
-		return [[`${GITHUB_SITE}/`, "git@github.com:"], [`${GITHUB_SITE}/`, "ssh://git@github.com/"]];
-	},
-	createRunner: () => new ExecFileGhRunner(),
-	site: async () => GITHUB_SITE,
-	remote: (url) => githubResource.remote(url),
-	parse: (value) => githubResource.parse(value),
-	source: (target) => githubResource.source(target),
-	url: (target) => githubResource.url(target),
-	apiRoot: (target) => githubResource.apiRoot(target),
-	commentsPath: (target) => githubResource.commentsPath(target),
-	threadRefId: (target) => githubResource.threadRefId(target),
-	validateTopic: (row, target) => githubResource.validate(row, target),
-	item: (row, kind) => githubResource.item(row, kind),
-	fetchRepository: async (remote, site, repository, signal) => record$2(await remote.request(site, `repos/${repository}`, signal)),
-	async verifyRepository(_remote, _site, target, repoRow, repository) {
-		const canonical = githubResource.renamed(target.repository, text(repoRow.full_name)) ?? target.repository;
-		if (canonical !== target.repository) {
-			await db.repository.setRemoteUrl(repository.id, `${GITHUB_SITE}/${canonical}`, now());
-			await db.sourceState.renameScope("github", target.repository, canonical, now());
-			await courier.record("github", canonical, "repository_renamed", {
-				from: target.repository,
-				to: canonical
-			});
-		}
-		return {
-			canonical,
-			repositoryId: identity(repoRow.id),
-			defaultBranch: typeof repoRow.default_branch === "string" ? repoRow.default_branch : null
-		};
-	},
-	async canonicalRepository(remote, site, repository, signal) {
-		try {
-			const repoRow = record$2(await remote.request(site, `repos/${repository}`, signal));
-			return githubResource.renamed(repository, text(repoRow.full_name));
-		} catch {
-			return null;
-		}
-	},
-	async fetchPollInterval(remote, signal) {
-		return (await remote.requestMetadata("https://github.com", "notifications?per_page=1", signal)).pollInterval ?? null;
-	},
-	async readExtraStreams(remote, target, signal) {
-		if (target.kind !== "pull") return [];
-		const root = `repos/${target.repository}`;
-		const items = [];
-		for (const row of (await remote.pages(target.site, `${root}/pulls/${target.number}/reviews`, signal)).rows) items.push(githubResource.item(row, "review"));
-		for (const row of (await remote.pages(target.site, `${root}/pulls/${target.number}/comments`, signal)).rows) items.push(githubResource.item(row, "review_comment"));
-		return items;
-	},
-	actor: (row) => text(record$2(row.user).login),
-	authorId: (row) => record$2(row.user).id != null ? identity(record$2(row.user).id) : null,
-	human(row, bots) {
-		const author = record$2(row.user);
-		const name = text(author.login);
-		return author.type !== "Bot" && !name.endsWith("[bot]") && !bots.some((bot) => bot.name.toLowerCase() === name.toLowerCase());
-	},
-	async admin(row) {
-		const author = record$2(row.user);
-		const login = text(author.login);
-		const accounts = await db.channelAccount.findByChannel("github");
-		if (author.type !== "User" || login.endsWith("[bot]") || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-		return administrator.isAdministrator("github", login);
-	},
-	body: (row) => typeof row.body === "string" ? row.body : typeof row.state === "string" ? row.state : "",
-	deliveryBody: (row) => typeof row.body === "string" ? row.body : "",
-	commentUrl(row, target) {
-		const url = text(row.html_url);
-		const remote = githubResource.parse(url);
-		if (remote.repository !== target.repository || remote.number !== target.number) throw new ChannelError("managed_comment_mismatch");
-		return url;
-	},
-	topicUrl: (row) => text(row.html_url),
-	topicNumber: (row) => number(row.number),
-	ingestUrl: (row) => text(row.html_url),
-	ref: (row) => row.head ? text(record$2(row.head).ref) : null,
-	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at ?? row.submitted_at),
-	createdAt: (row) => timestamp(row.created_at ?? row.submitted_at),
-	mentioned: githubMentioned,
-	mentionedOthers: (body, bots) => githubMentionTargets(body, bots).mentionedOthers,
-	async onSubscribedTicket(ticket) {
-		if (ticket.status !== "ready" || ticket.paused) return;
-		const decision = await authorization.recheck(ticket.id);
-		if (!decision.allowed) {
-			await authorization.notifyDenied(ticket.id, decision);
-			return;
-		}
-		await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human").catch(() => void 0);
-	},
-	initialCursor: (baseline) => ({ since: baseline }),
-	advanceCursor(cursor, rows) {
-		const newest = Math.max(...rows.map((row) => Date.parse(timestamp(row.updated_at ?? row.submitted_at ?? row.created_at))).filter(Number.isFinite));
-		const moved = Number.isFinite(newest) ? (/* @__PURE__ */ new Date(newest - 5e3)).toISOString() : cursor.since;
-		return {
-			since: moved > cursor.since ? moved : cursor.since,
-			etagSince: cursor.since
-		};
-	},
-	async collectProject(remote, context, ports, signal) {
-		const repo = context.scope;
-		const { attempt, fail, baseline, environment } = context;
-		const owner = await remote.bindingProject(GITHUB_SITE, repo);
-		if (owner) await bindThreads({
-			channel: "github",
-			refPrefix: `${repo}:`,
-			projectId: owner
-		});
-		await attempt("topics", () => remote.stream({
-			site: GITHUB_SITE,
-			scope: repo,
-			name: "topics",
-			path: `repos/${repo}/issues?state=all&sort=updated&direction=asc`,
-			baseline,
-			accept: async (row) => {
-				const target = {
-					site: GITHUB_SITE,
-					repository: repo,
-					number: number(row.number),
-					kind: row.pull_request ? "pull" : "issue"
-				};
-				githubResource.validate(row, target);
-				const thread = await remote.ensureThread(target, row, owner);
-				const kind = target.kind === "issue" && row.state === "closed" ? "close" : "open";
-				await courier.ingest(ports.ingestor, thread, row, kind, baseline, kind);
-				if (target.kind === "pull") await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
-			},
-			signal
-		}));
-		await attempt("comments", () => remote.stream({
-			site: GITHUB_SITE,
-			scope: repo,
-			name: "comments",
-			path: `repos/${repo}/issues/comments?sort=updated&direction=asc`,
-			baseline,
-			accept: async (row) => {
-				const match = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(text(row.issue_url));
-				if (!match || match[1].toLowerCase() !== repo) throw new ChannelError("source_repository_mismatch");
-				const thread = await db.thread.findByRef("github", `${repo}:${match[2]}`);
-				if (thread) {
-					await courier.answers(ports.answerer, thread, row, environment, "comment");
-					await courier.ingest(ports.ingestor, thread, row, "comment", baseline, "comment");
-				}
-			},
-			signal
-		}));
-		for (const thread of await db.thread.listByChannel("github")) {
-			if (thread.kind !== "pull" || !thread.url) continue;
-			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
-			if (!ticketIds.length) continue;
-			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
-			if (await isSettledChangeRequest(ticketIds)) continue;
-			let target;
-			try {
-				target = githubResource.parse(thread.url);
-			} catch (error) {
-				fail(error, "pull");
-				continue;
-			}
-			if (target.repository !== repo) continue;
-			await attempt(`pull:${target.number}`, async () => {
-				const root = `repos/${repo}/pulls/${target.number}`;
-				for (const [path, kind] of [["reviews", "review"], ["comments", "review_comment"]]) await attempt(`pull:${target.number}:${path}`, () => remote.stream({
-					site: GITHUB_SITE,
-					scope: repo,
-					name: `pull:${target.number}:${path}`,
-					path: `${root}/${path}?sort=updated&direction=asc`,
-					baseline,
-					accept: async (row) => {
-						await courier.answers(ports.answerer, thread, row, environment, kind);
-						await courier.ingest(ports.ingestor, thread, row, "comment", baseline, kind);
-					},
-					signal
-				}));
-				await collectPullRequest(remote, context.projectId, thread.id, target.number, signal);
-			});
-		}
-		if (environment.defaultBranch) await attempt("ci", () => githubCi.branch(remote, context.projectId, environment.defaultBranch, signal, repo));
-	},
-	collectBranchCi: (remote, projectId, branch, signal) => githubCi.branch(remote, projectId, branch, signal),
-	async closeIssue(remote, target, signal) {
-		await remote.request(target.site, `repos/${target.repository}/issues/${target.number}`, signal, "PATCH", { state: "closed" });
-	},
-	async openChangeRequestsByHead(remote, remoteUrl, branch, signal, owner) {
-		const repository = githubResource.of(remoteUrl);
-		if (!repository) return [];
-		const query = owner ? `state=open&head=${encodeURIComponent(`${owner}:${branch}`)}` : "state=open";
-		const { rows } = await remote.pages(GITHUB_SITE, `repos/${repository}/pulls?${query}`, signal);
-		const urls = [];
-		for (const row of rows) {
-			if (text(row.state) !== "open" || text(record$2(row.head).ref) !== branch) continue;
-			const url = text(row.html_url);
-			try {
-				const parsed = githubResource.parse(url);
-				if (parsed.kind === "pull" && parsed.repository === repository && !urls.includes(url)) urls.push(url);
-			} catch {}
-		}
-		return urls;
-	}
-};
-// src/channel/git/gitlab/site.ts
-const GITLAB_DEFAULT_SITE = "https://gitlab.com";
-function gitlabSite(host) {
-	let url;
-	try {
-		url = new URL(host ?? "https://gitlab.com");
-	} catch {
-		throw new ChannelError("invalid_channel_host");
-	}
-	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new ChannelError("invalid_channel_host");
-	return url.origin;
-}
-// src/channel/git/gitlab/hosts.ts
-const STATE = "web_hosts";
-let stored = null;
-let loading;
-const gitlabHosts = defineService({
-	ready() {
-		loading ??= load();
-		return loading;
-	},
-	allowed(site) {
-		const configured = new URL(gitlabSite(site));
-		const aliases = stored?.site === configured.origin ? stored.hosts : [];
-		return [.../* @__PURE__ */ new Set([configured.host, ...aliases])];
-	},
-	async learn(site, webUrl) {
-		const configured = new URL(gitlabSite(site));
-		let host;
-		try {
-			host = new URL(webUrl).host;
-		} catch {
-			return;
-		}
-		const aliases = stored?.site === configured.origin ? stored.hosts : [];
-		if (!host || host === configured.host || aliases.includes(host)) return;
-		const next = {
-			site: configured.origin,
-			hosts: [...aliases, host]
-		};
-		stored = next;
-		await db.sourceState.set("gitlab", STATE, JSON.stringify(next), (/* @__PURE__ */ new Date()).toISOString());
-	}
-});
-async function load() {
-	const row = await db.sourceState.find("gitlab", STATE);
-	if (!row) return;
-	try {
-		const value = JSON.parse(row.value);
-		if (value && typeof value === "object" && !Array.isArray(value) && "site" in value && "hosts" in value && typeof value.site === "string" && Array.isArray(value.hosts)) stored = {
-			site: value.site,
-			hosts: value.hosts.filter((host) => typeof host === "string")
-		};
-	} catch {}
-}
-// src/channel/git/gitlab/resource.ts
-const gitlabResource = defineService({
-	remote(remoteUrl, host) {
-		if (!remoteUrl) return null;
-		const site = gitlabSite(host);
-		const allowed = gitlabHosts.allowed(site);
-		const scp = /^git@([^/:]+):(.+)$/.exec(remoteUrl);
-		if (scp) {
-			if (!allowed.some((entry) => hostnameOf(entry) === scp[1].toLowerCase())) return null;
-			const repository = gitlabResource.path(scp[2].replace(/\.git$/, ""));
-			return repository ? {
-				site,
-				repository
-			} : null;
-		}
-		try {
-			const url = new URL(remoteUrl);
-			if (![
-				"http:",
-				"https:",
-				"ssh:"
-			].includes(url.protocol) || !allowed.includes(url.host) || url.password || url.search || url.hash) return null;
-			if (url.protocol === "ssh:" ? url.username !== "git" : Boolean(url.username)) return null;
-			const repository = gitlabResource.path(url.pathname.replace(/^\//, "").replace(/\/$/, "").replace(/\.git$/, ""));
-			return repository ? {
-				site,
-				repository
-			} : null;
-		} catch {
-			return null;
-		}
-	},
-	path(value) {
-		const segments = value.split("/");
-		return segments.length >= 2 && segments.every((segment) => /^\w[\w.-]*$/.test(segment) && segment !== "." && segment !== "..") ? value : null;
-	},
-	parse(value, site) {
-		const short = /^gitlab:([^:]+):(issue|pull|mr):([1-9]\d*)$/.exec(value);
-		if (short) {
-			const repository = gitlabResource.path(short[1]);
-			const num = Number(short[3]);
-			if (repository && Number.isSafeInteger(num)) return {
-				site,
-				repository,
-				kind: short[2] === "issue" ? "issue" : "pull",
-				number: num
-			};
-			throw new ChannelError("invalid_resource");
-		}
-		let url;
-		try {
-			url = new URL(value.startsWith("gitlab/") ? `${site}/${value.slice(7)}` : value);
-		} catch {
-			throw new ChannelError("invalid_resource");
-		}
-		const match = /^\/(.+?)(?:\/-\/(issues|work_items|merge_requests)|\/(issues|merge_requests))\/([1-9]\d*)\/?$/.exec(url.pathname);
-		const repository = match && gitlabResource.path(match[1]);
-		const num = Number(match?.[4]);
-		if (!["http:", "https:"].includes(url.protocol) || !gitlabHosts.allowed(site).includes(url.host) || url.username || url.password || url.search || url.hash && !/^#note_[1-9]\d*$/.test(url.hash) || !repository || !Number.isSafeInteger(num)) throw new ChannelError("invalid_resource");
-		return {
-			site,
-			repository,
-			kind: (match[2] ?? match[3]) === "merge_requests" ? "pull" : "issue",
-			number: num
-		};
-	},
-	source(target) {
-		return `${target.site}/${target.repository}`;
-	},
-	url(target) {
-		return `${gitlabResource.source(target)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
-	},
-	apiRoot(target) {
-		return `projects/${encodeURIComponent(target.repository)}/${target.kind === "issue" ? "issues" : "merge_requests"}/${target.number}`;
-	},
-	commentsPath(target) {
-		return `${gitlabResource.apiRoot(target)}/notes?sort=asc&order_by=updated_at`;
-	},
-	threadRefId(target) {
-		return `${gitlabResource.source(target)}:${target.kind}:${target.number}`;
-	},
-	validateTopic(row, target) {
-		const remote = gitlabResource.parse(text(row.web_url), target.site);
-		if (number(row.iid) !== target.number || gitlabResource.url(remote) !== gitlabResource.url(target)) throw new ChannelError("source_repository_mismatch");
-	},
-	validateNote(row, target) {
-		identity(row.id);
-		if (row.noteable_iid !== void 0 && number(row.noteable_iid) !== target.number) throw new ChannelError("source_repository_mismatch");
-		if (row.noteable_type !== void 0 && row.noteable_type !== (target.kind === "issue" ? "Issue" : "MergeRequest")) throw new ChannelError("source_repository_mismatch");
-		if (row.web_url !== void 0 && gitlabResource.url(gitlabResource.parse(text(row.web_url), target.site)) !== gitlabResource.url(target)) throw new ChannelError("source_repository_mismatch");
-	},
-	item(row, kind, target) {
-		if (kind === "comment") gitlabResource.validateNote(row, target);
-		return {
-			id: identity(row.id),
-			kind,
-			actor: text(record$2(row.author).username),
-			body: typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
-			url: kind === "comment" ? `${gitlabResource.url(target)}#note_${identity(row.id)}` : text(row.web_url),
-			createdAt: timestamp(row.created_at),
-			updatedAt: timestamp(row.updated_at ?? row.created_at)
-		};
-	}
-});
-function hostnameOf(host) {
-	try {
-		return new URL(`http://${host}`).hostname;
-	} catch {
-		return host;
-	}
-}
-// src/channel/git/gitlab/ci.ts
-const gitlabCi = defineService({
-	async branch(remote, projectId, branch, signal) {
-		await remote.project(projectId);
-		const site = await remote.site();
-		const targets = (await db.repository.listEnabledByProject(projectId)).map((repo) => gitlabResource.remote(repo.remoteUrl, site)).filter((item) => Boolean(item));
-		const seen = /* @__PURE__ */ new Set();
-		for (const target of targets) {
-			if (seen.has(target.repository)) continue;
-			seen.add(target.repository);
-			const path = `projects/${encodeURIComponent(target.repository)}/pipelines?ref=${encodeURIComponent(branch)}&per_page=1`;
-			const latest = array(await remote.request(site, path, signal)).map(record$2)[0];
-			if (!latest) continue;
-			const state = text(latest.status);
-			const head = text(latest.sha);
-			await reportBranchCi({
-				channel: "gitlab",
-				projectId,
-				ref: `${target.repository}:branch:${branch}`,
-				fingerprint: digest({
-					state,
-					head
-				}),
-				head,
-				title: `CI ${branch}`,
-				message: `${branch} CI ${state}`,
-				url: text(latest.web_url),
-				silent: [
-					"success",
-					"skipped",
-					"manual"
-				].includes(state)
-			});
-		}
-	},
-	async activeBranches(remote, site, repository, signal) {
-		const path = `projects/${encodeURIComponent(repository)}/merge_requests?state=opened&per_page=100`;
-		const rows = array(await remote.request(site, path, signal)).map(record$2);
-		return [...new Set(rows.map((row) => text(row.source_branch)).filter(Boolean))];
-	},
-	async defaultBranch(remote, site, repository, signal) {
-		const row = record$2(await remote.request(site, `projects/${encodeURIComponent(repository)}`, signal));
-		return (typeof row.default_branch === "string" ? row.default_branch.trim() : "") || null;
-	}
-});
-const gitlabMergeRequest = defineService({ async observe(remote, projectId, thread, row) {
-	const site = await remote.site();
-	const target = gitlabResource.parse(thread.url, site);
-	if (target.kind !== "pull") return;
-	gitlabResource.validateTopic(row, target);
-	const state = row.state === "merged" ? "merged" : row.state === "closed" ? "closed" : row.state === "opened" ? "open" : null;
-	if (!state) throw new ChannelError("invalid_response");
-	const matchedRepo = (await db.repository.listByProject(projectId)).find((repo) => gitlabResource.remote(repo.remoteUrl, site)?.repository === target.repository);
-	const closedAt = state === "open" ? void 0 : timestamp(row.merged_at ?? row.closed_at ?? row.updated_at);
-	await syncChangeRequestState({
-		projectId,
-		repositoryId: matchedRepo?.id ?? null,
-		thread,
-		title: typeof row.title === "string" ? row.title : null,
-		state,
-		skipClosedTickets: true,
-		closedAt,
-		onClosed: (id, threadRow, outcome, at) => remote.threadClosed(id, threadRow, outcome, at)
+async function synthesizeLegacyGrant(ticket) {
+	const links = await db.ticketThread.listByTicket(ticket.id);
+	const threadIds = links.map((link) => link.threadId);
+	const thread = links.length ? await db.thread.findById(links[0].threadId) : void 0;
+	const trigger = thread ? await db.trigger.findLatestByThread(thread.id) : void 0;
+	if (!trigger) return appendGrant(ticket.id, await prepareGrant({
+		channelId: ticket.channelId,
+		basis: "manual",
+		projectId: ticket.projectId,
+		threadIds,
+		threadId: links[0]?.threadId ?? null,
+		triggerId: null,
+		actorName: null,
+		actorId: null
+	}));
+	const prepared = await prepareGrant({
+		channelId: trigger.channelId,
+		basis: "inferred",
+		projectId: ticket.projectId,
+		threadIds: threadIds.length ? threadIds : [trigger.threadId],
+		triggerId: trigger.id,
+		threadId: trigger.threadId,
+		actorName: trigger.actorName
 	});
-} });
-// src/channel/git/gitlab/runner.ts
-var GitLabError = class extends ChannelError {};
-var FetchGitLabRunner = class {
-	async request(request) {
-		if (request.signal?.aborted) throw new GitLabError("interrupted");
-		const configured = await git$1.connection("gitlab");
-		if (!configured?.enabled) throw new GitLabError("channel_disabled");
-		const site = gitlabSite(configured.host);
-		if (request.site !== site || !/^(?:user$|projects(?:\/|$))/.test(request.path) || request.path.includes("\\") || request.path.includes("#") || /[\r\n]/.test(request.path)) throw new GitLabError("scope_denied");
-		const url = new URL(`${site}/api/v4/${request.path}`);
-		if (url.origin !== site || !url.pathname.startsWith("/api/v4/")) throw new GitLabError("scope_denied");
-		const token = configured.token;
-		if (!token?.trim()) throw new GitLabError("not_logged_in");
-		if (request.signal?.aborted) throw new GitLabError("interrupted");
-		const env = await channelProxyEnvironment(url, process.env);
-		const dispatcher = await createRouteDispatcher({ get: (name) => env[name] === void 0 ? void 0 : { value: env[name] } }, { allowH2: false });
-		try {
-			let response;
-			try {
-				response = await fetch$1(url.href, {
-					dispatcher,
-					method: request.method,
-					headers: {
-						"private-token": token,
-						"accept": "application/json",
-						...request.body ? { "content-type": "application/json" } : {},
-						...request.headers
-					},
-					...request.body ? { body: JSON.stringify(request.body) } : {},
-					redirect: "follow",
-					signal: request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(3e4)]) : AbortSignal.timeout(3e4)
-				});
-			} catch (error) {
-				const cause = error.cause;
-				const detail = [
-					error instanceof Error ? error.message : String(error),
-					cause?.message,
-					cause?.code
-				].filter(Boolean).join(" / ");
-				throw new GitLabError(request.signal?.aborted ? "interrupted" : `transport_unknown: ${detail.slice(0, 200)}`);
-			}
-			if (response.status === 304) {
-				await response.body?.cancel();
-				return metadata(null, response.headers.get("etag"), true);
-			}
-			if (!response.ok) {
-				await response.body?.cancel();
-				const retry = response.headers.get("retry-after");
-				const retryAfter = retry && /^\d+$/.test(retry) ? Number(retry) : retry ? Math.max(0, Math.ceil((Date.parse(retry) - Date.now()) / 1e3)) : void 0;
-				throw new GitLabError(response.status === 401 ? "not_logged_in" : response.status === 429 ? "rate_limited" : response.status === 403 ? "forbidden" : response.status === 404 ? "not_found" : response.status >= 400 && response.status < 500 ? "remote_rejected" : "transport_unknown", Number.isFinite(retryAfter) ? retryAfter : void 0);
-			}
-			let body;
-			try {
-				body = await response.json();
-			} catch {
-				throw new GitLabError("invalid_response");
-			}
-			return request.withEtag ? metadata(body, response.headers.get("etag"), false) : body;
-		} finally {
-			await dispatcher.close();
-		}
-	}
-};
-function metadata(body, etag, notModified) {
-	return {
-		body,
-		etag,
-		pollInterval: null,
-		oauthScopes: null,
-		notModified
-	};
+	const scope = parseAuthorizationScope(prepared.scope);
+	const bots = await db.channelAccount.findByChannel(trigger.channelId);
+	const actor = (trigger.actorName ?? "").toLowerCase();
+	const self = actor !== "" && bots.some((account) => account.role === "bot" && account.name.toLowerCase() === actor);
+	const followers = await db.ticketThread.listFollowers(trigger.threadId);
+	const subscribed = trigger.ref !== "passive_batch" && followers.some((row) => !CLOSED_STATUS$1.includes(row.status));
+	let basis = "inferred";
+	if (self) basis = "self";
+	else if (await actorIsAdmin(trigger, scope)) basis = trigger.mentioned ? "admin_mention" : subscribed ? "subscribed_follow" : "inferred";
+	return appendGrant(ticket.id, {
+		...prepared,
+		basis
+	});
 }
-// src/channel/git/gitlab/provider.ts
-const INITIAL_CURSOR = { since: "1970-01-01T00:00:00.000Z" };
-const CAPABILITIES = /* @__PURE__ */ new Set([
-	"custom_host",
-	"allow_http",
-	"token_auth",
-	"host_aliases",
-	"mr_source_branches"
-]);
-function quoteShell(value) {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
-const gitlabProvider = {
-	id: "gitlab",
-	category: "git",
-	name: "GitLab",
-	defaultHost: GITLAB_DEFAULT_SITE,
-	capabilities: CAPABILITIES,
-	authMethods: ["token"],
-	uiCapabilities: {
-		customHost: true,
-		allowHttp: true,
-		deviceAuth: false,
-		tokenAuth: true,
-		pollInterval: false
-	},
-	credentialRef: "SUPERMESH_GITLAB_TOKEN",
-	legacyCredentialRef: "NEXUS_GITLAB_TOKEN",
-	cliName: "glab",
-	cliConfigFile: "config.yml",
-	cliEnv: {
-		configEnv: "GLAB_CONFIG_DIR",
-		hostEnv: "GITLAB_HOST",
-		keyringEnv: { GLAB_USE_KEYRING: "false" }
-	},
-	authDevicePaths: ["/oauth/device", "/-/oauth/device"],
-	authAllowedPaths: [
-		"/oauth/device",
-		"/-/oauth/device",
-		"/oauth/device/code",
-		"/oauth/token"
-	],
-	detailErrors: true,
-	skipReasons: ["project_unavailable"],
-	changeRequestLabel: "MR",
-	changeRequestSymbol: "!",
-	requiresAvailableProject: true,
-	conditionalFirstPageOnly: true,
-	supportsUpdatedAfter: (path) => /(?:^|\/)projects\/[^/]+\/(?:issues|merge_requests)(?:\?|$)/.test(path),
-	normalizeSite(host) {
-		let url;
-		try {
-			url = new URL(host ?? "https://gitlab.com");
-		} catch {
-			throw new TypeError("invalid_channel_host");
-		}
-		if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new TypeError("invalid_channel_host");
-		return url.origin;
-	},
-	noreplyEmail(login, _providerId = "", host) {
-		const name = login.trim();
-		if (!name) return "";
-		try {
-			return `${name}@users.noreply.${new URL(host ?? "https://gitlab.com").host}`;
-		} catch {
-			return "";
-		}
-	},
-	verificationRequest(site, token) {
+const authorization = defineService({
+	prepareGrant,
+	async recheck(ticketId, options = {}) {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) throw new Error("工单不存在");
+		let grant = await db.ticketAuthorization.latestGrant(ticketId);
+		if (!grant) grant = await synthesizeLegacyGrant(ticket);
+		const scope = await resolvedScope(grant);
+		const digest = await policyDigest(grant.channelId, scope);
+		const latest = await db.ticketAuthorization.latest(ticketId);
+		if (options.dedupe && latest && latest.id !== grant.id && latest.recheckResult && latest.createdAt >= grant.createdAt && latest.policyDigest === digest) return {
+			allowed: latest.recheckResult === "allowed",
+			reason: latest.recheckResult === "denied" ? latest.recheckReason : null,
+			ticketId,
+			grant,
+			recheck: latest,
+			recorded: false
+		};
+		const verdict = await evaluateGrant(grant, ticket, scope);
+		const recheck = await appendRecheck(grant, verdict, digest);
 		return {
-			endpoint: new URL("/api/v4/user", site),
-			headers: {
-				"private-token": token,
-				"accept": "application/json"
-			}
+			allowed: verdict.allowed,
+			reason: verdict.allowed ? null : verdict.reason,
+			ticketId,
+			grant,
+			recheck,
+			recorded: true
 		};
 	},
-	parseIdentity(account) {
-		return {
-			providerId: identity(account.id),
-			login: text(account.username ?? account.name),
-			avatar: null
-		};
-	},
-	verifyAccountActive: (account) => account.state === void 0 || account.state === "active",
-	hostsConfig(site, token, login) {
-		const url = new URL(site);
-		return JSON.stringify({
-			git_protocol: "https",
-			hosts: token ? { [url.host]: {
-				token,
-				user: login,
-				api_protocol: url.protocol.slice(0, -1),
-				git_protocol: "https"
-			} } : {}
-		});
-	},
-	gitCredentialHelper(site, cliPath = "glab") {
-		const host = new URL(site).host;
-		return `!f() { if test "$1" = get; then token=$( ${cliPath} config get token --host ${quoteShell(host)} ) || exit; test -n "$token" || exit; printf 'username=oauth2\\npassword=%s\\n' "$token"; fi; }; f`;
-	},
-	gitInsteadOf(site) {
-		const host = new URL(site).host;
-		return [[`${site}/`, `git@${host}:`], [`${site}/`, `ssh://git@${host}/`]];
-	},
-	createRunner: () => new FetchGitLabRunner(),
-	async site() {
-		await gitlabHosts.ready();
-		return gitlabSite((await db.channel.findById("gitlab"))?.host ?? null);
-	},
-	remote: (url, site) => gitlabResource.remote(url, site),
-	parse: (value, site) => gitlabResource.parse(value, site),
-	source: (target) => gitlabResource.source(target),
-	url: (target) => gitlabResource.url(target),
-	apiRoot: (target) => gitlabResource.apiRoot(target),
-	commentsPath: (target) => gitlabResource.commentsPath(target),
-	threadRefId: (target) => gitlabResource.threadRefId(target),
-	validateTopic: (row, target) => gitlabResource.validateTopic(row, target),
-	validateNote: (row, target) => gitlabResource.validateNote(row, target),
-	item: (row, kind, target) => gitlabResource.item(row, kind, target),
-	fetchRepository: async (remote, site, repository, signal) => record$2(await remote.request(site, `projects/${encodeURIComponent(repository)}`, signal)),
-	async verifyRepository(_remote, site, target, repoRow) {
-		const webUrl = text(repoRow.web_url);
-		await gitlabHosts.learn(site, webUrl);
-		if (text(repoRow.path_with_namespace) !== target.repository || gitlabResource.source(gitlabResource.remote(webUrl, site) ?? {
-			site: "",
-			repository: ""
-		}) !== gitlabResource.source(target)) throw new ChannelError("repository_mismatch");
-		return {
-			canonical: target.repository,
-			repositoryId: identity(repoRow.id),
-			defaultBranch: null
-		};
-	},
-	learnWebHost: (site, webUrl) => gitlabHosts.learn(site, webUrl),
-	actor: (row) => text(record$2(row.author).username),
-	authorId(row) {
-		const author = record$2(row.author);
-		return author.id != null ? identity(author.id) : null;
-	},
-	human(row, bots) {
-		const author = record$2(row.author);
-		const login = text(author.username);
-		return author.bot !== true && row.system !== true && !bots.some((bot) => bot.name.toLowerCase() === login.toLowerCase());
-	},
-	async admin(row) {
-		const author = record$2(row.author);
-		const login = text(author.username);
-		const accounts = await db.channelAccount.findByChannel("gitlab");
-		if (author.bot === true || row.system === true || accounts.some((account) => account.role === "bot" && account.name.toLowerCase() === login.toLowerCase())) return false;
-		return administrator.isAdministrator("gitlab", login);
-	},
-	body: (row) => typeof row.body === "string" ? row.body : typeof row.description === "string" ? row.description : typeof row.state === "string" ? row.state : "",
-	deliveryBody: (row) => typeof row.body === "string" ? row.body : "",
-	commentUrl(row, target) {
-		gitlabResource.validateNote(row, target);
-		return `${gitlabResource.url(target)}#note_${identity(row.id)}`;
-	},
-	topicUrl: (row) => text(row.web_url),
-	topicNumber: (row) => number(row.iid),
-	ingestUrl: (row, sourceKind, thread) => sourceKind === "note" ? `${thread.url}#note_${identity(row.id)}` : text(row.web_url),
-	ref: (row) => typeof row.source_branch === "string" ? row.source_branch : null,
-	at: (row, kind) => kind === "close" ? timestamp(row.closed_at ?? row.updated_at ?? row.created_at) : timestamp(row.created_at),
-	createdAt: (row) => timestamp(row.created_at),
-	mentioned: gitlabMentioned,
-	mentionedOthers: (body, bots) => gitlabMentionTargets(body, bots).mentionedOthers,
-	initialCursor: () => INITIAL_CURSOR,
-	advanceCursor: (_cursor, _rows, startedAt) => ({ since: cursorAt(startedAt) }),
-	async collectProject(remote, context, ports, signal) {
-		const site = await remote.site();
-		const scope = context.scope;
-		const { repos } = await remote.repositories(context.projectId);
-		const target = repos.map((repo) => gitlabResource.remote(repo.remoteUrl, site)).find((item) => Boolean(item && gitlabResource.source(item) === scope));
-		if (!target) throw new ChannelError("unknown_repository");
-		const repository = target.repository;
-		const owner = await remote.bindingProject(site, repository);
-		if (owner) await bindThreads({
-			channel: "gitlab",
-			refPrefix: `${gitlabResource.source(target)}:`,
-			projectId: owner
-		});
-		for (const kind of ["issue", "pull"]) await context.attempt(kind, () => remote.stream({
-			site,
-			scope,
-			name: kind,
-			path: `projects/${encodeURIComponent(repository)}/${kind === "issue" ? "issues" : "merge_requests"}?state=all&scope=all&order_by=updated_at&sort=asc`,
-			baseline: context.baseline,
-			accept: async (row) => {
-				const resourceTarget = {
-					site,
-					repository,
-					kind,
-					number: number(row.iid)
-				};
-				gitlabResource.validateTopic(row, resourceTarget);
-				const thread = await remote.ensureThread(resourceTarget, row, owner);
-				await courier.ingest(ports.ingestor, thread, row, row.state === "closed" || row.state === "merged" ? "close" : "open", context.baseline, kind);
-				if (kind === "pull") await gitlabMergeRequest.observe(remote, context.projectId, thread, row);
-			},
-			signal
-		}));
-		for (const thread of await db.thread.listByChannel("gitlab")) {
-			const url = thread.url;
-			if (!url || !["issue", "pull"].includes(thread.kind)) continue;
-			const ticketIds = await db.ticketThread.listTicketIds(thread.id);
-			if (!await courier.polled(ticketIds, thread.updatedAt)) continue;
-			await context.attempt(thread.refId, async () => {
-				const threadTarget = gitlabResource.parse(url, site);
-				if (threadTarget.repository !== repository) return;
-				if (threadTarget.kind === "pull" && ticketIds.length) {
-					const current = record$2(await remote.request(site, gitlabResource.apiRoot(threadTarget), signal));
-					await gitlabMergeRequest.observe(remote, context.projectId, thread, current);
-				}
-				await remote.stream({
-					site,
-					scope,
-					name: `notes:${threadTarget.kind}:${threadTarget.number}`,
-					path: `${gitlabResource.apiRoot(threadTarget)}/notes?sort=asc&order_by=updated_at`,
-					baseline: context.baseline,
-					accept: async (row) => {
-						gitlabResource.validateNote(row, threadTarget);
-						await courier.answers(ports.answerer, thread, row, context.environment, "note");
-						await courier.ingest(ports.ingestor, thread, row, "comment", context.baseline, "note");
-					},
-					signal
-				});
-			});
-		}
-		const defaultBranch = await gitlabCi.defaultBranch(remote, site, repository, signal);
-		const activeBranches = await gitlabCi.activeBranches(remote, site, repository, signal);
-		await collectBranchesCi(context, remote, defaultBranch ? [defaultBranch, ...activeBranches] : activeBranches, signal);
-	},
-	collectBranchCi: (remote, projectId, branch, signal) => gitlabCi.branch(remote, projectId, branch, signal),
-	async closeIssue(remote, target, signal) {
-		await remote.request(target.site, gitlabResource.apiRoot(target), signal, "PUT", { state_event: "close" });
-	},
-	async openChangeRequestsByHead(remote, remoteUrl, branch, signal) {
-		const site = await remote.site();
-		const target = gitlabResource.remote(remoteUrl, site);
-		if (!target) return [];
-		const scope = gitlabResource.source(target);
-		const { rows } = await remote.pages(site, `projects/${encodeURIComponent(target.repository)}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}`, signal);
-		const urls = [];
-		for (const row of rows) {
-			if (row.state !== "opened" || row.source_branch !== branch || typeof row.web_url !== "string") continue;
-			try {
-				const parsed = gitlabResource.parse(row.web_url, site);
-				if (parsed.kind === "pull" && gitlabResource.source(parsed) === scope && !urls.includes(row.web_url)) urls.push(row.web_url);
-			} catch {}
-		}
-		return urls;
-	}
-};
-// src/channel/git/index.ts
-registerGitProvider(githubProvider);
-registerGitProvider(gitlabProvider);
-const github = createGitChannel(githubProvider);
-const gitlab = createGitChannel(gitlabProvider);
-// src/service/courier.ts
-/** 没有活票的话题，最后一次活动超过这个时长就不再轮询（官方 POLL_HORIZON_MS）。 */
-const POLL_HORIZON_MS = 12096e5;
-const orchestratorDeliveryKey = "main";
-/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS = ["done"];
-/** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
-const publishing = /* @__PURE__ */ new Map();
-const courier = defineService({
-	async state(channel, scope, name) {
-		const row = await db.sourceState.find(channel, `${scope}:${name}`);
-		return row ? JSON.parse(row.value) : void 0;
-	},
-	async record(channel, scope, name, value) {
-		await db.sourceState.set(channel, `${scope}:${name}`, JSON.stringify(value), now());
-	},
-	async pages(fetchPage) {
-		const rows = [];
-		let etag = null;
-		for (let page = 1;; page++) {
-			const value = await fetchPage(page);
-			if (page === 1) {
-				if (value.notModified) return {
-					rows: [],
-					notModified: true,
-					etag: value.etag ?? null
-				};
-				etag = value.etag ?? null;
-			}
-			rows.push(...value.rows);
-			if (value.rows.length < 100) return {
-				rows,
-				notModified: false,
-				etag
-			};
-		}
-	},
-	page(items, offset, limit) {
-		if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ChannelError("invalid_pagination");
-		return {
-			items: items.slice(offset, offset + limit),
-			next_offset: offset + limit < items.length ? offset + limit : null
-		};
-	},
-	async stream(input) {
-		const cursor = await courier.state(input.channel, input.scope, `cursor:${input.name}`) ?? input.initial;
-		const startedAt = now();
-		const value = await input.read(cursor);
-		if (value.notModified) return;
-		const revisions = [];
-		let firstError;
-		for (const row of value.rows) {
-			input.signal?.throwIfAborted();
-			try {
-				await input.accept(row);
-			} catch (error) {
-				if (input.signal?.aborted) throw error;
-				firstError ??= error;
-			}
-			revisions.push(digest(row));
-		}
-		if (firstError) throw firstError;
-		const signature = digest(revisions.sort());
-		const next = {
-			...input.advance(cursor, value.rows, startedAt),
-			signature,
-			through: startedAt
-		};
-		if (value.etag !== void 0) next.etag = value.etag;
-		await courier.record(input.channel, input.scope, `cursor:${input.name}`, next);
-	},
-	/**
-	* 触发邮件的收件人：有票跟着就投给票所在项目；没有票时按话题分诊结论投给主编排或项目。
-	* 无论投给谁，都把话题已匹配的项目一起带上 —— 主编排据此知道该翻哪个项目的上下文，不必拿仓库名猜。
-	*/
-	route(thread, ticket) {
-		if (ticket) {
-			const owner = ticket.mainAgentId ?? thread.mainAgentId;
-			return {
-				...ticketTarget(ticket),
-				...owner ? { mainAgentId: owner } : {}
-			};
-		}
-		const claimed = thread.triage === "claimed" ? thread.projectId : null;
-		return {
-			key: claimed ?? orchestratorDeliveryKey,
-			type: claimed ? "manager" : "orchestrator",
-			...thread.mainAgentId ? { mainAgentId: thread.mainAgentId } : {},
-			projectId: thread.projectId,
-			ticketId: null
-		};
-	},
-	/**
-	* 一条触发在订阅里该投给谁。
-	*
-	* 人叫停的票保留订阅，但那条线已经停了：既不投递，也不借订阅把票拉回来。
-	* 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
-	* 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
-	*
-	* 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
-	* 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
-	*/
-	recipients(input) {
-		const revive = [];
-		const follow = [];
-		const followers = input.tickets.filter((ticket) => ticket.status !== "cancelled");
-		const current = followers.at(-1);
-		const working = followers.some((ticket) => !FINISHED_TICKET_STATUS.includes(ticket.status));
-		for (const ticket of followers) {
-			const target = courier.route(input.thread, ticket);
-			if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-				if (!working && input.fresh && input.mentioned && ticket.id === current?.id) revive.push({
-					ticket,
-					target
-				});
-				continue;
-			}
-			follow.push({
-				ticket,
-				target
-			});
-		}
-		if (followers.length) return {
-			revive,
-			follow,
-			fallback: null
-		};
-		const ignored = input.thread.triage === "ignored" && !input.mentioned;
-		return {
-			revive,
-			follow,
-			fallback: input.fresh && input.human && !ignored ? {
-				key: orchestratorDeliveryKey,
-				type: "orchestrator",
-				...input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {},
-				projectId: input.thread.projectId,
-				ticketId: null
-			} : null
-		};
-	},
-	async ingest(port, thread, row, kind, baseline, sourceKind) {
-		const bots = await port.bots();
-		const actorName = port.actor(row);
-		const self = actorName !== "" && bots.some((bot) => bot.name.toLowerCase() === actorName.toLowerCase());
-		const human = port.human(row, bots);
-		const body = port.body(row);
-		const mentioned = port.mentioned(body, bots);
-		const mentionedOthers = port.mentionedOthers(body, bots);
-		const at = port.at(row, kind);
-		const id = `${thread.id}:${sourceKind}:${identity(row.id)}`;
-		const previous = await db.trigger.findById(id);
-		const fresh = !previous || previous.mentioned === 0 && mentioned;
-		await db.trigger.ingest({
-			id,
-			channelId: port.channel,
-			threadId: thread.id,
-			kind,
+	async confirm(ticketId, actorName = "owner") {
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket) throw new Error("工单不存在");
+		if (CLOSED_STATUS$1.includes(ticket.status)) throw new Error("工单已结束");
+		const links = await db.ticketThread.listByTicket(ticketId);
+		const grant = await appendGrant(ticketId, await prepareGrant({
+			channelId: ticket.channelId,
+			basis: "manual",
+			projectId: ticket.projectId,
+			threadIds: links.map((link) => link.threadId),
+			threadId: links[0]?.threadId ?? null,
+			triggerId: null,
 			actorName,
-			human: Number(human),
-			mentioned: Number(mentioned),
-			text: body,
-			url: port.url(row, sourceKind, thread),
-			at,
-			ref: port.ref(row)
+			actorId: "owner"
+		}));
+		const scope = await resolvedScope(grant);
+		return {
+			grant,
+			recheck: await appendRecheck(grant, { allowed: true }, await policyDigest(grant.channelId, scope))
+		};
+	},
+	async list(ticketId) {
+		return db.ticketAuthorization.listByTicket(ticketId);
+	},
+	async notifyDenied(ticketId, decision) {
+		if (decision.allowed) return;
+		const ticket = await db.ticket.findById(ticketId);
+		if (!ticket || CLOSED_STATUS$1.includes(ticket.status)) return;
+		await db.inbox.enqueue({
+			id: `supermesh:authorization-denied:${decision.recheck.id}`,
+			type: "manager",
+			projectId: ticket.projectId,
+			origin: "system",
+			kind: "notice",
+			ticketId: ticket.id,
+			title: "授权复核未通过",
+			message: authorizationDenialMessage(ticket.id, decision.reason)
+		}).catch(() => void 0);
+	}
+});
+// src/service/ticket-revival.ts
+function escapeRegExp(value) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+/** 评论正文里点名了哪些票：按完整票号匹配，避免 T-1 误命中 T-10 或更长的词。 */
+function referencedTicketIds(text, tickets) {
+	const matched = [];
+	for (const ticket of tickets) {
+		if (!ticket.id || matched.includes(ticket.id)) continue;
+		if (new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(ticket.id)}(?![A-Za-z0-9_-])`, "i").test(text)) matched.push(ticket.id);
+	}
+	return matched;
+}
+/**
+* 话题订阅票的投递计划：活票照旧跟进；已结束票只在人的新消息里恢复。
+* 同一话题只有一张结束票时直接恢复；多张结束票必须由票号或引用消息明确指向一张，
+* 指不清就交给主编排分诊，不能默认总拉起最后一张，也不能静默丢掉人的后续。
+*/
+function planSubscriptionRecipients(input) {
+	const followers = input.tickets.filter((ticket) => ticket.status !== "cancelled");
+	const live = followers.filter((ticket) => ticket.status !== "done");
+	const done = followers.filter((ticket) => ticket.status === "done");
+	if (!input.human || !input.fresh) return {
+		revive: [],
+		follow: live,
+		triage: false
+	};
+	const pointed = new Set(input.pointedTicketIds ?? []);
+	for (const id of referencedTicketIds(input.body ?? "", input.tickets)) pointed.add(id);
+	const directed = input.tickets.filter((ticket) => pointed.has(ticket.id));
+	const explicit = directed.filter((ticket) => ticket.status === "done");
+	const directedCancelled = directed.some((ticket) => ticket.status === "cancelled");
+	if (!live.length) {
+		if (directedCancelled) return {
+			revive: [],
+			follow: [],
+			triage: done.length > 0
+		};
+		if (explicit.length === 1) return {
+			revive: explicit,
+			follow: [],
+			triage: false
+		};
+		if (explicit.length > 1) return {
+			revive: [],
+			follow: [],
+			triage: true
+		};
+		if (done.length === 1 && explicit.length === 0) return {
+			revive: done,
+			follow: [],
+			triage: false
+		};
+		return {
+			revive: [],
+			follow: [],
+			triage: done.length > 0
+		};
+	}
+	if (!directedCancelled && explicit.length === 1) return {
+		revive: explicit,
+		follow: live,
+		triage: false
+	};
+	return {
+		revive: [],
+		follow: live,
+		triage: false
+	};
+}
+/** 聊天里引用/回复到某张票的结果卡片或提问消息时，这条回复就明确指向那张票。 */
+async function quotedTicketIds(channelId, triggerId) {
+	const row = await db.sourceState.find(channelId, `trigger_meta:${triggerId}`);
+	if (!row) return [];
+	let meta;
+	try {
+		meta = JSON.parse(row.value);
+	} catch {
+		return [];
+	}
+	if (!meta || typeof meta !== "object" || Array.isArray(meta)) return [];
+	const record = meta;
+	const remoteIds = [record.replyToMessageId, record.parentId].filter((value) => typeof value === "string" && value.trim() !== "");
+	const ticketIds = /* @__PURE__ */ new Set();
+	for (const remoteId of remoteIds) {
+		const quoted = await db.inbox.findByExternalMessageId(remoteId);
+		if (quoted?.ticketId) ticketIds.add(quoted.ticketId);
+	}
+	return [...ticketIds];
+}
+async function reviveTicketFromFollowup(input) {
+	const decision = await authorization.recheck(input.ticket.id);
+	if (!decision.allowed) {
+		await authorization.notifyDenied(input.ticket.id, decision);
+		return false;
+	}
+	if (!await db.ticket.revive(input.ticket.id, input.at)) return false;
+	if (input.human !== false) await ticketMedia.ingestFromText(input.ticket.id, input.body, {
+		sourceTriggerId: input.triggerId,
+		createdAt: input.at
+	}).catch(() => void 0);
+	const previous = (await db.worker.listByTicket(input.ticket.id)).sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)).at(-1);
+	await db.worker.queue(input.ticket.id, input.ticket.projectId, previous ? previous.directCheckout === 1 : void 0, true, "human");
+	return true;
+}
+// src/utils/disposition.ts
+const ADMISSION_REASONS = {
+	self_actor: "我方账号发出的消息不作为外部触发",
+	bot_actor: "机器人消息只作上下文，不唤醒代理",
+	bot_message: "机器人消息只作上下文，不唤醒代理",
+	historical: "早于采集基线的历史消息，已跳过",
+	not_administrator: "发送者不在管理员名单中；请由管理员发起，或将其加入管理员名单",
+	ignored_thread: "话题已忽略且未重新 @ 提及；如需处理，请重新 @ 提及",
+	not_mentioned: "未 @ 提及，只记录为时间线；如需处理，请 @ 提及机器人",
+	addressed_elsewhere: "消息只 @ 了其他人、未 @ 机器人，发给其他成员处理",
+	user_denied: "发送者已被加入黑名单；请调整渠道黑名单后再试",
+	user_not_allowed: "发送者不在允许名单中；请由管理员将其加入渠道允许名单",
+	group_not_listened: "群聊未开启监听；请在渠道设置中监听该群",
+	passive_disabled: "未 @ 提及且未开启群聊旁听；请 @ 提及机器人或开启旁听",
+	group_unsupported: "该渠道不支持群聊",
+	direct_disabled: "该会话的私聊触发已关闭；请在渠道设置中开启",
+	direct_not_mentioned: "私聊未提及机器人",
+	empty_message: "消息没有可处理的正文",
+	self_message: "机器人自己的消息不触发",
+	wrong_thread: "消息不属于当前机器人或会话",
+	unmatched_answer: "未匹配到待回答的问题",
+	already_answered: "问题已回答，不再重复处理",
+	channel_disabled: "渠道未开启监听",
+	duplicate_event: "重复事件，不重复处理",
+	duplicate_message: "重复消息，不重复处理",
+	observer_ignored: "群聊旁听判定为无需处理",
+	observer_error: "群聊旁听评估失败，消息已暂存",
+	hourly_budget_exceeded: "群聊旁听达到每小时预算，消息已暂存",
+	rejected: "未通过来源准入"
+};
+function admissionReason(code) {
+	return ADMISSION_REASONS[code] ?? "未通过来源准入";
+}
+function conciseReason(value, fallback, maxLength = 160) {
+	return Array.from(value, (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char).join("").replace(/\s+/g, " ").replace(/([?&](?:access_token|token|secret|password|key)=)[^&\s]+/gi, "$1***").trim().slice(0, maxLength) || fallback;
+}
+// src/service/trigger-routing.ts
+const CLOSED_STATUS = ["done", "cancelled"];
+function isLiveTicket(ticket) {
+	return !CLOSED_STATUS.includes(ticket.status);
+}
+function ticketTarget(ticket) {
+	return {
+		key: `${ticket.projectId}:ticket:${ticket.id}`,
+		type: "manager",
+		projectId: ticket.projectId,
+		ticketId: ticket.id
+	};
+}
+function models(trx) {
+	return {
+		inbox: new Inbox(trx),
+		thread: new Thread(trx),
+		ticket: new Ticket(trx),
+		trigger: new Trigger(trx),
+		route: new TriggerRoute(trx),
+		disposition: new TriggerDisposition(trx),
+		links: new TicketThread(trx)
+	};
+}
+function transact(work) {
+	return db.transaction().execute((trx) => work(models(trx)));
+}
+function readModels() {
+	return models(db);
+}
+async function ownersWithin(m, trigger) {
+	if (!trigger.human) return [];
+	return (await m.route.owners(trigger.id)).map((owner) => owner.ticketId);
+}
+async function deliverWithin(m, triggerId, entries, evaluationReason, at) {
+	const pending = [];
+	for (const entry of entries) {
+		const inboxId = entry.inboxId ?? `${triggerId}:inbox:${entry.target.key}`;
+		if (await m.inbox.findById(inboxId)) continue;
+		pending.push({
+			entry,
+			inboxId
 		});
-		const links = await db.ticketThread.listByThread(thread.id);
-		const subscriptions = links.filter((link) => link.relation !== "context").map((link) => link.ticketId);
-		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
-		const historical = port.createdAt(row) < baseline;
-		const { inferred } = await setting.load();
-		const admin = await administrator.isAdministrator(port.channel, actorName);
-		const admission = {
-			self,
-			human,
-			historical,
-			subscribed: subscriptions.length > 0,
-			admin,
-			mentioned,
-			mentionedOthers,
-			kind,
-			issue: thread.kind === "issue",
-			ignored: thread.triage === "ignored",
-			inferred
-		};
-		const strength = channelTriggerStrength(admission);
-		if (!strength) {
-			const rejection = channelTriggerRejection(admission) ?? "rejected";
-			await triggerRouting.recordRejected(id, rejection, now());
-			if (mentioned && rejection === "not_administrator") console.warn(`[${port.channel}:ingest] ${thread.url ?? thread.id} ${actorName} -> not_administrator`);
-			return;
-		}
-		const passedReason = admission.self ? "自己新建的 Issue，回到主编排处理" : admission.subscribed ? admission.human && admission.admin ? admission.mentioned ? "已订阅话题上的管理员 @ 提及跟进" : "已订阅话题上的管理员跟进" : admission.mentioned ? "已订阅话题上的 @ 提及跟进" : "已订阅话题上的消息跟进" : mentioned && admin ? "管理员 @ 提及，进入评估" : "管理员新建话题，按自动分诊规则进入评估";
-		await triggerRouting.recordAdmitted(id, passedReason, now());
-		let resolvedMainAgentId = thread.mainAgentId ?? null;
-		if (!resolvedMainAgentId && isGitChannelId(port.channel)) {
-			const boundProject = thread.projectId ? await db.project.findById(thread.projectId) : void 0;
-			const boundRepos = thread.projectId ? await db.repository.listByProject(thread.projectId) : [];
-			resolvedMainAgentId = (await mainAgent.classifyGitTrigger({
-				projectId: thread.projectId,
-				projectName: boundProject?.name ?? null,
-				repository: repositoryOf(thread.url ?? boundRepos.find((repo) => repo.remoteUrl)?.remoteUrl ?? null),
-				threadTitle: thread.title,
-				body
-			})).mainAgentId;
-			await db.thread.bindMainAgent(thread.id, resolvedMainAgentId);
-			thread = {
-				...thread,
-				mainAgentId: resolvedMainAgentId
+	}
+	if (!pending.length) return { created: 0 };
+	await m.disposition.appendIfLatestDiffers({
+		triggerId,
+		stage: "evaluation",
+		outcome: "entered",
+		reason: evaluationReason,
+		at
+	});
+	for (const { entry, inboxId } of pending) {
+		await m.inbox.enqueue({
+			id: inboxId,
+			type: entry.target.type,
+			origin: entry.origin,
+			kind: entry.kind,
+			mainAgentId: entry.target.mainAgentId ?? null,
+			message: entry.message,
+			title: entry.title ?? null,
+			projectId: entry.target.projectId,
+			ticketId: entry.target.ticketId,
+			triggerId,
+			threadId: entry.threadId ?? null
+		});
+		await m.disposition.append({
+			triggerId,
+			stage: "delivery",
+			outcome: "queued",
+			reason: entry.reason,
+			at,
+			ticketId: entry.target.ticketId
+		});
+	}
+	return { created: pending.length };
+}
+async function queueReassessmentWithin(m, trigger, at) {
+	const state = await m.route.find(trigger.id);
+	if (!state || state.requeued) return false;
+	const thread = await m.thread.findById(trigger.threadId);
+	const reasons = state.handbacks.map((item) => `${item.ticketId}：${item.reason}`).join("\n");
+	await m.inbox.enqueue({
+		id: `${trigger.id}:inbox:main:reassess`,
+		type: "orchestrator",
+		origin: "channel",
+		kind: "trigger",
+		message: `相关工单都已交回这条消息，请重新评估归属：\n${reasons}\n\n原消息：\n${trigger.text}`,
+		title: thread?.title ?? null,
+		projectId: thread?.projectId ?? null,
+		ticketId: null,
+		triggerId: trigger.id,
+		threadId: trigger.threadId
+	});
+	await m.route.markRequeued(trigger.id, at);
+	return true;
+}
+function evaluationLabel(targets) {
+	const labels = targets.map((target) => {
+		if (target.type === "orchestrator") return "主编排";
+		if (target.ticketId) return `工单 ${target.ticketId}`;
+		return "项目编排";
+	});
+	return `进入评估：${[...new Set(labels)].join("、")}`;
+}
+const triggerRouting = defineService({
+	ticketTarget,
+	isLiveTicket,
+	async state(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? {
+			trigger,
+			state: await db.triggerRoute.find(trigger.id)
+		} : void 0;
+	},
+	async recordAdmission(triggerId, outcome, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		if (!await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "admission",
+			outcome,
+			reason,
+			at
+		})) return false;
+		if (outcome !== "admitted") await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason: "未通过来源准入，未进入评估",
+			at
+		});
+		return true;
+	},
+	async recordAdmitted(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, "admitted", reason, at);
+	},
+	async recordRejected(triggerId, code, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		return triggerRouting.recordAdmission(triggerId, code, admissionReason(code), at);
+	},
+	async recordEvaluationSkipped(triggerId, reason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		await db.triggerDisposition.appendIfLatestDiffers({
+			triggerId,
+			stage: "evaluation",
+			outcome: "skipped",
+			reason,
+			at
+		});
+	},
+	async recordTicket(triggerId, ticketId, at = (/* @__PURE__ */ new Date()).toISOString(), note) {
+		const detail = note ? conciseReason(note, "", 120) : "";
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "ticket",
+			outcome: "created",
+			reason: detail ? `已创建工单 ${ticketId}：${detail}` : `已创建工单 ${ticketId}`,
+			at,
+			ticketId
+		});
+	},
+	async recordApprovalDenied(triggerId, code, actorName, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const actor = actorName?.trim();
+		await db.triggerDisposition.append({
+			triggerId,
+			stage: "approval",
+			outcome: code,
+			reason: actor ? `${actor} 不是管理员，不能审批建单；请由管理员确认` : `${admissionReason(code)}；审批未通过`,
+			at
+		});
+	},
+	async recordFanout(triggerId, entries) {
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger) return void 0;
+		const normalized = entries.map((entry) => typeof entry === "string" ? {
+			ticketId: entry,
+			role: "follow"
+		} : entry);
+		return db.triggerRoute.ensureFanout(trigger.id, normalized, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async deliver(triggerId, entries, evaluationReason, at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const targets = entries.map((entry) => entry.target);
+		return transact((m) => deliverWithin(m, triggerId, entries, evaluationReason ?? evaluationLabel(targets), at));
+	},
+	async isContextOnly(triggerId, ticketId) {
+		return await db.triggerRoute.relationOf(triggerId, ticketId) === "context";
+	},
+	async deliverToTicket(triggerId, thread, ticket, title, message, relation) {
+		const context = relation === "context";
+		await triggerRouting.deliver(triggerId, [{
+			target: ticketTarget(ticket),
+			origin: "channel",
+			kind: context ? "notice" : "trigger",
+			title: context ? `仅上下文 · ${title}` : title,
+			message,
+			threadId: thread.id,
+			reason: context ? `仅上下文投递：${ticket.id}` : `发给工单 ${ticket.id} 的项目编排`
+		}], context ? `仅上下文投递：工单 ${ticket.id}` : evaluationLabel([ticketTarget(ticket)]));
+	},
+	async owners(triggerId) {
+		const trigger = await db.trigger.findById(triggerId);
+		return trigger ? ownersWithin(readModels(), trigger) : [];
+	},
+	async traces(triggerIds) {
+		const ids = triggerIds ?? (await db.trigger.listRecent(1e3)).map((row) => row.id);
+		if (!ids.length) return [];
+		const [routes, dispositions] = await Promise.all([db.triggerRoute.listStates(ids), db.triggerDisposition.listByTriggers(ids)]);
+		const dispositionsByTrigger = /* @__PURE__ */ new Map();
+		for (const row of dispositions) {
+			const entry = {
+				id: row.id,
+				triggerId: row.triggerId,
+				stage: row.stage,
+				outcome: row.outcome,
+				reason: row.reason,
+				at: row.at,
+				ticketId: row.ticketId
 			};
+			const list = dispositionsByTrigger.get(row.triggerId);
+			if (list) list.push(entry);
+			else dispositionsByTrigger.set(row.triggerId, [entry]);
 		}
-		const deliveries = /* @__PURE__ */ new Map();
-		const offer = (target, reason, extra) => {
-			if (!deliveries.has(target.key)) deliveries.set(target.key, {
-				target: {
-					...target,
-					...target.mainAgentId ?? resolvedMainAgentId ? { mainAgentId: target.mainAgentId ?? resolvedMainAgentId } : {}
-				},
-				origin: "channel",
-				kind: extra?.kind ?? "trigger",
-				message: body,
-				title: extra?.title ?? thread.title,
-				threadId: thread.id,
-				reason
+		const traces = [];
+		for (const triggerId of ids) {
+			const route = routes.get(triggerId);
+			const rows = dispositionsByTrigger.get(triggerId) ?? [];
+			if (!route && !rows.length) continue;
+			traces.push({
+				triggerId,
+				requeued: route?.requeued ?? false,
+				requeuedAt: route?.requeuedAt ?? null,
+				fanout: route?.fanouts ?? [],
+				handbacks: route?.handbacks ?? [],
+				dispositions: rows
 			});
-		};
-		const pendingClaims = [];
-		const contextTickets = [];
-		for (const link of links) {
-			if (link.relation !== "context") continue;
-			const ticket = await db.ticket.findById(link.ticketId);
-			if (ticket && triggerRouting.isLiveTicket(ticket)) contextTickets.push(ticket);
 		}
-		const offerContext = () => {
-			for (const ticket of contextTickets) offer(ticketTarget(ticket), `仅上下文投递：${ticket.id}`, {
-				kind: "notice",
-				title: `仅上下文 · ${thread.title}`
-			});
-		};
-		let requeued = false;
-		if (subscriptions.length) {
-			const tickets = (await Promise.all(subscriptions.map((ticketId) => db.ticket.findById(ticketId)))).filter((ticket) => ticket !== void 0);
-			const plan = courier.recipients({
-				thread,
-				tickets,
-				human,
-				mentioned,
-				fresh
-			});
-			const state = (await triggerRouting.state(id))?.state;
-			requeued = Boolean(state?.requeued);
-			if (!state) {
-				const fanout = [
-					...plan.revive.map((item) => ({
-						ticketId: item.ticket.id,
+		return traces;
+	},
+	async dispatchToSubscribedTickets(triggerId, thread, ticketsOrTitle, titleOrMessage, explicitMessage) {
+		const title = typeof ticketsOrTitle === "string" ? ticketsOrTitle : titleOrMessage;
+		const message = typeof ticketsOrTitle === "string" ? titleOrMessage : explicitMessage ?? title;
+		const passedTickets = Array.isArray(ticketsOrTitle) ? ticketsOrTitle : void 0;
+		const trigger = await db.trigger.findById(triggerId);
+		if (!trigger || !trigger.human) return false;
+		const state = await db.triggerRoute.find(trigger.id);
+		if (state?.requeued) return true;
+		const links = await db.ticketThread.listByThread(thread.id);
+		const relationByTicket = new Map(links.map((link) => [link.ticketId, link.relation]));
+		const candidates = passedTickets ?? (await Promise.all(links.map((link) => db.ticket.findById(link.ticketId)))).filter((ticket) => ticket !== void 0);
+		const live = candidates.filter((ticket) => isLiveTicket(ticket));
+		const full = live.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
+		const context = live.filter((ticket) => relationByTicket.get(ticket.id) === "context");
+		let plannedRevive = [];
+		if (!state) {
+			const subscribed = candidates.filter((ticket) => relationByTicket.get(ticket.id) !== "context");
+			const pointedTicketIds = await quotedTicketIds(trigger.channelId, trigger.id);
+			plannedRevive = planSubscriptionRecipients({
+				tickets: subscribed,
+				human: true,
+				fresh: true,
+				body: trigger.text,
+				pointedTicketIds
+			}).revive;
+		}
+		if (!state && !plannedRevive.length && !full.length && !context.length) return false;
+		const revived = [];
+		for (const ticket of plannedRevive) if (await reviveTicketFromFollowup({
+			ticket,
+			triggerId: trigger.id,
+			body: trigger.text,
+			at: trigger.at
+		})) revived.push(ticket);
+		return transact(async (m) => {
+			const current = await m.route.find(trigger.id);
+			let allowedFull;
+			let allowedContext = [];
+			let allowedRevive = [];
+			if (current) {
+				const returned = new Set(current.handbacks.map((item) => item.ticketId));
+				allowedFull = full.filter((ticket) => current.fanout.includes(ticket.id) && !returned.has(ticket.id));
+				allowedRevive = revived.filter((ticket) => current.fanout.includes(ticket.id) && !returned.has(ticket.id));
+			} else {
+				allowedFull = full;
+				allowedContext = context;
+				allowedRevive = revived;
+				if (allowedRevive.length || allowedFull.length || allowedContext.length) await m.route.ensureFanout(trigger.id, [
+					...allowedRevive.map((ticket) => ({
+						ticketId: ticket.id,
 						role: "revive",
-						relation: relationByTicket.get(item.ticket.id) ?? "followed"
+						relation: relationByTicket.get(ticket.id) ?? "followed"
 					})),
-					...plan.follow.map((item) => ({
-						ticketId: item.ticket.id,
+					...allowedFull.map((ticket) => ({
+						ticketId: ticket.id,
 						role: "follow",
-						relation: relationByTicket.get(item.ticket.id) ?? "followed"
+						relation: relationByTicket.get(ticket.id) ?? "followed"
 					})),
-					...contextTickets.map((ticket) => ({
+					...allowedContext.map((ticket) => ({
 						ticketId: ticket.id,
 						role: "follow",
 						relation: "context"
 					}))
-				];
-				if (fanout.length) await triggerRouting.recordFanout(id, fanout);
+				], (/* @__PURE__ */ new Date()).toISOString());
 			}
-			const returned = new Set(state?.handbacks?.map((item) => item.ticketId));
-			const allowed = (ticketId) => {
-				if (state?.requeued) return false;
-				return !state || state.fanout.includes(ticketId) && !returned.has(ticketId);
-			};
-			for (const { ticket, target } of plan.revive.filter((item) => allowed(item.ticket.id))) {
-				const decision = await authorization.recheck(ticket.id);
-				if (!decision.allowed) {
-					await authorization.notifyDenied(ticket.id, decision);
-					continue;
-				}
-				if (!await db.ticket.revive(ticket.id, at)) continue;
-				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
-					sourceTriggerId: id,
-					createdAt: at
-				}).catch(() => void 0);
-				await db.worker.queue(ticket.id, ticket.projectId, void 0, false, "human");
-				offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`);
-				pendingClaims.push(ticket.id);
-			}
-			for (const { ticket, target } of plan.follow.filter((item) => allowed(item.ticket.id))) {
-				if (human) await ticketMedia.ingestFromText(ticket.id, body, {
-					sourceTriggerId: id,
-					createdAt: at
-				}).catch(() => void 0);
-				if (fresh && human && kind === "comment") {
-					await port.onSubscribedTicket?.(ticket);
-					if (ticket.status === "ready" && !ticket.paused) pendingClaims.push(ticket.id);
-				}
-				offer(target, `发给工单 ${ticket.id} 的项目编排`);
-			}
-			if (plan.fallback) offer(plan.fallback, "发给主编排评估归属");
-			if (!state) offerContext();
-		} else {
-			const state = (await triggerRouting.state(id))?.state;
-			requeued = Boolean(state?.requeued);
-			if (!state && contextTickets.length) {
-				await triggerRouting.recordFanout(id, contextTickets.map((ticket) => ({
-					ticketId: ticket.id,
-					role: "follow",
-					relation: "context"
-				})));
-				offerContext();
-			}
-			const target = strength === "self" ? {
-				key: orchestratorDeliveryKey,
-				type: "orchestrator",
-				mainAgentId: resolvedMainAgentId,
-				projectId: thread.projectId,
-				ticketId: null
-			} : courier.route(thread, null);
-			offer(target, strength === "self" ? "发给主编排（自己创建的 Issue）" : target.type === "orchestrator" ? "发给主编排评估归属" : "发给项目编排处理");
-		}
-		if (deliveries.size) {
-			await triggerRouting.deliver(id, [...deliveries.values()], void 0, now());
-			for (const ticketId of pendingClaims) await triggerRouting.claim(ticketId, id);
-		} else if (fresh) await triggerRouting.recordEvaluationSkipped(id, requeued ? "该触发已交回重新评估，不再投递给原工单" : "没有可投递的目标，未进入评估", now());
-	},
-	async answers(port, thread, row, environment, sourceKind) {
-		if (thread.channelId !== port.channel || typeof row.body !== "string") return;
-		const replies = repositoryReplies(row.body, environment.login);
-		if (!replies.length || !await port.admin(row)) return;
-		if ((await db.trigger.findById(`${thread.id}:${sourceKind}:${identity(row.id)}`))?.text === row.body) return;
-		const at = timestamp(row.created_at ?? row.submitted_at);
-		const scope = await port.scope(thread);
-		const pending = [];
-		for (const ask of await db.inbox.listPendingAsk()) {
-			if (ask.createdAt > at || ask.threadId && ask.threadId !== thread.id) continue;
-			const trigger = ask.triggerId && await db.trigger.findById(ask.triggerId);
-			if (!trigger || trigger.threadId !== thread.id) continue;
-			if ((await courier.state(port.channel, scope, `comment:${ask.id}`))?.providerId !== environment.providerId) continue;
-			if (ask.ticketId) {
-				const ticket = await db.ticket.findById(ask.ticketId);
-				if (!ticket || ["done", "cancelled"].includes(ticket.status)) continue;
-			}
-			pending.push(ask);
-		}
-		for (const [id, answer] of repositoryAnswers(replies, pending)) await db.inbox.answerByUser(id, answer, now());
-	},
-	async publish(port, inboxId, signal) {
-		const destination = async (row) => {
-			if (row.type !== "user" || !["notice", "ask"].includes(row.kind) || !row.triggerId) throw new ChannelError("invalid_delivery");
-			const trigger = await db.trigger.findById(row.triggerId);
-			const thread = trigger && await db.thread.findById(trigger.threadId);
-			if (!thread?.url || thread.channelId !== port.channel || !["issue", "pull"].includes(thread.kind) || row.threadId && row.threadId !== thread.id) throw new ChannelError("no_reply_address");
-			const target = await port.parse(thread.url);
-			const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : void 0;
-			const project = await projectFor(port, thread, target, ticket?.projectId);
-			if (row.ticketId) {
-				if (row.kind === "ask" && ticket && ["done", "cancelled"].includes(ticket.status)) throw new ChannelError("delivery_superseded");
-				if (!ticket || ticket.projectId !== project.id) throw new ChannelError("scope_denied");
-				if (ticket.paused) throw new ChannelError("human_paused");
-				if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id)) throw new ChannelError("unsubscribed_thread");
-			}
-			return {
-				thread,
-				target,
-				project
-			};
-		};
-		const deliver = async () => {
-			let row = await db.inbox.findById(inboxId);
-			if (!row) return {
-				ok: false,
-				reason: "unknown_delivery"
-			};
-			if (row.status === "done") return { ok: true };
-			if (row.status === "cancelled") return {
-				ok: false,
-				reason: "delivery_superseded"
-			};
-			let posting = false;
-			try {
-				const { thread, target, project } = await destination(row);
-				const environment = await port.probe(project.id, signal);
-				const scope = port.scope(target);
-				const legacyMarker = `<!-- supermesh:${row.id} -->`;
-				let marker = row.kind === "ask" ? `<!-- supermesh:${digest(row.id)} -->` : legacyMarker;
-				const receipt = await courier.state(port.channel, scope, `comment:${row.id}`);
-				if (receipt) {
-					if (receipt.providerId !== environment.providerId || receipt.marker !== marker && receipt.marker !== legacyMarker) throw new ChannelError("managed_comment_mismatch");
-					await db.inbox.resetDelivery(row.id, now());
-					if (row.kind === "notice") await db.inbox.markDone(row.id, now());
-					return {
-						ok: true,
-						remoteId: receipt.remoteId
-					};
-				}
-				if (row.nextRetryAt && row.nextRetryAt > now()) return {
-					ok: false,
-					reason: "retry_pending"
-				};
-				for (const previous of await db.inbox.listOutgoing()) {
-					if (previous.id === row.id || previous.seq >= row.seq || previous.ticketId !== row.ticketId || previous.status !== "pending" || previous.deliveryState !== "sending" && previous.deliveryError !== "publishing") continue;
-					if ((previous.threadId ?? (previous.triggerId ? (await db.trigger.findById(previous.triggerId))?.threadId : void 0)) === thread.id && !await courier.state(port.channel, scope, `comment:${previous.id}`)) {
-						await courier.blocked(row, "earlier_delivery_pending");
-						return {
-							ok: false,
-							reason: "earlier_delivery_pending"
-						};
-					}
-				}
-				const existing = (await port.comments(target, signal)).filter((comment) => port.authorId(comment) === environment.providerId && (port.body(comment).includes(marker) || port.body(comment).includes(legacyMarker)));
-				if (existing.length > 1) throw new ChannelError("ambiguous_delivery");
-				let remote = existing[0];
-				if (remote && port.body(remote).includes(legacyMarker)) marker = legacyMarker;
-				if (!remote) {
-					if (row.deliveryState === "failed" && row.nextRetryAt === null || row.deliveryState === "sending" || row.deliveryError === "publishing") {
-						await db.inbox.markStalled(row.id, "transport_unknown");
-						return {
-							ok: false,
-							reason: "transport_unknown"
-						};
-					}
-					const current = await db.inbox.findById(row.id);
-					if (!current || current.status !== "pending" || current.type !== row.type || current.kind !== row.kind) return {
-						ok: false,
-						reason: "delivery_superseded"
-					};
-					await destination(current);
-					await db.inbox.markSending(row.id);
-					posting = true;
-					let body = row.kind === "ask" ? repositoryQuestion(row.message, environment.login) : row.message;
-					if (row.replyPurpose === "result" && row.ticketId) {
-						const ticketId = row.ticketId;
-						const publicOrigin = setting.publicBaseUrl()?.trim().replace(/\/+$/, "");
-						if (publicOrigin) {
-							const resultLink = `${publicOrigin}/#/result/${encodeURIComponent(ticketId)}`;
-							const extraLines = [];
-							if (!body.includes(resultLink)) extraLines.push(`查看完整交付结果：[${ticketId}](${resultLink})`);
-							const imageLinks = (await db.ticketMedia.listByTicket(ticketId).catch(() => [])).filter((item) => item.kind === "image").slice(0, 4).map((item) => `![${item.caption || item.name}](${publicOrigin}/api/supermesh/ticket/${encodeURIComponent(ticketId)}/media/${encodeURIComponent(item.id)})`);
-							if (imageLinks.length) extraLines.push(...imageLinks);
-							if (extraLines.length) body = `${body}\n\n${extraLines.join("\n")}`;
-						}
-					}
-					remote = await port.post(target, `${body}\n\n${marker}`, signal);
-				}
-				if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker)) throw new ChannelError("managed_comment_mismatch");
-				const result = {
-					remoteId: identity(remote.id),
-					providerId: environment.providerId,
-					marker,
-					url: port.commentUrl(remote, target)
-				};
-				await courier.record(port.channel, scope, `comment:${row.id}`, result);
-				await db.inbox.resetDelivery(row.id, now());
-				if (row.kind === "notice") await db.inbox.markDone(row.id, now());
-				return {
-					ok: true,
-					remoteId: result.remoteId
-				};
-			} catch (error) {
-				const code = courier.failureCode(error);
-				const reason = courier.failure(error, port.detail);
-				if (posting && ![
-					"rate_limited",
-					"forbidden",
-					"not_found",
-					"not_logged_in",
-					"remote_rejected"
-				].includes(code)) await courier.stall(row, reason);
-				else if (![
-					"human_paused",
-					"project_disabled",
-					"channel_disabled",
-					"retry_pending",
-					...port.skipReasons
-				].includes(code)) {
-					row = await db.inbox.findById(row.id);
-					const settings = await setting.load();
-					const attempts = row.deliveryAttempts + (posting ? 0 : 1);
-					if (attempts >= settings.deliveryMaxAttempts) await courier.stall(row, reason);
-					else {
-						const seconds = courier.retryDelay(error, attempts, settings.deliveryRetryCeilingSeconds);
-						const nextRetryAt = new Date(Date.now() + seconds * 1e3).toISOString();
-						if (posting) await db.inbox.recordAttemptFailure(row.id, reason, nextRetryAt);
-						else await db.inbox.recordDeliveryFailure(row.id, reason, nextRetryAt);
-					}
-				}
-				if (signal?.aborted) throw error;
-				return {
-					ok: false,
-					reason: posting && code === "interrupted" ? "transport_unknown" : reason
-				};
-			}
-		};
-		return singlet.immediate(`${port.channel}:exclusive:publish:${inboxId}`, async () => {
-			const row = await db.inbox.findById(inboxId);
-			const trigger = row?.triggerId ? await db.trigger.findById(row.triggerId) : void 0;
-			const key = `${port.channel}:${trigger ? trigger.threadId : inboxId}`;
-			const task = (publishing.get(key) ?? Promise.resolve()).then(deliver);
-			const barrier = task.then(() => void 0, () => void 0);
-			publishing.set(key, barrier);
-			try {
-				return await task;
-			} finally {
-				if (publishing.get(key) === barrier) publishing.delete(key);
-			}
+			const at = (/* @__PURE__ */ new Date()).toISOString();
+			const entries = [
+				...allowedRevive.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "trigger",
+					title,
+					message,
+					threadId: thread.id,
+					reason: `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`
+				})),
+				...allowedFull.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "trigger",
+					title,
+					message,
+					threadId: thread.id,
+					reason: `发给工单 ${ticket.id} 的项目编排`
+				})),
+				...allowedContext.map((ticket) => ({
+					target: ticketTarget(ticket),
+					origin: "channel",
+					kind: "notice",
+					title: `仅上下文 · ${title}`,
+					message,
+					threadId: thread.id,
+					reason: `仅上下文投递：${ticket.id}`
+				}))
+			];
+			if (entries.length) await deliverWithin(m, trigger.id, entries, evaluationLabel(entries.map((entry) => entry.target)), at);
+			if (current) return current.entries.some((item) => item.relation !== "context") || allowedFull.length > 0 || allowedRevive.length > 0;
+			return allowedFull.length > 0 || allowedRevive.length > 0;
 		});
 	},
-	/**
-	* 被同话题更早的在途回复挡住：记一次失败，到上限就 stall 并通知编排。
-	*
-	* 排队保护自己不能静默：排在前面那条一旦永远送不出去，后面的回复必须让编排知道没到，
-	* 否则工具早就回过 queued，人却一直等一条永远不来的消息。
-	*/
-	async blocked(row, reason) {
-		if (row.status !== "pending") return;
-		const settings = await setting.load();
-		const attempts = row.deliveryAttempts + 1;
-		if (attempts >= settings.deliveryMaxAttempts) {
-			await courier.stall(row, reason);
-			return;
-		}
-		const seconds = Math.min(2 ** attempts, settings.deliveryRetryCeilingSeconds);
-		await db.inbox.recordDeliveryFailure(row.id, reason, new Date(Date.now() + seconds * 1e3).toISOString());
-	},
-	/**
-	* reply_channel 只回 queued；投递耗尽后必须通知编排，否则人不会知道回复没送到。
-	*/
-	async stall(row, reason) {
-		await db.inbox.markStalled(row.id, reason);
-		if (row.type !== "user") return;
-		const target = await deliveryTargetSuffix(row);
-		const stallTarget = row.origin === "reception" && !row.projectId ? "reception" : row.projectId ? "manager" : "orchestrator";
-		await db.inbox.enqueue({
-			id: `supermesh:reply-failed:${row.id}`,
-			type: stallTarget,
-			mainAgentId: row.mainAgentId,
-			projectId: row.projectId,
-			origin: "system",
-			kind: "notice",
-			ticketId: row.ticketId,
-			threadId: row.threadId,
-			triggerId: row.triggerId,
-			title: "回复没有送达",
-			message: `这条回复没能发到渠道（${reason}）：${row.message}${target}`
-		}).catch(() => void 0);
-	},
-	async flush(port, signal) {
-		signal?.throwIfAborted();
-		if (!(await db.channel.findById(port.channel))?.enabled) return [];
-		const results = [];
-		for (const row of await db.inbox.listOutgoing()) {
-			signal?.throwIfAborted();
-			if (row.status !== "pending" || row.deliveryState === "failed" && row.nextRetryAt === null) continue;
-			const trigger = row.triggerId && await db.trigger.findById(row.triggerId);
-			if (trigger && trigger.channelId === port.channel) results.push({
-				id: row.id,
-				...await courier.publish(port, row.id, signal)
+	async handback(ticketId, triggerId, reason, actor) {
+		const trimmed = reason.trim();
+		if (!trimmed) throw new Error("交回触发必须说明原因");
+		const clean = conciseReason(trimmed, trimmed, 200);
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (!trigger.human) throw new Error("只有人的消息需要判断归属，机器人消息只作上下文");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不再判断触发归属");
+			const mails = (await m.inbox.listByTicket(ticketId)).filter((row) => row.triggerId === triggerId && row.kind === "trigger");
+			if (await m.route.relationOf(trigger.id, ticketId) === "context") throw new Error("仅上下文订阅不能接手或交回触发");
+			let state = await m.route.find(trigger.id);
+			if (!state) {
+				if (!mails.length) throw new Error("该触发未投递给此工单");
+				state = await m.route.ensureFanout(trigger.id, [{
+					ticketId,
+					role: "follow"
+				}], (/* @__PURE__ */ new Date()).toISOString());
+			}
+			if (!state.fanout.includes(ticketId) && !mails.length) throw new Error("该触发未投递给此工单");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			if (await m.route.handbackOf(trigger.id, ticketId)) return {
+				handedBack: false,
+				alreadyHandedBack: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			if (mails.some((mail) => mail.releasedAt)) return {
+				handedBack: false,
+				alreadyReleased: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			if (!(await m.route.recordHandback(trigger.id, ticketId, clean, now)).added) return {
+				handedBack: false,
+				alreadyHandedBack: true,
+				queued: false,
+				owners: await ownersWithin(m, trigger)
+			};
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "handback",
+				outcome: "handed_back",
+				reason: clean,
+				at: now,
+				ticketId
 			});
-		}
-		return results;
-	},
-	async harvest(port, signal) {
-		signal?.throwIfAborted();
-		if (!(await db.channel.findById(port.channel))?.enabled) return [];
-		const results = [];
-		for (const project of await db.project.listAll()) {
-			signal?.throwIfAborted();
-			if (!project.enabled || !(await port.scopes(project)).length) continue;
-			const outcome = await courier.collect(port, project.id, void 0, signal);
-			if (!outcome.ok) port.onFailure?.(project, outcome.reason ?? "channel_operation_failed");
-			results.push(outcome);
-		}
-		return results;
-	},
-	async collect(port, projectId, branch, signal) {
-		if (branch) {
-			await port.collectBranch(projectId, branch, signal);
-			return {
-				projectId,
-				ok: true
-			};
-		}
-		return singlet.immediate(`${port.channel}:exclusive:collect:${projectId}`, async () => {
-			const errors = [];
-			let project;
-			const fail = (error, step) => {
-				if (signal?.aborted) throw error;
-				errors.push(courier.reason(error, port.detail, step));
-			};
-			const attempt = async (step, operation) => {
-				signal?.throwIfAborted();
-				try {
-					await operation();
-				} catch (error) {
-					fail(error, step);
-				}
-			};
-			await attempt("probe", async () => {
-				project = await port.project(projectId);
-				const scopes = await port.scopes(project);
-				if (!scopes.length) throw new ChannelError("unknown_repository");
-				for (const requested of scopes) await attempt("probe", async () => {
-					const { scope, environment } = await port.probe(projectId, requested, signal);
-					const baseline = await courier.state(port.channel, scope, "baseline") ?? now();
-					await courier.record(port.channel, scope, "baseline", baseline);
-					await attempt("collect", () => port.collect({
-						channel: port.channel,
-						projectId,
-						scope,
-						baseline,
-						environment,
-						attempt,
-						fail
-					}, signal));
+			for (const mail of mails) if (mail.status === "pending") await m.inbox.markDone(mail.id, now);
+			if (actor?.role === "worker") await m.inbox.enqueue({
+				id: `supermesh:handback:${trigger.id}:${ticketId}`,
+				type: "manager",
+				projectId: ticket.projectId,
+				origin: "worker",
+				kind: "notice",
+				ticketId,
+				threadId: trigger.threadId,
+				triggerId: trigger.id,
+				title: "触发已交回",
+				message: `${ticketId} 已交回触发 ${trigger.id}：${clean}。这条通知只做收尾，不需要据此派工或回复。`
+			});
+			const owners = await ownersWithin(m, trigger);
+			if (owners.length) {
+				await m.disposition.append({
+					triggerId: trigger.id,
+					stage: "reassess",
+					outcome: "waiting",
+					reason: `仍有其他工单在处理：${owners.join("、")}，暂不重新评估`,
+					at: now
 				});
+				return {
+					handedBack: true,
+					queued: false,
+					owners
+				};
+			}
+			const queued = await queueReassessmentWithin(m, trigger, now);
+			if (queued) await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "reassess",
+				outcome: "queued",
+				reason: "相关工单已全部交回，已交主编排重新评估",
+				at: now
 			});
-			if (port.status && project) await courier.record(port.channel, projectId, "collection_status", {
-				ok: !errors.length,
-				reasons: [...new Set(errors)],
-				collectedAt: now()
-			});
-			return errors.length ? {
-				projectId,
-				ok: false,
-				reason: [...new Set(errors)].join(",")
-			} : {
-				projectId,
-				ok: true
+			return {
+				handedBack: true,
+				queued,
+				owners: []
 			};
 		});
 	},
-	async polled(ticketIds, updatedAt, at = Date.now()) {
-		if (!ticketIds.length) return true;
-		const tickets = await Promise.all(ticketIds.map((id) => db.ticket.findById(id)));
-		if (tickets.some((ticket) => !!ticket && !["done", "cancelled"].includes(ticket.status))) return true;
-		const times = [updatedAt ?? "", ...tickets.map((ticket) => ticket?.endedAt ?? "")].map((value) => Date.parse(value)).filter(Number.isFinite);
-		return times.length > 0 && at - Math.max(...times) < POLL_HORIZON_MS;
+	async attach(ticketId, triggerId, note) {
+		return transact(async (m) => {
+			const [ticket, trigger] = await Promise.all([m.ticket.findById(ticketId), m.trigger.findById(triggerId)]);
+			if (!ticket || !trigger) throw new Error("工单或触发不存在");
+			if (ticket.status === "cancelled") throw new Error("已取消的工单不能再接收触发");
+			const now = (/* @__PURE__ */ new Date()).toISOString();
+			const currentRelation = await m.links.findRelation(ticket.id, trigger.threadId);
+			if (currentRelation === "context") await m.links.setRelation(ticket.id, trigger.threadId, "followed");
+			else if (!currentRelation) await m.links.link(ticket.id, trigger.threadId, now, "followed");
+			const state = await m.route.reattach(trigger.id, ticket.id, "attach", now);
+			const thread = await m.thread.findById(trigger.threadId);
+			const trimmed = note?.trim() ?? "";
+			const message = trimmed ? `${trimmed}\n\n${trigger.text}` : trigger.text;
+			const reopened = await m.inbox.reopenTrigger(trigger.id, ticket.id, message, thread?.title ?? null, ticket.projectId, `${trigger.id}:inbox:${ticketTarget(ticket).key}`);
+			if (!reopened) {
+				const target = ticketTarget(ticket);
+				await m.inbox.enqueue({
+					id: `${trigger.id}:inbox:${target.key}`,
+					type: "manager",
+					origin: "channel",
+					kind: "trigger",
+					message,
+					title: thread?.title ?? null,
+					projectId: ticket.projectId,
+					ticketId: ticket.id,
+					triggerId: trigger.id,
+					threadId: trigger.threadId
+				});
+			}
+			const detail = trimmed ? conciseReason(trimmed, "", 120) : "";
+			await m.disposition.append({
+				triggerId: trigger.id,
+				stage: "attach",
+				outcome: "reattached",
+				reason: detail ? `重新挂到该工单：${detail}` : "重新挂到该工单并恢复待处理",
+				at: now,
+				ticketId: ticket.id
+			});
+			return {
+				ticketId: ticket.id,
+				triggerId: trigger.id,
+				fanout: state.fanout,
+				reopened: Boolean(reopened)
+			};
+		});
 	},
-	/** 失败分类码：重试、跳过和终态判断只看它；给人看的原因由 failure() 拼出平台明细。 */
-	failureCode(error) {
-		if (error instanceof ChannelError) return error.code;
-		if (error instanceof Error) return error.name === "AbortError" ? "interrupted" : "transport_unknown";
-		return "transport_unknown";
+	async claim(ticketId, triggerId) {
+		return db.triggerRoute.claim(ticketId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
 	},
-	failure(error, detail) {
-		if (error instanceof ChannelError) return formatChannelFailure(error);
-		if (error instanceof Error) {
-			if (error.name === "AbortError") return "interrupted";
-			const message = detail ? formatDeliveryError(sanitizePlatformText(error.message)) : void 0;
-			return message ? `transport_unknown(${message})` : "transport_unknown";
+	async claimPendingForTicket(ticketId) {
+		return db.triggerRoute.claimPendingForTicket(ticketId, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async claimForReply(projectId, triggerId) {
+		return db.triggerRoute.claimForProject(projectId, triggerId, (/* @__PURE__ */ new Date()).toISOString());
+	},
+	async reconcileClosed(at = (/* @__PURE__ */ new Date()).toISOString()) {
+		const rows = await db.selectFrom("inbox").innerJoin("ticket", "ticket.id", "inbox.ticketId").select(["inbox.ticketId", "ticket.status"]).distinct().where("inbox.kind", "=", "trigger").where("inbox.triggerId", "is not", null).where("inbox.status", "=", "pending").where("inbox.releasedAt", "is", null).where("ticket.status", "in", [...CLOSED_STATUS]).execute();
+		for (const row of rows) {
+			if (!row.ticketId) continue;
+			await db.transaction().execute((trx) => new TriggerRoute(trx).releaseTicket(row.ticketId, row.status, at));
 		}
-		return "transport_unknown";
+		return rows.length;
 	},
-	/** 采集失败要能定位到步骤或接口：错误自带位置优先，其次用调用方给的步骤名。 */
-	reason(error, detail, step) {
-		const code = courier.failure(error, detail);
-		const located = (error instanceof ChannelError ? error.location : void 0) ?? step;
-		return located ? `${code}:${located}` : code;
+	async followup(row, role) {
+		if (!row.triggerId) return void 0;
+		const relation = row.ticketId ? await db.triggerRoute.relationOf(row.triggerId, row.ticketId) : void 0;
+		if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) return void 0;
+		const [handback, ownerRows, route] = await Promise.all([
+			row.ticketId ? db.triggerRoute.handbackOf(row.triggerId, row.ticketId) : Promise.resolve(void 0),
+			db.triggerRoute.owners(row.triggerId),
+			db.triggerRoute.route(row.triggerId)
+		]);
+		const owners = ownerRows.map((owner) => ({
+			ticketId: owner.ticketId,
+			role: "manager",
+			read: owner.read,
+			claimed: owner.claimed
+		}));
+		const read = row.readAt !== null;
+		const claimed = row.claimedAt !== null;
+		let state;
+		if (relation === "context" && row.kind !== "trigger") state = row.releasedAt ? "released" : row.status === "done" ? "resolved" : "context";
+		else if (handback) state = "handed-back";
+		else if (row.releasedAt) state = row.type === "orchestrator" && row.releasedTo === "orchestrator" && row.status === "pending" ? "returned" : "released";
+		else if (row.claimedAt) state = "claimed";
+		else if (row.readAt) state = "read";
+		else if (row.status === "pending") state = "delivered";
+		else state = "resolved";
+		let owner = null;
+		if (owners.length === 1) owner = {
+			role: "manager",
+			ticketId: owners[0].ticketId
+		};
+		else if (owners.length === 0 && (row.type === "orchestrator" || row.releasedTo === "orchestrator" || Boolean(route?.requeuedAt))) owner = {
+			role: "orchestrator",
+			ticketId: null
+		};
+		let needsAction = false;
+		const active = row.status === "pending";
+		if (active && !row.releasedAt && !handback) {
+			if (role === "manager") needsAction = row.type === "manager" && Boolean(row.ticketId) && relation !== "context";
+			else if (role === "orchestrator" && row.type === "orchestrator") needsAction = owners.length === 0;
+		} else if (active && row.type === "orchestrator" && row.releasedAt && row.releasedTo === "orchestrator" && role === "orchestrator") needsAction = owners.length === 0;
+		return {
+			relation: relation ?? null,
+			state,
+			read,
+			claimed,
+			owners,
+			owner,
+			ownerRole: owner?.role ?? null,
+			ownerTicketId: owner?.ticketId ?? null,
+			needsAction
+		};
 	},
-	retryDelay(error, attempts, ceiling) {
-		return Math.max(error instanceof ChannelError ? error.retryAfterSeconds ?? 0 : 0, Math.min(ceiling, 2 ** Math.max(1, attempts)));
+	async ticketFollowups(ticketId) {
+		const rows = await db.inbox.listByTicket(ticketId);
+		const result = [];
+		for (const row of rows) {
+			if (!row.triggerId) continue;
+			const relation = await db.triggerRoute.relationOf(row.triggerId, ticketId);
+			if (row.kind !== "trigger" && !(row.kind === "notice" && relation === "context")) continue;
+			const followup = await triggerRouting.followup(row, "manager");
+			if (followup) result.push({
+				...row,
+				followup
+			});
+		}
+		return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.seq - left.seq);
+	},
+	async ticketFollowupsCompact(ticketId) {
+		return (await triggerRouting.ticketFollowups(ticketId)).filter((row) => row.followup.state !== "resolved").map((row) => ({
+			triggerId: row.triggerId,
+			threadId: row.threadId,
+			relation: row.followup.relation,
+			state: row.followup.state,
+			read: row.followup.read,
+			claimed: row.followup.claimed,
+			ownerRole: row.followup.ownerRole,
+			ownerTicketId: row.followup.ownerTicketId,
+			owners: row.followup.owners,
+			needsAction: row.followup.needsAction
+		}));
 	}
 });
-/** 一条对外回复的失败原因：分类码在前，平台码和脱敏后的原话在后，能直接看出是窗口过期、权限还是网络。 */
-function formatChannelFailure(error) {
-	const head = error.hint ? `${error.code}(${error.hint})` : error.code;
-	const codes = error.platform?.code ? `[${error.platform.code}]` : "";
-	return formatDeliveryError(error.platform?.text ? `${head}${codes} ${error.platform.text}` : `${head}${codes}`) ?? `${head}${codes}`;
-}
-/** 失败回报里点名目标会话：人不用再翻宿主日志才知道是哪个群。 */
-async function deliveryTargetSuffix(row) {
-	const thread = row.threadId ? await db.thread.findById(row.threadId) : row.triggerId ? await db.trigger.findById(row.triggerId).then((trigger) => trigger ? db.thread.findById(trigger.threadId) : void 0) : void 0;
-	return thread ? `\n目标会话：${formatDeliveryTarget(thread)}` : "";
-}
-/** 话题仓库对不上任何项目时把两边地址写进失败原因，否则回复只会停在 unknown_repository，看不出差在哪。 */
-async function projectFor(port, thread, target, ticketProjectId) {
-	let project;
-	try {
-		project = await port.projectFor(target, ticketProjectId);
-	} catch (error) {
-		if (!(error instanceof ChannelError) || error.code !== "unknown_repository") throw error;
+const OWN_MESSAGES_STATE_KEY$1 = "own_messages";
+const SEEN_INBOUND_STATE_KEY$1 = "seen_inbound";
+const PARTICIPATED_THREADS_STATE_KEY = "participated_threads";
+const ASK_MSG_PREFIX$1 = "ask_msg:";
+const OBSERVER_LAST_SPEAK_PREFIX = "observer_last_speak:";
+const OBSERVER_LAST_SKIP_PREFIX = "observer_last_skip:";
+const OBSERVER_LAST_ERROR_PREFIX = "observer_last_error:";
+const INBOUND_DEBOUNCE_MAX_WINDOW_MS = 6e3;
+function normalizeIsoTimestamp$1(value) {
+	if (!value) return now();
+	const numeric = Number(value);
+	if (Number.isFinite(numeric) && numeric > 0) {
+		const ms = numeric < 1e10 ? numeric * 1e3 : numeric;
+		return new Date(ms).toISOString();
 	}
-	if (project) return project;
-	const remoteList = (thread.projectId ? await db.repository.listByProject(thread.projectId) : []).map((repo) => repo.remoteUrl).filter(Boolean).join(", ");
-	const scope = port.scope(target);
-	throw new ChannelError("unknown_repository", void 0, void 0, remoteList ? `话题仓库 ${scope} 与项目远端地址 ${remoteList} 不一致` : `话题仓库 ${scope} 未登记为项目`);
+	const parsed = Date.parse(value);
+	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : now();
+}
+function sameCredentials$1(left, right) {
+	if (!left || !right) return left === right;
+	return left.appId === right.appId && left.appSecret === right.appSecret && (left.domain ?? "") === (right.domain ?? "");
+}
+function serializeByKey(locks, key, fn) {
+	const next = (locks.get(key) ?? Promise.resolve()).then(fn);
+	const barrier = next.then(() => void 0, () => void 0);
+	locks.set(key, barrier);
+	return next.finally(() => {
+		if (locks.get(key) === barrier) locks.delete(key);
+	});
+}
+var BoundedFifoSet$1 = class {
+	channelId;
+	stateKey;
+	capacity;
+	list = [];
+	set = /* @__PURE__ */ new Set();
+	hydrated = false;
+	hydrating = null;
+	constructor(channelId, stateKey, capacity = 256) {
+		this.channelId = channelId;
+		this.stateKey = stateKey;
+		this.capacity = capacity;
+	}
+	async hydrate() {
+		if (this.hydrated) return;
+		if (this.hydrating) return this.hydrating;
+		this.hydrating = (async () => {
+			const row = await db.sourceState.find(this.channelId, this.stateKey);
+			if (row) try {
+				const parsed = JSON.parse(row.value);
+				if (Array.isArray(parsed)) {
+					for (const entry of parsed) if (typeof entry === "string" && entry && !this.set.has(entry)) {
+						this.list.push(entry);
+						this.set.add(entry);
+					}
+					while (this.list.length > this.capacity) {
+						const oldest = this.list.shift();
+						this.set.delete(oldest);
+					}
+				}
+			} catch {}
+			this.hydrated = true;
+		})().finally(() => {
+			this.hydrating = null;
+		});
+		return this.hydrating;
+	}
+	has(id) {
+		return this.set.has(id);
+	}
+	async add(id) {
+		await this.hydrate();
+		if (!id) return false;
+		if (this.set.has(id)) return false;
+		this.list.push(id);
+		this.set.add(id);
+		while (this.list.length > this.capacity) {
+			const oldest = this.list.shift();
+			this.set.delete(oldest);
+		}
+		await db.sourceState.set(this.channelId, this.stateKey, JSON.stringify(this.list), now());
+		return true;
+	}
+};
+function defaultTitle(driverName, scope, label, body) {
+	const snippet = sanitizeChatText(body).replace(/\s+/g, " ").trim().slice(0, 40);
+	const prefix = `${driverName}${scope === "direct" ? "私聊" : "群聊"}`;
+	const cleanLabel = formatActorDisplay(label);
+	return snippet ? `${prefix}：${snippet}` : cleanLabel ? `${prefix} (${cleanLabel})` : prefix;
+}
+function formatDirectRef(driver, chatId) {
+	return driver.facets.threading?.formatDirectRef(chatId) ?? `c2c:${chatId}`;
+}
+function formatGroupRef(driver, chatId, rootId) {
+	const threading = driver.facets.threading;
+	if (threading) return threading.formatGroupRef(chatId, threading.perMessageRoot ? rootId : void 0);
+	return `group:${chatId}`;
+}
+function parseRootId(driver, refId) {
+	const threading = driver.facets.threading;
+	if (threading) return threading.parseRef(refId).rootId;
+}
+function resolveThreadRef(driver, message) {
+	const cleanChatTitle = message.chatTitle ? sanitizeChatTitle(message.chatTitle) : "";
+	const threading = driver.facets.threading;
+	if (threading?.resolveThreadRef) {
+		const resolved = threading.resolveThreadRef(message);
+		const resolvedTitle = resolved.title ? sanitizeChatTitle(resolved.title) : "";
+		return {
+			refId: resolved.refId,
+			title: resolvedTitle || cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
+			url: resolved.url ?? message.url
+		};
+	}
+	if (message.refId) return {
+		refId: message.refId,
+		title: cleanChatTitle || defaultTitle(driver.name, message.scope, message.senderName || message.chatId, message.text),
+		url: message.url
+	};
+	if (message.scope === "direct") return {
+		refId: formatDirectRef(driver, message.chatId),
+		title: cleanChatTitle || defaultTitle(driver.name, "direct", message.senderName || message.chatId, message.text),
+		url: message.url
+	};
+	const anchor = threading?.perMessageRoot ? message.rootId || message.messageId : void 0;
+	return {
+		refId: formatGroupRef(driver, message.chatId, anchor),
+		title: cleanChatTitle || defaultTitle(driver.name, "group", message.chatId, message.text),
+		url: message.url
+	};
+}
+function chatTriggerId(threadId, kind, messageId) {
+	return `${threadId}:${kind}:${messageId}`;
+}
+async function lookupAskMessageRef(channelId, remoteIds) {
+	for (const remoteId of remoteIds) {
+		if (!remoteId) continue;
+		const row = await db.sourceState.find(channelId, `${ASK_MSG_PREFIX$1}${remoteId}`);
+		if (!row) continue;
+		try {
+			const parsed = JSON.parse(row.value);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.askId === "string") return parsed;
+		} catch {}
+	}
+}
+async function resolveEffectiveProjectId(existingProjectId, defaultProjectId) {
+	if (existingProjectId) return existingProjectId;
+	const candidate = defaultProjectId?.trim();
+	if (!candidate) return null;
+	const project = await db.project.findById(candidate);
+	return project ? project.id : null;
+}
+async function landInboundAttachments(ctx, message, signal) {
+	if (!message.attachments?.length) return {
+		imagePaths: [],
+		files: []
+	};
+	const credentials = await ctx.deps.loadCredentials();
+	const download = ctx.driver.facets.media?.download;
+	const landed = await landChatAttachments({
+		channelId: ctx.driver.id,
+		attachments: message.attachments,
+		uploadDir: ctx.deps.uploadDir,
+		downloadAttachment: download && credentials ? (attachment, sig) => download(attachment, credentials, sig) : void 0,
+		signal
+	});
+	return {
+		imagePaths: landed.images.map((item) => item.localPath),
+		files: landed.files,
+		...landed.imageErrors?.length ? { imageErrors: landed.imageErrors } : {}
+	};
+}
+function formatInboundAttachmentLines(landed) {
+	return [
+		formatLandedImageLines(landed.imagePaths),
+		formatFailedImageLines(landed.imageErrors),
+		formatAttachmentLines(landed.files)
+	].filter(Boolean).join("\n");
+}
+async function coalesceUnreadPassiveOrchestratorInbox(ctx, threadId, chatId, newInboxId, doneAt) {
+	const pending = await db.inbox.listPending(ctx.targetRole);
+	for (const prior of pending) {
+		if (prior.id === newInboxId || prior.kind !== "trigger" || prior.readAt !== null) continue;
+		const sameThread = prior.threadId === threadId;
+		const sameGroupChat = !sameThread && Boolean(chatId && prior.threadId?.startsWith(`${ctx.driver.id}:`)) && (() => {
+			const extracted = extractChatScopeAndId(ctx.driver.id, prior.threadId);
+			return extracted.scope === "group" && extracted.chatId === chatId;
+		})();
+		if (!sameThread && !sameGroupChat) continue;
+		const priorTrigger = prior.triggerId ? await db.trigger.findById(prior.triggerId) : void 0;
+		if (priorTrigger && priorTrigger.channelId === ctx.driver.id && priorTrigger.mentioned === 0 && priorTrigger.ref === "passive_batch") await db.inbox.markDone(prior.id, doneAt);
+	}
+}
+async function dispatchTriggerToInbox(ctx, thread, triggerId, body, createdAt, mentioned, isPassiveBatch, chatId, passedReason) {
+	if (!isPassiveBatch && thread.triage === "ignored" && !mentioned) {
+		await triggerRouting.recordRejected(triggerId, "ignored_thread", now());
+		return;
+	}
+	await triggerRouting.recordAdmitted(triggerId, passedReason ?? (isPassiveBatch ? "群聊旁听聚合，进入评估" : mentioned ? "群聊 @ 提及，通过渠道准入" : "私聊消息，通过渠道准入"), now());
+	if (!isPassiveBatch && await triggerRouting.dispatchToSubscribedTickets(triggerId, thread, thread.title, body)) {
+		await ctx.wakeMailboxes();
+		return;
+	}
+	const mainAgentId = thread.mainAgentId ?? await ctx.resolveMainAgentId();
+	const inboxId = `${triggerId}:inbox:${ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole}`;
+	if (isPassiveBatch) await coalesceUnreadPassiveOrchestratorInbox(ctx, thread.id, chatId ?? "", inboxId, createdAt);
+	await triggerRouting.deliver(triggerId, [{
+		target: {
+			key: ctx.targetRole === "orchestrator" ? "main" : ctx.targetRole,
+			type: ctx.targetRole,
+			...mainAgentId ? { mainAgentId } : {},
+			projectId: thread.projectId,
+			ticketId: null
+		},
+		inboxId,
+		origin: "channel",
+		kind: "trigger",
+		message: body,
+		title: thread.title,
+		threadId: thread.id,
+		reason: isPassiveBatch ? "群聊旁听聚合，发给主编排评估" : "发给主编排评估归属"
+	}], "进入评估：主编排", now());
+	await ctx.wakeMailboxes();
 }
 // src/channel/chat/history.ts
 function createChatHistory(ctx) {
@@ -28734,7 +29110,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-Cys2amPa.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-yVcno1Hw.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28782,7 +29158,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-wCGjuSc2.js");
+					const { chat } = await import("./chat-ROy_z3Nh.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28802,10 +29178,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-wCGjuSc2.js");
+			const { chat } = await import("./chat-ROy_z3Nh.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-Cys2amPa.js");
+			const { bot } = await import("./bot-yVcno1Hw.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -30558,7 +30934,7 @@ function createDshLlmObserverEvaluator(resolveModel) {
 function createChatObserverRunner(ctx) {
 	const passiveSupported = !ctx.privateOnly && ctx.driver.facets.group?.passiveSupported !== false;
 	async function readObserverLastSpeak(chatId) {
-		const row = await db.sourceState.find(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`);
+		const row = await db.sourceState.find(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`);
 		if (!row) return void 0;
 		try {
 			const parsed = JSON.parse(row.value);
@@ -30576,7 +30952,7 @@ function createChatObserverRunner(ctx) {
 		}
 	}
 	async function writeObserverLastSpeak(chatId, state) {
-		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX$1}${chatId}`, JSON.stringify(state), now());
+		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SPEAK_PREFIX}${chatId}`, JSON.stringify(state), now());
 	}
 	async function recordObserverSkip(chatId, reason, extra) {
 		await db.sourceState.set(ctx.driver.id, `${OBSERVER_LAST_SKIP_PREFIX}${chatId}`, JSON.stringify({
@@ -33713,6 +34089,7 @@ var repository_post_default = defineHandler(async (event) => {
 			"invalid_repository_source_kind",
 			"forbidden_repository_path",
 			"not_a_git_repository",
+			"invalid_repository_directory",
 			"repository_directory_required",
 			"repository_url_required",
 			"repository_name_required"
@@ -35208,7 +35585,9 @@ const presets = [
 const presetIds = new Set(presets);
 const workerExcludedPresets = /* @__PURE__ */ new Set(["cordis", "worker"]);
 const registered = /* @__PURE__ */ new Set();
-const activeWorkers = /* @__PURE__ */ new Set();
+const workers = /* @__PURE__ */ new Set();
+const hintStore = globalThis;
+const workerHints = hintStore[Symbol.for("dsh-supermesh.worker-session-hints")] ??= /* @__PURE__ */ new Set();
 const persistedMetaCache = /* @__PURE__ */ new Map();
 const PERSISTED_META_TTL_MS = 15e3;
 let controller = new AbortController();
@@ -35219,6 +35598,14 @@ function detached(ctx, sid, snapshot) {
 		mode: "restore",
 		projections: ctx.sessions.messageProjections
 	});
+}
+function markWorker(agent) {
+	workers.add(agent.session.id);
+	workerHints.add(agent.session.id);
+}
+function isWorkerAncestor(agent, ids) {
+	const parent = agent.session.header.parentSession;
+	return Boolean(parent && ids.has(parent));
 }
 const session = defineService({
 	register(id) {
@@ -35233,23 +35620,27 @@ const session = defineService({
 	isWorkerPresetAllowed(id) {
 		return !session.isOwnPreset(id) && !workerExcludedPresets.has(id);
 	},
-	/** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠活跃集合，其余按预设判断。 */
+	/** 同步判定一个 Agent 是不是插件的四个角色会话：Worker 靠持久绑定缓存及父会话，其余按预设判断。 */
 	roleOf(agent) {
-		if (activeWorkers.has(agent.session.id)) return "worker";
-		if (agent.session.header.parentSession && activeWorkers.has(agent.session.header.parentSession)) return "worker";
+		if (workers.has(agent.session.id) || isWorkerAncestor(agent, workers)) return "worker";
 		const preset = getServerContext(server).agentPresets.composedPreset(agent.ctx);
 		if (!preset || !registered.has(preset)) return null;
 		return presets.find((role) => role === preset) ?? null;
+	},
+	isWorkerHint(agent) {
+		return workerHints.has(agent.session.id) || isWorkerAncestor(agent, workerHints);
+	},
+	async syncWorkers() {
+		const ids = await db.worker.listSessionIds();
+		workers.clear();
+		for (const id of ids) workers.add(id);
 	},
 	async attach(agent) {
 		const ctx = getServerContext(server);
 		if (agent.session.header.origin === "subagent" || agent.session.header.parentSession || ctx.workspaceRegistry.archivedSessionIds.includes(agent.session.id)) return null;
 		const worker = await db.worker.findById(agent.session.id);
 		if (worker) {
-			activeWorkers.add(agent.session.id);
-			agent.ctx.effect(() => () => {
-				activeWorkers.delete(agent.session.id);
-			}, "supermesh:worker-role");
+			markWorker(agent);
 			await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd);
 			return "worker";
 		}
@@ -35331,6 +35722,8 @@ const session = defineService({
 			boundMain
 		].filter(Boolean).length > 1) throw new Error("session_binding_conflict");
 		if (worker) {
+			workers.add(worker.id);
+			workerHints.add(worker.id);
 			const ticket = await db.ticket.findById(worker.ticketId);
 			return ticket ? {
 				role: "worker",
@@ -35475,8 +35868,10 @@ const session = defineService({
 		if (role === "reception" && mainAgentRow) await db.mainAgent.setReceptionSession(mainAgentRow.id, id);
 		if (project && role === "manager") await db.project.setManager(project.id, id, (/* @__PURE__ */ new Date()).toISOString());
 		if (role === "worker") {
+			workers.add(id);
 			const agent = ctx.agents.get(SessionId(id));
 			if (!agent) throw new Error("worker_agent_missing");
+			markWorker(agent);
 			pinWorkerTitle(agent, workerTicketTitle ?? "");
 		} else {
 			const title = role === "orchestrator" ? mainAgentRow?.isDefault ? "[路由] 主编排" : `[路由] ${mainAgentRow.name}` : role === "reception" ? mainAgentRow?.isDefault ? "[前台] 前台接待" : `[前台] ${mainAgentRow.name}` : `[路由] ${project.name}`;
@@ -35636,7 +36031,7 @@ const session = defineService({
 		const activities = await ctx.waterfall("workspace/session-activity", { sessionId: SessionId(id) }, () => Promise.resolve([]));
 		const state = await ctx.sessionController.state({ sessionId: SessionId(id) }, controller.signal);
 		const agent = ctx.agents.get(SessionId(id));
-		const goal = agent && activeWorkers.has(agent.id) ? ctx.get("goals")?.get(agent) : void 0;
+		const goal = agent && session.roleOf(agent) === "worker" ? ctx.get("goals")?.get(agent) : void 0;
 		const continuing = goal?.phase === "active" && goal.activation === "armed" && goal.roundsStarted < goal.maxGoalRounds;
 		return {
 			running: state.running || continuing,
@@ -35878,6 +36273,7 @@ async function inspectRepositoryDiff(repo) {
 	const cwd = worktreeExists ? repo.worktreePath : repoDirExists ? repo.directory : null;
 	const headBranch = repo.branch;
 	if (!cwd) return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch, repo.status === "merged" || repo.status === "closed" ? null : "repository_directory_missing");
+	if (!await worktree.isGitRepository(cwd)) return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch);
 	const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null);
 	const baseRef = await resolveBaseRef(cwd, baseBranch);
 	if (!baseRef) return emptyDiff(baseBranch, headBranch, "base_branch_not_found");
@@ -36021,8 +36417,8 @@ function normalizeRenamePath(raw) {
 	if (arrowIndex >= 0) return raw.slice(arrowIndex + 4);
 	return raw;
 }
-function availableMergeMethodsOf(repo, deliveryMode, diff) {
-	if (deliveryMode === "task" || repo.status === "merged" || repo.status === "closed") return [];
+function availableMergeMethodsOf(repo, deliveryMode, diff, gitAvailable) {
+	if (!gitAvailable || deliveryMode === "task" || repo.status === "merged" || repo.status === "closed") return [];
 	if (repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed") return [
 		"pr",
 		"merge",
@@ -36135,7 +36531,7 @@ const result = defineService({
 			}
 		}
 		const repositories = await Promise.all(repoRows.map(async (row) => {
-			const diff = await inspectRepositoryDiff(row);
+			const [diff, gitAvailable] = await Promise.all([inspectRepositoryDiff(row), worktree.isGitRepository(row.directory)]);
 			return {
 				repositoryId: row.repositoryId,
 				repositoryName: row.repositoryName,
@@ -36143,6 +36539,7 @@ const result = defineService({
 				directory: row.directory,
 				remoteUrl: row.remoteUrl,
 				sourceKind: row.sourceKind,
+				gitAvailable,
 				worktreePath: row.worktreePath,
 				branch: row.branch,
 				baseBranch: row.baseBranch ?? diff.baseBranch,
@@ -36153,7 +36550,7 @@ const result = defineService({
 				mergeMethod: row.mergeMethod,
 				mergedAt: row.mergedAt,
 				mergeError: row.mergeError,
-				availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff),
+				availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff, gitAvailable),
 				diff
 			};
 		}));
@@ -36211,6 +36608,17 @@ const result = defineService({
 		const repo = (await db.ticketRepository.listWithRepositoryByTicket(ticketId)).find((item) => item.repositoryId === repositoryId);
 		if (!repo) throw new Error("ticket_repository_not_found");
 		const method = options.method ?? (repo.prUrl && repo.prState !== "merged" && repo.prState !== "closed" ? "pr" : "merge");
+		if (!await worktree.isGitRepository(repo.directory)) return {
+			ok: false,
+			repositoryId: repo.repositoryId,
+			repositoryName: repo.repositoryName,
+			method,
+			conflict: false,
+			conflictFiles: [],
+			error: "git_required: 普通目录不是 Git 仓库，不支持 Git 合并；无需合入，请直接接受/结单完成验收。",
+			mergedAt: null,
+			ticketDone: false
+		};
 		if (repo.status === "merged") return {
 			ok: true,
 			repositoryId: repo.repositoryId,
@@ -36868,12 +37276,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-Cys2amPa.js");
+			const { bot } = await import("./bot-yVcno1Hw.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-wCGjuSc2.js");
+			const { chat } = await import("./chat-ROy_z3Nh.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36932,7 +37340,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-wCGjuSc2.js");
+	const { chat } = await import("./chat-ROy_z3Nh.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38638,7 +39046,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-wCGjuSc2.js");
+	const { chat } = await import("./chat-ROy_z3Nh.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38733,7 +39141,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-wCGjuSc2.js");
+		const { chat } = await import("./chat-ROy_z3Nh.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,
@@ -39066,7 +39474,7 @@ function formatWorkerSourceLines(sources, refs, context = "") {
 	return lines;
 }
 function formatWorkerDispatchPrompt(input, refs) {
-	const checkout = input.worktree === false ? "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
+	const checkout = input.worktree === false ? input.plainDirectory ? "工作目录：原目录直推模式（worktree: false）。参与目录中含普通非 Git 目录：普通目录不要执行 git init、分支、提交或 PR/MR，直接在该目录内完成工作并验证；Git 仓库仍按既有分支/交付流程处理。需要 Git 的独立 worktree、分支与 PR/MR 对普通目录不可用。" : "工作目录：项目原目录（worktree: false）。先核对当前分支和已有改动，不切分支、不覆盖或提交他人改动；仅按明确授权直推或发布，不默认开 PR。" : "";
 	const repoLines = !input.dispatched && input.worktree !== false && input.repositories?.length ? [
 		`工作目录：${input.ticket.workspaceDir ?? "."}`,
 		"参与仓库（各自为独立的 Git worktree，按下列路径访问）：",
@@ -39728,6 +40136,7 @@ const worker = defineService({
 							workspaceDir: targetDir
 						},
 						worktree: !direct,
+						plainDirectory: direct && (await Promise.all(latestRepos.map((repo) => repository.gitAvailable(repo.repositoryId)))).some((available) => !available),
 						settings: {
 							...settings,
 							uiVideoDemo
@@ -43795,4 +44204,4 @@ async function meshRoomProject(chatId, defaultProjectId, workspaceDirectories) {
 		projectStatus: defaultProjectId ? meshProjectOverrideStatus(projects, defaultProjectId) : meshProjectStatus(projects, room.directories, workspaceDirectories)
 	};
 }
-export { looksLikeUncardedQuestion as $, bot as A, number as At, isChannelAdministrator as B, git$1 as C, db as Ct, isGitChannelId as D, isForbiddenRepoPath as Dt, hasGitCapability as E, DSH_PLUGIN_HOME as Et, chatEnvironment as F, chat as G, registerMissingThreads as H, authorization as I, assertRoleCanReadThread as J, roleModel as K, authorizationDenialMessage as L, repository as M, text as Mt, worktree as N, timestamp as Nt, githubResource as O, digest as Ot, references as P, ChannelError as Pt, isThreadSubscribedForTrigger as Q, askScopeKeyOf as R, courier as S, listChatChannelIds as St, getGitProvider as T, isOpenAsk as Tt, resolveChatTriggerAuthority as U, latestTriggerStrength as V, triggerStrength as W, filterContextThreadsForRole as X, channelResource as Y, filterTicketThreadsForRole as Z, hasTicketApprovalGrant as _, extractChatScopeAndId as _t, worker as a, shortKind as at, resolveEffectiveTicketPolicy as b, resolveGroupPolicy as bt, notifyTicketReady as c, ticketAllowed as ct, server as d, readChatArchive as dt, markThread as et, isMemorySection as f, singlet as ft, findTicketApprovalGrant as g, CHAT_SCENARIO_PRESET_LABELS as gt, consumeTicketApprovalGrant as h, defineService as ht, extractBotScopeAndId as i, requireObserved as it, inbox as j, record$2 as jt, project as k, now as kt, result as l, ticketAuthorizationRequired as lt, channel as m, ticketMedia as mt, formatRoundContext as n, relayChatReplyToReception as nt, notifyFeishuTicketCreated as o, questionParameters as ot, memory as p, deliverable as pt, setting as q, enqueueQuestion as r, replyKey as rt, syncRunningFeishuProgressCards as s, addressedToBot as st, registerDsBot as t, relayChatAskToReception as tt, session as u, triggerRouting as ut, normalizeAndValidateTicketApproval as v, isGroupListened as vt, shell as w, summarizeTicketPullRequests as wt, isBotChannelId as x, isChatChannelId as xt, registerTicketApproval as y, resolveEffectivePersona as yt, askWait as z };
+export { channelResource as $, askWait as A, number as At, hasGitCapability as B, authorization as C, db as Ct, references as D, isForbiddenRepoPath as Dt, inbox as E, DSH_PLUGIN_HOME as Et, triggerStrength as F, worktree as G, githubResource as H, chat as I, setting as J, courier as K, git$1 as L, latestTriggerStrength as M, text as Mt, registerMissingThreads as N, timestamp as Nt, chatEnvironment as O, digest as Ot, resolveChatTriggerAuthority as P, ChannelError as Pt, assertRoleCanReadThread as Q, shell as R, triggerRouting as S, listChatChannelIds as St, bot as T, isOpenAsk as Tt, project as U, isGitChannelId as V, repository as W, ticketAllowed as X, addressedToBot as Y, ticketAuthorizationRequired as Z, hasTicketApprovalGrant as _, extractChatScopeAndId as _t, worker as a, relayChatAskToReception as at, resolveEffectiveTicketPolicy as b, resolveGroupPolicy as bt, notifyTicketReady as c, requireObserved as ct, server as d, readChatArchive as dt, filterContextThreadsForRole as et, isMemorySection as f, singlet as ft, findTicketApprovalGrant as g, CHAT_SCENARIO_PRESET_LABELS as gt, consumeTicketApprovalGrant as h, defineService as ht, extractBotScopeAndId as i, markThread as it, isChannelAdministrator as j, record$2 as jt, askScopeKeyOf as k, now as kt, result as l, shortKind as lt, channel as m, ticketMedia as mt, formatRoundContext as n, isThreadSubscribedForTrigger as nt, notifyFeishuTicketCreated as o, relayChatReplyToReception as ot, memory as p, deliverable as pt, roleModel as q, enqueueQuestion as r, looksLikeUncardedQuestion as rt, syncRunningFeishuProgressCards as s, replyKey as st, registerDsBot as t, filterTicketThreadsForRole as tt, session as u, questionParameters as ut, normalizeAndValidateTicketApproval as v, isGroupListened as vt, authorizationDenialMessage as w, summarizeTicketPullRequests as wt, isBotChannelId as x, isChatChannelId as xt, registerTicketApproval as y, resolveEffectivePersona as yt, getGitProvider as z };

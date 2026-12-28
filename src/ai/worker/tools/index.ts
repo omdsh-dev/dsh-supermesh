@@ -7,6 +7,7 @@ import { deliverable } from '@/service/deliverable'
 import { forge } from '@/service/forge'
 import { inbox } from '@/service/inbox'
 import { references } from '@/service/references'
+import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 
 export const report = defineTool({
@@ -89,6 +90,8 @@ export const report = defineTool({
 
     if (prEntries.length) {
       const projectRepos = await db.repository.listByProject(ticket.projectId)
+      if (projectRepos.length && !(await Promise.all(projectRepos.map(repo => repositoryService.gitAvailable(repo.id)))).some(Boolean))
+        throw new Error('普通目录项目不是 Git 仓库，不支持绑定 PR/MR；请直接在目录内完成交付并省略 changeRequest/pullRequests。')
       const repoById = new Map(projectRepos.map(repo => [repo.id, repo.id]))
       const repoBySlug = new Map(projectRepos.map(repo => [repo.slug, repo.id]))
       const seen = new Set<string>()

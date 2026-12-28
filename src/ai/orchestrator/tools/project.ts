@@ -16,18 +16,19 @@ import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { repository } from '@/service/repository'
 import { session } from '@/service/session'
+import { worktree } from '@/service/worktree'
 
 const REMOTE_URL_PATTERN = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|git@[\w.-]+:)\S+$/i
 
 const SOURCE_KIND_LABELS: Record<RepositorySourceKind, string> = {
-  local: '绑定本地已有 Git 目录（local）',
+  local: '绑定本地已有目录（local，支持 Git 仓库或普通非 Git 目录）',
   clone: '克隆远端仓库（clone）',
   init: '初始化新本地仓库（init）',
 }
 
 export const list_projects = defineTool({
   name: 'list_projects',
-  description: '列出独立仓库与分组项目，包含远端及纯本地 Git 仓库。同一分组的所有仓库作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。',
+  description: '列出独立目录/仓库与分组项目，包含远端及纯本地 Git 仓库、普通非 Git 目录。同一分组的所有仓库与目录作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。',
   parameters: {
     projectId: {
       type: 'string',
@@ -70,13 +71,13 @@ export const list_projects = defineTool({
         byProject.set(repo.projectId, [repo])
     }
 
-    const items = projects.map(project => ({
+    const items = await Promise.all(projects.map(async project => ({
       id: project.id,
       name: project.name,
       isGroup: Boolean(project.isGroup),
       enabled: Boolean(project.enabled),
       defaultMainAgentId: project.defaultMainAgentId,
-      repositories: (byProject.get(project.id) ?? []).map(repo => ({
+      repositories: await Promise.all((byProject.get(project.id) ?? []).map(async repo => ({
         id: repo.id,
         name: repo.name,
         slug: repo.slug,
@@ -85,8 +86,9 @@ export const list_projects = defineTool({
         defaultBranch: repo.defaultBranch,
         sourceKind: repo.sourceKind,
         enabled: Boolean(repo.enabled),
-      })),
-    }))
+        gitAvailable: await worktree.isGitRepository(repo.directory),
+      }))),
+    })))
 
     if (wantsDetailed(args.response_format as ResponseFormat | undefined))
       return shortJson(refs, { projects: items })
@@ -116,6 +118,7 @@ export const list_projects = defineTool({
           defaultBranch: repo.defaultBranch ?? null,
           directory: repo.directory,
           remoteUrl: repo.remoteUrl ?? null,
+          gitAvailable: repo.gitAvailable,
         })),
       }))
     }
@@ -166,13 +169,13 @@ export const create_project = defineTool({
 
 export const request_add_repository = defineTool({
   name: 'request_add_repository',
-  description: '向人类发起「新增/绑定本地 Git 目录（local）、克隆远端仓库（clone）或初始化新本地仓（init）」的确认请求。本工具绝不直接写盘或执行 Git 操作，而是创建带 actionKind=repo_add 的人类确认单（聊天渠道发确认卡，Web 同步进入行动中心），仅在人类明确批准后由后端自动执行落地。',
+  description: '向人类发起「新增/绑定本地目录（local，支持 Git 仓库或普通非 Git 目录，不会自动 git init）、克隆远端仓库（clone）或初始化新本地仓（init）」的确认请求。本工具绝不直接写盘或执行 Git 操作，而是创建带 actionKind=repo_add 的人类确认单（聊天渠道发确认卡，Web 同步进入行动中心），仅在人类明确批准后由后端自动执行落地。',
   parameters: {
     sourceKind: {
       type: 'string',
       enum: ['local', 'clone', 'init'],
       required: true,
-      description: '仓库来源：local=绑定已有本地 Git 目录，clone=克隆远端 URL，init=在受控目录初始化新本地仓。',
+      description: '目录/仓库来源：local=绑定已有本地目录（Git 仓库或普通非 Git 目录），clone=克隆远端 URL，init=在受控目录初始化新本地仓。',
     },
     projectId: {
       type: 'string',
@@ -184,7 +187,7 @@ export const request_add_repository = defineTool({
     },
     directory: {
       type: 'string',
-      description: 'sourceKind=local 时必填已有本地 Git 仓库绝对路径；clone/init 可选目标目录（拒绝 /、$HOME、$DSH_HOME 等敏感路径）。',
+      description: 'sourceKind=local 时必填已有本地目录绝对路径（Git 仓库或普通目录均可）；clone/init 可选目标目录（拒绝 /、$HOME、$DSH_HOME 等敏感路径）。',
     },
     url: {
       type: 'string',
@@ -250,7 +253,11 @@ export const request_add_repository = defineTool({
 
     if (sourceKind === 'local') {
       if (!normalizedDirectory)
-        throw new Error('sourceKind=local 必须提供本地 Git 仓库的绝对路径 directory')
+        throw new Error('sourceKind=local 必须提供本地目录的绝对路径 directory')
+      const facts = await worktree.identify(normalizedDirectory)
+      if (!facts)
+        throw new Error(`目录不存在或不是有效文件夹：${normalizedDirectory}`)
+      normalizedDirectory = facts.directory
       const existing = await db.repository.findByDirectory(normalizedDirectory)
       if (existing)
         throw new Error(`目录 ${normalizedDirectory} 已绑定到仓库 ${existing.name}（${existing.id}）`)
@@ -284,7 +291,7 @@ export const request_add_repository = defineTool({
 
     const targetProjectLabel = project ? `${project.name}（已有项目）` : `${projectName}（将新建项目）`
     const detailLines = [
-      `申请接入 Git 仓库，请人类确认后自动执行落地：`,
+      `申请接入本地目录/仓库，请人类确认后自动执行落地：`,
       `- 目标项目：${targetProjectLabel}`,
       `- 接入方式：${SOURCE_KIND_LABELS[sourceKind]}`,
       ...(name ? [`- 仓库名称：${name}`] : []),

@@ -99,6 +99,7 @@ export default defineHandler(async (event): Promise<RepositoryMutationResult> =>
       'invalid_repository_source_kind',
       'forbidden_repository_path',
       'not_a_git_repository',
+      'invalid_repository_directory',
       'repository_directory_required',
       'repository_url_required',
       'repository_name_required',

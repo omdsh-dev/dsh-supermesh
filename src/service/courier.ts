@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
+import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult, TriggerRow } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type {
   AnswerPort,
@@ -25,10 +25,10 @@ import { isGitChannelId } from '@/channel/git'
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { administrator } from '@/service/administrator'
-import { authorization } from '@/service/authorization'
 import { mainAgent } from '@/service/main-agent'
 import { setting } from '@/service/setting'
 import { ticketMedia } from '@/service/ticket-media'
+import { planSubscriptionRecipients, reviveTicketFromFollowup } from '@/service/ticket-revival'
 import { ticketTarget, triggerRouting } from '@/service/trigger-routing'
 import { formatDeliveryError, formatDeliveryTarget } from '@/utils/display'
 import { repositoryOf } from '@/utils/repository'
@@ -39,9 +39,6 @@ const POLL_HORIZON_MS = 14 * 24 * 3600_000
 
 // 触发邮件 ID 使用历史收件人键，角色改名后重放仍命中同一封邮件。
 const orchestratorDeliveryKey = 'main'
-
-/** 做完的票：人再 @ 可以唤醒它，但它已经不占着这条话题。 */
-const FINISHED_TICKET_STATUS: readonly TicketRow['status'][] = ['done']
 
 /** 同话题投递串行化：同一时刻只允许一条在途，避免重复发言。 */
 const publishing = new Map<string, Promise<void>>()
@@ -121,30 +118,27 @@ export const courier = defineService({
    * 所以只剩已取消的票跟着时，人的话回主编排重新分诊 —— 那里的新活要重新接受；
    * 机器人和 CI 在同样的情况下只是上下文，不叫醒任何人。
    *
-   * 一条话题可以先后跟过多张票（做完的那张不挡新活）。当前工作线是最后一张：
-   * 只要还有活票跟着，人新的 @ 就归它，更早的终态票不能被一起拉起来变成两条并行的工作线。
+   * 一条话题可以先后跟过多张票。活票照旧跟进；已结束票保留订阅，
+   * 人在话题上的新消息会恢复它。只有一张结束票时直接恢复；多张结束票需要
+   * 正文票号或引用消息明确指出一张且不牵涉已取消票，否则交主编排分诊，
+   * 不默认忽略也不乱拉起。
    */
-  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
-    const revive: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const follow: { ticket: TicketRow, target: TriggerTarget }[] = []
-    const followers = input.tickets.filter(ticket => ticket.status !== 'cancelled')
-    const current = followers.at(-1)
-    const working = followers.some(ticket => !FINISHED_TICKET_STATUS.includes(ticket.status))
-    for (const ticket of followers) {
-      const target = courier.route(input.thread, ticket)
-      if (FINISHED_TICKET_STATUS.includes(ticket.status)) {
-        // 重读同一条旧 @ 不算新事实：只有第一次读到、或编辑后补上 @ 才唤醒。
-        if (!working && input.fresh && input.mentioned && ticket.id === current?.id)
-          revive.push({ ticket, target })
-        continue
-      }
-      follow.push({ ticket, target })
-    }
-    if (followers.length)
-      return { revive, follow, fallback: null }
+  recipients(input: { thread: ThreadRow, tickets: TicketRow[], human: boolean, mentioned: boolean, fresh: boolean, body?: string, pointedTicketIds?: readonly string[] }): { revive: { ticket: TicketRow, target: TriggerTarget }[], follow: { ticket: TicketRow, target: TriggerTarget }[], fallback: TriggerTarget | null } {
+    const plan = planSubscriptionRecipients({
+      tickets: input.tickets,
+      human: input.human,
+      fresh: input.fresh,
+      body: input.body,
+      pointedTicketIds: input.pointedTicketIds,
+    })
+    const revive = plan.revive.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
+    const follow = plan.follow.map(ticket => ({ ticket, target: courier.route(input.thread, ticket) }))
     // 判过 ignore 的话题不再打扰主编排，除非有人又 @ 了我们 —— 与未订阅话题的准入规则一致。
     const ignored = input.thread.triage === 'ignored' && !input.mentioned
-    return { revive, follow, fallback: input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator', ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null }
+    const fallback = input.fresh && input.human && !ignored ? { key: orchestratorDeliveryKey, type: 'orchestrator' as const, ...(input.thread.mainAgentId ? { mainAgentId: input.thread.mainAgentId } : {}), projectId: input.thread.projectId, ticketId: null } : null
+    if (input.tickets.some(ticket => ticket.status !== 'cancelled') && !plan.triage)
+      return { revive, follow, fallback: null }
+    return { revive, follow, fallback }
   },
   async ingest(port: IngestPort, thread: ThreadRow, row: ChannelRow, kind: 'open' | 'comment' | 'close', baseline: string, sourceKind: string): Promise<void> {
     const bots = await port.bots()
@@ -226,7 +220,7 @@ export const courier = defineService({
     if (subscriptions.length) {
       const tickets = (await Promise.all(subscriptions.map(ticketId => db.ticket.findById(ticketId))))
         .filter((ticket): ticket is TicketRow => ticket !== undefined)
-      const plan = courier.recipients({ thread, tickets, human, mentioned, fresh })
+      const plan = courier.recipients({ thread, tickets, human, mentioned, fresh, body })
       const current = await triggerRouting.state(id)
       const state = current?.state
       requeued = Boolean(state?.requeued)
@@ -246,16 +240,8 @@ export const courier = defineService({
         return !state || (state.fanout.includes(ticketId) && !returned.has(ticketId))
       }
       for (const { ticket, target } of plan.revive.filter(item => allowed(item.ticket.id))) {
-        const decision = await authorization.recheck(ticket.id)
-        if (!decision.allowed) {
-          await authorization.notifyDenied(ticket.id, decision)
+        if (!(await reviveTicketFromFollowup({ ticket, triggerId: id, body, at, human })))
           continue
-        }
-        if (!(await db.ticket.revive(ticket.id, at)))
-          continue
-        if (human)
-          await ticketMedia.ingestFromText(ticket.id, body, { sourceTriggerId: id, createdAt: at }).catch(() => undefined)
-        await db.worker.queue(ticket.id, ticket.projectId, undefined, false, 'human')
         offer(target, `发给工单 ${ticket.id} 的项目编排，并重新唤醒该工单`)
         pendingClaims.push(ticket.id)
       }
@@ -331,12 +317,12 @@ export const courier = defineService({
       await db.inbox.answerByUser(id, answer, now())
   },
   async publish<Resource>(port: DeliveryPort<Resource>, inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
-    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string } }> => {
+    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string }, trigger: TriggerRow }> => {
       if (row.type !== 'user' || !['notice', 'ask'].includes(row.kind) || !row.triggerId)
         throw new ChannelError('invalid_delivery')
       const trigger = await db.trigger.findById(row.triggerId)
       const thread = trigger && await db.thread.findById(trigger.threadId)
-      if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
+      if (!trigger || !thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
       const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
@@ -351,7 +337,7 @@ export const courier = defineService({
         if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id))
           throw new ChannelError('unsubscribed_thread')
       }
-      return { thread, target, project }
+      return { thread, target, project, trigger }
     }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
@@ -404,7 +390,7 @@ export const courier = defineService({
           const current = await db.inbox.findById(row.id)
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
-          await destination(current)
+          const { trigger } = await destination(current)
           await db.inbox.markSending(row.id)
           posting = true
           let body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
@@ -427,7 +413,7 @@ export const courier = defineService({
                 body = `${body}\n\n${extraLines.join('\n')}`
             }
           }
-          remote = await port.post(target, `${body}\n\n${marker}`, signal)
+          remote = await port.post(target, `${body}\n\n${marker}`, signal, { triggerId: trigger.id, triggerUrl: trigger.url })
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))
           throw new ChannelError('managed_comment_mismatch')

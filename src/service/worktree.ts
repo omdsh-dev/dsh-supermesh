@@ -45,6 +45,10 @@ export interface RepoPeekResult {
   isWorktree: boolean
 }
 
+export interface RepoDirectoryFacts extends RepoPeekResult {
+  isGit: boolean
+}
+
 export interface PrepareRepoWorktreeInput {
   repositoryId: string
   directory: string
@@ -93,44 +97,36 @@ export const worktree = defineService({
   },
   peek: singlet(
     directory => `worktree:peek:${resolve(directory)}`,
-    async (directory: string): Promise<RepoPeekResult | null> => {
-      const root = await realpath(directory)
-      let gitEntry
+    directory => peekGitFacts(directory),
+  ),
+  identify: singlet(
+    directory => `worktree:identify:${process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory)}`,
+    async (directory: string): Promise<RepoDirectoryFacts | null> => {
+      let root: string
       try {
-        gitEntry = await lstat(join(root, '.git'))
+        root = await realpath(directory)
       }
       catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
           return null
         throw error
       }
-      const isWorktree = gitEntry.isFile()
-      if (gitEntry.isDirectory()) {
-        const parsed = await readOriginFromConfig(join(root, '.git', 'config'))
-        if (parsed !== undefined) {
-          const defaultBranch = await detectBranchFast(root)
-          return { directory: root, remoteUrl: parsed, defaultBranch, isWorktree: false }
-        }
-      }
-      let gitRoot: string
-      try {
-        gitRoot = await git(root, ['rev-parse', '--show-toplevel'])
-      }
-      catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 128 && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.includes('not a git repository'))
-          return null
-        throw error
-      }
-      if (!samePath(gitRoot, root))
+      const entry = await lstat(root).catch(() => undefined)
+      if (!entry?.isDirectory())
         return null
-      const remotes = (await git(root, ['remote'])).split('\n').filter(Boolean)
-      const remoteUrl = remotes.includes('origin')
-        ? await git(root, ['config', '--get', 'remote.origin.url']).catch(() => null)
-        : null
-      const defaultBranch = await detectDefaultBranch(root)
-      return { directory: root, remoteUrl, defaultBranch, isWorktree }
+      const facts = await peekGitFacts(root).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 128))
+          return null
+        throw error
+      })
+      return facts
+        ? { ...facts, isGit: true }
+        : { directory: root, remoteUrl: null, defaultBranch: null, isWorktree: false, isGit: false }
     },
   ),
+  async isGitRepository(directory: string): Promise<boolean> {
+    return Boolean(await peekGitFacts(directory).catch(() => null))
+  },
   async detectDefaultBranch(directory: string): Promise<string> {
     return detectDefaultBranch(directory)
   },
@@ -211,6 +207,7 @@ export const worktree = defineService({
   ): Promise<void> {
     for (const repo of repos) {
       const root = await realpath(repo.directory)
+      await requireGitWorktreeRoot(root)
       const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root)
       const desiredBranch = options?.branch?.trim() || repo.branch?.trim() || worktreeBranch(options?.title ?? '', ticketId)
       if (!isSafeWorktreeName(desiredBranch))
@@ -395,6 +392,7 @@ async function prepareSingleRepoWorktree(
   enterReused = false,
 ): Promise<PreparedRepoWorktree> {
   const root = await realpath(repo.directory)
+  await requireGitWorktreeRoot(root)
   const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(root)
   const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId)
   if (!isSafeWorktreeName(desiredBranch))
@@ -813,6 +811,50 @@ async function resolveBaseRef(root: string, baseBranch: string): Promise<string>
   if (!hasHead)
     throw new Error('repository_has_no_commits')
   return 'HEAD'
+}
+
+async function peekGitFacts(directory: string): Promise<RepoPeekResult | null> {
+  const root = await realpath(directory)
+  let gitEntry
+  try {
+    gitEntry = await lstat(join(root, '.git'))
+  }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))
+      return null
+    throw error
+  }
+  const isWorktree = gitEntry.isFile()
+  if (gitEntry.isDirectory()) {
+    const parsed = await readOriginFromConfig(join(root, '.git', 'config'))
+    if (parsed !== undefined) {
+      const defaultBranch = await detectBranchFast(root)
+      return { directory: root, remoteUrl: parsed, defaultBranch, isWorktree: false }
+    }
+  }
+  let gitRoot: string
+  try {
+    gitRoot = await git(root, ['rev-parse', '--show-toplevel'])
+  }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 128 && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.includes('not a git repository'))
+      return null
+    throw error
+  }
+  if (!samePath(gitRoot, root))
+    return null
+  const remotes = (await git(root, ['remote'])).split('\n').filter(Boolean)
+  const remoteUrl = remotes.includes('origin')
+    ? await git(root, ['config', '--get', 'remote.origin.url']).catch(() => null)
+    : null
+  const defaultBranch = await detectDefaultBranch(root)
+  return { directory: root, remoteUrl, defaultBranch, isWorktree }
+}
+
+async function requireGitWorktreeRoot(root: string): Promise<void> {
+  if (await peekGitFacts(root).then(Boolean, () => false))
+    return
+  throw new Error(`git_required: 目录 ${root} 不是 Git 仓库，不能创建 Git worktree；普通目录项目请改用原目录直接执行（worktree: false），或在目录中自行执行 git init 后再使用独立工作树。`)
 }
 
 async function detectBranchFast(root: string): Promise<string | null> {

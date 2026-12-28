@@ -153,6 +153,8 @@ async function inspectRepositoryDiff(repo: TicketRepositoryWithRepo): Promise<Re
   const headBranch = repo.branch
   if (!cwd)
     return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch, repo.status === 'merged' || repo.status === 'closed' ? null : 'repository_directory_missing')
+  if (!(await worktree.isGitRepository(cwd)))
+    return emptyDiff(repo.baseBranch ?? repo.defaultBranch, headBranch)
 
   const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null)
   const baseRef = await resolveBaseRef(cwd, baseBranch)
@@ -305,8 +307,8 @@ function normalizeRenamePath(raw: string): string {
   return raw
 }
 
-function availableMergeMethodsOf(repo: TicketRepositoryWithRepo, deliveryMode: TicketDeliveryMode, diff: RepositoryDiffSummary): MergeMethod[] {
-  if (deliveryMode === 'task' || repo.status === 'merged' || repo.status === 'closed')
+function availableMergeMethodsOf(repo: TicketRepositoryWithRepo, deliveryMode: TicketDeliveryMode, diff: RepositoryDiffSummary, gitAvailable: boolean): MergeMethod[] {
+  if (!gitAvailable || deliveryMode === 'task' || repo.status === 'merged' || repo.status === 'closed')
     return []
   if (repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed')
     return ['pr', 'merge', 'squash']
@@ -421,7 +423,10 @@ export const result = defineService({
       }
     }
     const repositories: TicketRepositoryResultView[] = await Promise.all(repoRows.map(async (row) => {
-      const diff = await inspectRepositoryDiff(row)
+      const [diff, gitAvailable] = await Promise.all([
+        inspectRepositoryDiff(row),
+        worktree.isGitRepository(row.directory),
+      ])
       return {
         repositoryId: row.repositoryId,
         repositoryName: row.repositoryName,
@@ -429,6 +434,7 @@ export const result = defineService({
         directory: row.directory,
         remoteUrl: row.remoteUrl,
         sourceKind: row.sourceKind,
+        gitAvailable,
         worktreePath: row.worktreePath,
         branch: row.branch,
         baseBranch: row.baseBranch ?? diff.baseBranch,
@@ -439,7 +445,7 @@ export const result = defineService({
         mergeMethod: row.mergeMethod,
         mergedAt: row.mergedAt,
         mergeError: row.mergeError,
-        availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff),
+        availableMergeMethods: availableMergeMethodsOf(row, ticket.deliveryMode, diff, gitAvailable),
         diff,
       }
     }))
@@ -499,6 +505,19 @@ export const result = defineService({
     if (!repo)
       throw new Error('ticket_repository_not_found')
     const method: MergeMethod = options.method ?? (repo.prUrl && repo.prState !== 'merged' && repo.prState !== 'closed' ? 'pr' : 'merge')
+    if (!(await worktree.isGitRepository(repo.directory))) {
+      return {
+        ok: false,
+        repositoryId: repo.repositoryId,
+        repositoryName: repo.repositoryName,
+        method,
+        conflict: false,
+        conflictFiles: [],
+        error: 'git_required: 普通目录不是 Git 仓库，不支持 Git 合并；无需合入，请直接接受/结单完成验收。',
+        mergedAt: null,
+        ticketDone: false,
+      }
+    }
     if (repo.status === 'merged') {
       return {
         ok: true,

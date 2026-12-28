@@ -1,4 +1,4 @@
-import { $ as looksLikeUncardedQuestion, A as bot, At as number, B as isChannelAdministrator, C as git, Ct as db, D as isGitChannelId, Dt as isForbiddenRepoPath, E as hasGitCapability, Et as DSH_PLUGIN_HOME, F as chatEnvironment, G as chat, H as registerMissingThreads, I as authorization, J as assertRoleCanReadThread, K as roleModel, L as authorizationDenialMessage, M as repository, Mt as text, N as worktree, Nt as timestamp, O as githubResource, Ot as digest, P as references, Pt as ChannelError, Q as isThreadSubscribedForTrigger, R as askScopeKeyOf, S as courier, St as listChatChannelIds, T as getGitProvider, Tt as isOpenAsk, U as resolveChatTriggerAuthority, V as latestTriggerStrength, W as triggerStrength, X as filterContextThreadsForRole, Y as channelResource, Z as filterTicketThreadsForRole, _ as hasTicketApprovalGrant, _t as extractChatScopeAndId, a as worker$1, at as shortKind, b as resolveEffectiveTicketPolicy, bt as resolveGroupPolicy, c as notifyTicketReady, ct as ticketAllowed, d as server, dt as readChatArchive, et as markThread, f as isMemorySection, ft as singlet, g as findTicketApprovalGrant, gt as CHAT_SCENARIO_PRESET_LABELS, h as consumeTicketApprovalGrant, ht as defineService, i as extractBotScopeAndId, it as requireObserved, j as inbox, jt as record, k as project, kt as now, l as result, lt as ticketAuthorizationRequired, m as channel, mt as ticketMedia, n as formatRoundContext, nt as relayChatReplyToReception, o as notifyFeishuTicketCreated, ot as questionParameters, p as memory, pt as deliverable, q as setting, r as enqueueQuestion, rt as replyKey, s as syncRunningFeishuProgressCards, st as addressedToBot, t as registerDsBot, tt as relayChatAskToReception, u as session, ut as triggerRouting, v as normalizeAndValidateTicketApproval, vt as isGroupListened, w as shell, wt as summarizeTicketPullRequests, x as isBotChannelId, xt as isChatChannelId, y as registerTicketApproval, yt as resolveEffectivePersona, z as askWait } from "./room-Cg7dDz2z.js";
+import { $ as channelResource, A as askWait, At as number, B as hasGitCapability, C as authorization, Ct as db, D as references, Dt as isForbiddenRepoPath, E as inbox, Et as DSH_PLUGIN_HOME, F as triggerStrength, G as worktree, H as githubResource, I as chat, J as setting, K as courier, L as git, M as latestTriggerStrength, Mt as text, N as registerMissingThreads, Nt as timestamp, O as chatEnvironment, Ot as digest, P as resolveChatTriggerAuthority, Pt as ChannelError, Q as assertRoleCanReadThread, R as shell, S as triggerRouting, St as listChatChannelIds, T as bot, Tt as isOpenAsk, U as project, V as isGitChannelId, W as repository, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as extractChatScopeAndId, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveGroupPolicy, c as notifyTicketReady, ct as requireObserved, d as server, dt as readChatArchive, et as filterContextThreadsForRole, f as isMemorySection, ft as singlet, g as findTicketApprovalGrant, gt as CHAT_SCENARIO_PRESET_LABELS, h as consumeTicketApprovalGrant, ht as defineService, i as extractBotScopeAndId, it as markThread, j as isChannelAdministrator, jt as record, k as askScopeKeyOf, kt as now, l as result, lt as shortKind, m as channel, mt as ticketMedia, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as deliverable, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as isGroupListened, w as authorizationDenialMessage, wt as summarizeTicketPullRequests, x as isBotChannelId, xt as isChatChannelId, y as registerTicketApproval, yt as resolveEffectivePersona, z as getGitProvider } from "./room-B0UitEeN.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2343,7 +2343,7 @@ const escalate = defineTool({
 // src/ai/manager/tools/repository.ts
 const list_repositories = defineTool({
 	name: "list_repositories",
-	description: "列出当前项目绑定的全部 Git 仓库（含本地路径、slug、远端地址、默认分支、来源类型与启停状态），供多仓核对与 dispatch_worker 选择参与仓库。",
+	description: "列出当前项目绑定的全部目录与仓库（含本地路径、slug、远端地址、默认分支、来源类型、启停状态与是否为 Git 仓库 gitAvailable），供多仓核对与 dispatch_worker 选择参与仓库。",
 	parameters: {
 		enabledOnly: {
 			type: "boolean",
@@ -2365,7 +2365,8 @@ const list_repositories = defineTool({
 		const identity = await session.resolve(exec.agent?.session.id ?? "");
 		if (!identity) throw new Error("当前会话没有 Supermesh 身份");
 		if (identity.role !== "manager" || !identity.projectId) throw new Error("仅项目编排可调用");
-		const rows = (args.enabledOnly ? await db.repository.listEnabledByProject(identity.projectId) : await db.repository.listByProject(identity.projectId)).map((repo) => ({
+		const repos = args.enabledOnly ? await db.repository.listEnabledByProject(identity.projectId) : await db.repository.listByProject(identity.projectId);
+		const rows = await Promise.all(repos.map(async (repo) => ({
 			id: repo.id,
 			name: repo.name,
 			slug: repo.slug,
@@ -2373,8 +2374,9 @@ const list_repositories = defineTool({
 			remoteUrl: repo.remoteUrl,
 			defaultBranch: repo.defaultBranch,
 			sourceKind: repo.sourceKind,
-			enabled: Boolean(repo.enabled)
-		}));
+			enabled: Boolean(repo.enabled),
+			gitAvailable: await repository.gitAvailable(repo.id)
+		})));
 		const refs = await references.load(identity);
 		if (wantsDetailed(args.response_format)) return shortJson(refs, {
 			projectId: identity.projectId,
@@ -2788,7 +2790,7 @@ async function resolveWorkerRepositories(projectId, ticketId, requested) {
 }
 const dispatch_worker = defineTool({
 	name: "dispatch_worker",
-	description: "给本项目的一张票拉起单 Worker，在参与仓库的独立 worktree 中协同执行；复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。",
+	description: "给本项目的一张票拉起单 Worker，在参与仓库的独立 worktree 中协同执行；普通非 Git 目录项目不支持 worktree（会提示需要 Git），请传 worktree: false 直接在该目录执行，系统不会自动 git init。复用工单已绑仓库或显式指定 repositoryIds[]（多仓项目禁止隐式全仓挂载）。人工触发或人工跟进的任务优先派工，并发槽位满时自动排队。",
 	parameters: {
 		ticketId: {
 			type: "string",
@@ -2802,7 +2804,7 @@ const dispatch_worker = defineTool({
 		},
 		worktree: {
 			type: "boolean",
-			description: "默认 true，为参与仓库创建本票独立 worktree。仅在发布版本或用户明确要求直推当前分支时传 false。"
+			description: "默认 true，为参与仓库创建本票独立 worktree（需要参与目录是 Git 仓库）。仅在发布版本、用户明确要求直推当前分支，或参与目录是普通非 Git 目录时传 false（原目录直接执行，不创建分支/PR）。"
 		},
 		branch: {
 			type: "string",
@@ -2831,8 +2833,13 @@ const dispatch_worker = defineTool({
 		const decision = await authorization.recheck(current.id);
 		if (!decision.allowed) throw new Error(authorizationDenialMessage(current.id, decision.reason));
 		const repoSlugs = await resolveWorkerRepositories(identity.projectId, current.id, args.repositoryIds);
+		const boundRepos = await db.ticketRepository.listWithRepositoryByTicket(current.id);
+		if (isolated) {
+			const nonGit = [];
+			for (const bound of boundRepos) if (!await repository.gitAvailable(bound.repositoryId)) nonGit.push(bound.repositorySlug);
+			if (nonGit.length) throw new Error(`普通目录项目不支持 Git worktree：${nonGit.join("、")} 不是 Git 仓库，无法创建独立工作树或分支。请改用 worktree: false 直接在该目录内执行（系统不会自动 git init，也不走分支/PR 流程）；如需独立工作树，请由用户自行在目录中执行 git init。`);
+		}
 		if (targetBranch) {
-			const boundRepos = await db.ticketRepository.listByTicket(current.id);
 			const now = (/* @__PURE__ */ new Date()).toISOString();
 			for (const bound of boundRepos) await db.ticketRepository.setWorktree(current.id, bound.repositoryId, {
 				worktreePath: bound.worktreePath,
@@ -3983,13 +3990,13 @@ const request_group_preset_change = defineTool({
 // src/ai/orchestrator/tools/project.ts
 const REMOTE_URL_PATTERN = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|git@[\w.-]+:)\S+$/i;
 const SOURCE_KIND_LABELS = {
-	local: "绑定本地已有 Git 目录（local）",
+	local: "绑定本地已有目录（local，支持 Git 仓库或普通非 Git 目录）",
 	clone: "克隆远端仓库（clone）",
 	init: "初始化新本地仓库（init）"
 };
 const list_projects = defineTool({
 	name: "list_projects",
-	description: "列出独立仓库与分组项目，包含远端及纯本地 Git 仓库。同一分组的所有仓库作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。",
+	description: "列出独立目录/仓库与分组项目，包含远端及纯本地 Git 仓库、普通非 Git 目录。同一分组的所有仓库与目录作为一个项目处理，共用 projectId。可按 projectId 查看单个项目，或筛选仅启用项目。",
 	parameters: {
 		projectId: {
 			type: "string",
@@ -4028,13 +4035,13 @@ const list_projects = defineTool({
 			if (list) list.push(repo);
 			else byProject.set(repo.projectId, [repo]);
 		}
-		const items = projects.map((project) => ({
+		const items = await Promise.all(projects.map(async (project) => ({
 			id: project.id,
 			name: project.name,
 			isGroup: Boolean(project.isGroup),
 			enabled: Boolean(project.enabled),
 			defaultMainAgentId: project.defaultMainAgentId,
-			repositories: (byProject.get(project.id) ?? []).map((repo) => ({
+			repositories: await Promise.all((byProject.get(project.id) ?? []).map(async (repo) => ({
 				id: repo.id,
 				name: repo.name,
 				slug: repo.slug,
@@ -4042,9 +4049,10 @@ const list_projects = defineTool({
 				remoteUrl: repo.remoteUrl,
 				defaultBranch: repo.defaultBranch,
 				sourceKind: repo.sourceKind,
-				enabled: Boolean(repo.enabled)
-			}))
-		}));
+				enabled: Boolean(repo.enabled),
+				gitAvailable: await worktree.isGitRepository(repo.directory)
+			})))
+		})));
 		if (wantsDetailed(args.response_format)) return shortJson(refs, { projects: items });
 		const view = shortenValue(refs, items, "p");
 		const lines = [toon({ projects: view.map((project) => ({
@@ -4064,7 +4072,8 @@ const list_projects = defineTool({
 				enabled: repo.enabled,
 				defaultBranch: repo.defaultBranch ?? null,
 				directory: repo.directory,
-				remoteUrl: repo.remoteUrl ?? null
+				remoteUrl: repo.remoteUrl ?? null,
+				gitAvailable: repo.gitAvailable
 			})) }));
 		}
 		return lines.join("\n");
@@ -4112,7 +4121,7 @@ const create_project = defineTool({
 });
 const request_add_repository = defineTool({
 	name: "request_add_repository",
-	description: "向人类发起「新增/绑定本地 Git 目录（local）、克隆远端仓库（clone）或初始化新本地仓（init）」的确认请求。本工具绝不直接写盘或执行 Git 操作，而是创建带 actionKind=repo_add 的人类确认单（聊天渠道发确认卡，Web 同步进入行动中心），仅在人类明确批准后由后端自动执行落地。",
+	description: "向人类发起「新增/绑定本地目录（local，支持 Git 仓库或普通非 Git 目录，不会自动 git init）、克隆远端仓库（clone）或初始化新本地仓（init）」的确认请求。本工具绝不直接写盘或执行 Git 操作，而是创建带 actionKind=repo_add 的人类确认单（聊天渠道发确认卡，Web 同步进入行动中心），仅在人类明确批准后由后端自动执行落地。",
 	parameters: {
 		sourceKind: {
 			type: "string",
@@ -4122,7 +4131,7 @@ const request_add_repository = defineTool({
 				"init"
 			],
 			required: true,
-			description: "仓库来源：local=绑定已有本地 Git 目录，clone=克隆远端 URL，init=在受控目录初始化新本地仓。"
+			description: "目录/仓库来源：local=绑定已有本地目录（Git 仓库或普通非 Git 目录），clone=克隆远端 URL，init=在受控目录初始化新本地仓。"
 		},
 		projectId: {
 			type: "string",
@@ -4134,7 +4143,7 @@ const request_add_repository = defineTool({
 		},
 		directory: {
 			type: "string",
-			description: "sourceKind=local 时必填已有本地 Git 仓库绝对路径；clone/init 可选目标目录（拒绝 /、$HOME、$DSH_HOME 等敏感路径）。"
+			description: "sourceKind=local 时必填已有本地目录绝对路径（Git 仓库或普通目录均可）；clone/init 可选目标目录（拒绝 /、$HOME、$DSH_HOME 等敏感路径）。"
 		},
 		url: {
 			type: "string",
@@ -4194,7 +4203,10 @@ const request_add_repository = defineTool({
 		const slug = args.slug?.trim();
 		const defaultBranch = args.defaultBranch?.trim();
 		if (sourceKind === "local") {
-			if (!normalizedDirectory) throw new Error("sourceKind=local 必须提供本地 Git 仓库的绝对路径 directory");
+			if (!normalizedDirectory) throw new Error("sourceKind=local 必须提供本地目录的绝对路径 directory");
+			const facts = await worktree.identify(normalizedDirectory);
+			if (!facts) throw new Error(`目录不存在或不是有效文件夹：${normalizedDirectory}`);
+			normalizedDirectory = facts.directory;
 			const existing = await db.repository.findByDirectory(normalizedDirectory);
 			if (existing) throw new Error(`目录 ${normalizedDirectory} 已绑定到仓库 ${existing.name}（${existing.id}）`);
 		} else if (sourceKind === "clone") {
@@ -4221,7 +4233,7 @@ const request_add_repository = defineTool({
 		};
 		const targetProjectLabel = project ? `${project.name}（已有项目）` : `${projectName}（将新建项目）`;
 		const message = [
-			`申请接入 Git 仓库，请人类确认后自动执行落地：`,
+			`申请接入本地目录/仓库，请人类确认后自动执行落地：`,
 			`- 目标项目：${targetProjectLabel}`,
 			`- 接入方式：${SOURCE_KIND_LABELS[sourceKind]}`,
 			...name ? [`- 仓库名称：${name}`] : [],
@@ -5945,6 +5957,7 @@ const report = defineTool({
 		}
 		if (prEntries.length) {
 			const projectRepos = await db.repository.listByProject(ticket.projectId);
+			if (projectRepos.length && !(await Promise.all(projectRepos.map((repo) => repository.gitAvailable(repo.id)))).some(Boolean)) throw new Error("普通目录项目不是 Git 仓库，不支持绑定 PR/MR；请直接在目录内完成交付并省略 changeRequest/pullRequests。");
 			const repoById = new Map(projectRepos.map((repo) => [repo.id, repo.id]));
 			const repoBySlug = new Map(projectRepos.map((repo) => [repo.slug, repo.id]));
 			const seen = /* @__PURE__ */ new Set();
@@ -6125,7 +6138,7 @@ async function injectMainAgentMemory(agent, mainAgentId) {
 		}
 	}));
 }
-async function handleAgentCreated(ctx, agent, source) {
+async function restoreAgentRuntime(ctx, agent, options = {}) {
 	const role = await session.attach(agent);
 	if (role === "worker") ctx.effect(() => agent.ctx.effect(() => {
 		const disposers = [
@@ -6159,19 +6172,24 @@ async function handleAgentCreated(ctx, agent, source) {
 	if (!role) return;
 	await attachAgentSkills(ctx, agent, role);
 	const identity = await session.resolve(agent.id);
-	if (identity) await chatEnvironment.attach(agent, identity);
+	if (identity) await ctx.effect(async function* () {
+		yield await agent.ctx.effect(() => chatEnvironment.attach(agent, identity), "supermesh:agent-chat-environment");
+	}, "supermesh:agent-chat-environment");
 	const configured = await roleModel.resolveEffective(role, { mainAgentId: identity?.mainAgentId });
 	if (configured) await roleModel.initialize(agent, configured).catch((error) => {
 		ctx.logger.warn("supermesh: role model init failed for %s: %s", role, error instanceof Error ? error.message : String(error));
 	});
 	if (role === "worker") return;
-	if ((role === "orchestrator" || role === "reception") && (!source || source === "startup" || source === "clear" || source === "compact")) await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error) => {
+	if (!options.restore && (role === "orchestrator" || role === "reception") && (!options.source || options.source === "startup" || options.source === "clear" || options.source === "compact")) await injectMainAgentMemory(agent, identity?.mainAgentId).catch((error) => {
 		ctx.logger.warn("supermesh: memory injection failed for %s: %s", role, error instanceof Error ? error.message : String(error));
 	});
 	ctx.effect(() => agent.ctx.on("agent/status", ({ status }) => {
 		if (status === "idle") inbox.notify(agent).catch((error) => ctx.logger.error(error));
 	}), "supermesh:mailbox-notice");
-	await inbox.notify(agent);
+	if (!options.restore) await inbox.notify(agent);
+}
+async function handleAgentCreated(ctx, agent, source) {
+	await restoreAgentRuntime(ctx, agent, { source });
 }
 // src/events/session-event.ts
 async function handleSessionEvent(source, event) {
@@ -6531,6 +6549,7 @@ async function activate() {
 		await scheduler.ready();
 		await setting.load().catch(() => void 0);
 		await session.workspace();
+		await session.syncWorkers();
 		if (await session.findOrchestrator()) await session.create("orchestrator", {});
 		await project.sync();
 		restoreShell = await shell.start();
@@ -6651,15 +6670,8 @@ async function apply(ctx) {
 	await ctx.effect(async function* () {
 		yield server(ctx, { admit: (event) => ctx.connection.admit({ headers: event.req.headers }) });
 		yield await skill.install(ctx);
-		for (const agent of existing) {
-			const identity = await session.resolve(agent.id);
-			if (identity && ctx.agents.get(agent.id) === agent) await attachAgentSkills(ctx, agent, identity.role);
-		}
+		for (const agent of existing) if (ctx.agents.get(agent.id) === agent) await restoreAgentRuntime(ctx, agent, { restore: true });
 		yield await runtime.start();
 	}, "supermesh:runtime");
-	for (const agent of existing) {
-		const identity = await session.resolve(agent.id);
-		if (identity && ctx.agents.get(agent.id) === agent) await chatEnvironment.attach(agent, identity);
-	}
 }
 export { apply, inject };
