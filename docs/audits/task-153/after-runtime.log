@@ -1,0 +1,13 @@
+
+ RUN  v4.1.12 G:/Projects/dsh-supermesh/.agents/worktrees/dsh/fix-chief-orchestrator-routing
+
+ ✓ |unit| test/supermesh-runtime.test.ts (91 tests | 88 skipped) 3870ms
+     ✓ chatEnvironment: chat environment injects a scoped snapshot, emits revisioned diffs and resyncs after target_gone  1296ms
+     ✓ chiefOrchestratorRouting: DS Bot Chief stays an external chat bot: reception delegates to the orchestrator inbox while explicit chat and bot-trigger guards hold  1305ms
+     ✓ replyPurposeDedupe: ack does not block result, same-purpose duplicates return the existing row across roles, unready results fail, and ask_user owns questions  1267ms
+
+ Test Files  1 passed (1)
+      Tests  3 passed | 88 skipped (91)
+   Start at  00:41:15
+   Duration  4.01s (transform 23ms, setup 20ms, import 16ms, tests 3.87s, environment 0ms)
+

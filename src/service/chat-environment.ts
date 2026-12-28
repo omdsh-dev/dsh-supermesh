@@ -130,13 +130,27 @@ function groupName(value: string | undefined, channelId: MessagingChannelId): st
   return clean
 }
 
-function botLabel(bot: Pick<ChatEnvironmentBot, 'name' | 'main' | 'self' | 'role'>): string {
-  const tags = [
-    bot.main ? 'main' : undefined,
-    bot.self ? 'self' : undefined,
-    bot.role && bot.role !== 'main' ? bot.role : undefined,
-  ].filter((tag): tag is string => Boolean(tag))
-  return `${bot.name}${tags.length ? ` (${tags.join(', ')})` : ''}`
+export type InternalRole = 'reception' | 'orchestrator' | 'manager' | 'worker'
+
+const INTERNAL_ROLE_ALIASES: ReadonlyMap<string, InternalRole> = new Map([
+  ['reception', 'reception'],
+  ['前台', 'reception'],
+  ['前台接待', 'reception'],
+  ['orchestrator', 'orchestrator'],
+  ['主编排', 'orchestrator'],
+  ['后台主编排', 'orchestrator'],
+  ['manager', 'manager'],
+  ['项目编排', 'manager'],
+  ['worker', 'worker'],
+  ['执行会话', 'worker'],
+])
+
+export function internalRoleOf(value: string): InternalRole | undefined {
+  return INTERNAL_ROLE_ALIASES.get(value.trim().toLowerCase())
+}
+
+function botLabel(bot: Pick<ChatEnvironmentBot, 'name' | 'self'>): string {
+  return `${bot.name}${bot.self ? ' (self)' : ''}`
 }
 
 function describeBot(bot: ChatEnvironmentBot): string {
@@ -189,7 +203,6 @@ async function buildFullEnvironment(): Promise<FullEnvironment> {
               name: entry.name,
               ...(entry.role ? { role: entry.role } : {}),
               self: entry.self,
-              main: entry.main,
               memberGroupKeys: new Set(),
             })
           }
@@ -350,7 +363,7 @@ function fullSignatureOf(environment: FullEnvironment): string {
       self: channel.dsBot.self,
       admin: channel.dsBot.admin,
       unavailable: channel.dsBot.unavailable ?? false,
-      bots: channel.dsBot.bots && [...channel.dsBot.bots.values()].map(bot => [bot.id, bot.name, bot.role ?? '', bot.self, bot.main, bot.target]),
+      bots: channel.dsBot.bots && [...channel.dsBot.bots.values()].map(bot => [bot.id, bot.name, bot.role ?? '', bot.self, bot.target]),
       groups: channel.dsBot.groups && [...channel.dsBot.groups.values()].map(group => [
         group.key,
         group.name,
@@ -498,7 +511,6 @@ async function visibleEnvironment(full: FullEnvironment, identity: ChatEnvironme
           id: bot.id,
           ...(bot.role ? { role: bot.role } : {}),
           self: bot.self,
-          main: bot.main,
         }
         bots.push(copy)
         targets.push(copy)
@@ -544,6 +556,7 @@ function snapshotBody(catalog: ChatEnvironmentCatalog): string {
   const lines = [
     `Enabled channels: ${enabled.join(', ') || '(none)'}`,
     `Disabled channels: ${disabled.join(', ') || '(none)'}`,
+    'Internal roles (reception, orchestrator, manager, worker) are not chat targets; targets below are external chat channels and chat bots only.',
   ]
   for (const channel of catalog.channels) {
     lines.push('', channel.name)
@@ -558,7 +571,7 @@ function snapshotBody(catalog: ChatEnvironmentCatalog): string {
     if (channel.dsBot) {
       const ds = channel.dsBot
       lines.push(`  self: ${ds.self ?? 'unavailable'}`)
-      lines.push(`  Admin: ${ds.admin ?? 'unavailable'}`)
+      lines.push(`  Admin (chat bot): ${ds.admin ?? 'unavailable'}`)
       if (!ds.bots) {
         lines.push('  Bots: unavailable')
       }
@@ -566,7 +579,7 @@ function snapshotBody(catalog: ChatEnvironmentCatalog): string {
         lines.push('  Bots: (none)')
       }
       else {
-        lines.push('  Bots:')
+        lines.push('  Bots (external chat bots, not Supermesh roles):')
         for (const bot of ds.bots)
           lines.push(`    - ${botLabel(bot)} target: ${bot.target}`)
       }
@@ -581,7 +594,7 @@ function snapshotBody(catalog: ChatEnvironmentCatalog): string {
         for (const group of ds.groups) {
           lines.push(`    ${groupLine(group)}`)
           if (group.members) {
-            const members = group.members.map(member => `${member.name}${member.admin ? ' (admin)' : ''}`).join(', ')
+            const members = group.members.map(member => `${member.name}${member.admin ? ' (group admin)' : ''}`).join(', ')
             lines.push(`      Members: ${members || 'unavailable'}${group.rosterComplete === false ? ' (partial)' : ''}`)
           }
           else {
@@ -622,7 +635,7 @@ function diffDsBot(lines: string[], before: ChatEnvironmentDsBot | undefined, af
     return
   const old = before ?? { self: null, admin: null, bots: [], groups: [] }
   scalarDiff(lines, 'DS Bot / self', old.self, after.self)
-  scalarDiff(lines, 'DS Bot / Admin', old.admin, after.admin)
+  scalarDiff(lines, 'DS Bot / Admin (chat bot)', old.admin, after.admin)
   const oldBots = new Map((old.bots ?? []).map(bot => [bot.id, bot]))
   const newBots = new Map((after.bots ?? []).map(bot => [bot.id, bot]))
   for (const bot of oldBots.values()) {
@@ -671,7 +684,7 @@ function diffDsBot(lines: string[], before: ChatEnvironmentDsBot | undefined, af
       if (!priorMember)
         lines.push(`+ DS Bot / Group "${group.name}" / Members: +${member.name}`)
       else if (priorMember.name !== member.name || priorMember.role !== member.role || priorMember.admin !== member.admin)
-        lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? ' (admin)' : ''} → ${member.name}${member.admin ? ' (admin)' : ''}`)
+        lines.push(`~ DS Bot / Group "${group.name}" / Members: ${priorMember.name}${priorMember.admin ? ' (group admin)' : ''} → ${member.name}${member.admin ? ' (group admin)' : ''}`)
     }
   }
 }

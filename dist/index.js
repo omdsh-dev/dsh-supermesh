@@ -1,4 +1,4 @@
-import { $ as channelResource, A as askWait, At as now, B as courier, C as authorization, Ct as listChatChannelIds, D as references, Dt as DSH_PLUGIN_HOME, E as inbox, Et as isOpenAsk, F as isGitChannelId, Ft as ChannelError, G as triggerStrength, H as latestTriggerStrength, I as githubResource, J as setting, K as chat, L as project, M as shell, Mt as record, N as getGitProvider, Nt as text, O as chatEnvironment, Ot as isForbiddenRepoPath, P as hasGitCapability, Pt as timestamp, Q as assertRoleCanReadThread, R as repository, S as triggerRouting, St as isChatChannelId, T as bot, Tt as summarizeTicketPullRequests, U as registerMissingThreads, V as isChannelAdministrator, W as resolveChatTriggerAuthority, X as ticketAllowed, Y as addressedToBot, Z as ticketAuthorizationRequired, _ as hasTicketApprovalGrant, _t as CHAT_SCENARIO_PRESET_LABELS, a as worker$1, at as relayChatAskToReception, b as resolveEffectiveTicketPolicy, bt as resolveEffectivePersona, c as notifyTicketReady, ct as requireObserved, d as server, dt as processing, et as filterContextThreadsForRole, f as isMemorySection, ft as readChatArchive, g as findTicketApprovalGrant, gt as defineService, h as consumeTicketApprovalGrant, ht as ticketMedia, i as extractBotScopeAndId, it as markThread, j as git, jt as number, k as askScopeKeyOf, kt as digest, l as result, lt as shortKind, m as channel, mt as deliverable, n as formatRoundContext, nt as isThreadSubscribedForTrigger, o as notifyFeishuTicketCreated, ot as relayChatReplyToReception, p as memory, pt as singlet, q as roleModel, r as enqueueQuestion, rt as looksLikeUncardedQuestion, s as syncRunningFeishuProgressCards, st as replyKey, t as registerDsBot, tt as filterTicketThreadsForRole, u as session, ut as questionParameters, v as normalizeAndValidateTicketApproval, vt as extractChatScopeAndId, w as authorizationDenialMessage, wt as db, x as isBotChannelId, xt as resolveGroupPolicy, y as registerTicketApproval, yt as isGroupListened, z as worktree } from "./room-CecGeWjD.js";
+import { $ as assertRoleCanReadThread, A as askScopeKeyOf, At as digest, B as worktree, C as authorization, Ct as isChatChannelId, D as references, Dt as isOpenAsk, E as inbox, Et as summarizeTicketPullRequests, F as hasGitCapability, Ft as timestamp, G as resolveChatTriggerAuthority, H as isChannelAdministrator, I as isGitChannelId, It as ChannelError, J as roleModel, K as triggerStrength, L as githubResource, M as git, Mt as number, N as shell, Nt as record, O as chatEnvironment, Ot as DSH_PLUGIN_HOME, P as getGitProvider, Pt as text, Q as ticketAuthorizationRequired, R as project, S as triggerRouting, St as resolveGroupPolicy, T as bot, Tt as db, U as latestTriggerStrength, V as courier, W as registerMissingThreads, X as addressedToBot, Y as setting, Z as ticketAllowed, _ as hasTicketApprovalGrant, _t as defineService, a as worker$1, at as markThread, b as resolveEffectiveTicketPolicy, bt as isGroupListened, c as notifyTicketReady, ct as replyKey, d as server, dt as questionParameters, et as channelResource, f as isMemorySection, ft as processing, g as findTicketApprovalGrant, gt as ticketMedia, h as consumeTicketApprovalGrant, ht as deliverable, i as extractBotScopeAndId, it as looksLikeUncardedQuestion, j as askWait, jt as now, k as internalRoleOf, kt as isForbiddenRepoPath, l as result, lt as requireObserved, m as channel, mt as singlet, n as formatRoundContext, nt as filterTicketThreadsForRole, o as notifyFeishuTicketCreated, ot as relayChatAskToReception, p as memory, pt as readChatArchive, q as chat, r as enqueueQuestion, rt as isThreadSubscribedForTrigger, s as syncRunningFeishuProgressCards, st as relayChatReplyToReception, t as registerDsBot, tt as filterContextThreadsForRole, u as session, ut as shortKind, v as normalizeAndValidateTicketApproval, vt as CHAT_SCENARIO_PRESET_LABELS, w as authorizationDenialMessage, wt as listChatChannelIds, x as isBotChannelId, xt as resolveEffectivePersona, y as registerTicketApproval, yt as extractChatScopeAndId, z as repository } from "./room-CQ9toSLz.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1114,6 +1114,8 @@ const read_channel = defineTool({
 		const view = args.view;
 		const chatReadOptions = buildChatReadOptions(args);
 		const handle = args.resource.trim();
+		const handleRole = internalRoleOf(handle);
+		if (handleRole) throw internalRoleTargetError(handleRole, identity.role);
 		if (handle.startsWith("tgt_")) {
 			const resolved = await chatEnvironment.readTarget(identity, handle);
 			if (resolved.status === "gone") {
@@ -1344,6 +1346,10 @@ const read_channel = defineTool({
 		return renderDiscussion(shortenChannelItems(refs, result.items), result.next_offset, result.next_resource);
 	}
 });
+function internalRoleTargetError(role, callerRole) {
+	const guidance = role === "orchestrator" ? callerRole === "reception" ? "前台转交主编排请调用 delegate_to_orchestrator（写入同主代理主编排的内部收件箱）" : callerRole === "manager" ? "项目编排向主编排请示或上送请调用 ask / escalate（写入内部收件箱）" : "主编排是内部后台角色，内部协作使用 inbox / ask，向人提问用 ask_user" : `内部角色 ${role} 不是聊天成员`;
+	return /* @__PURE__ */ new Error(`仅支持把 target 用于外部聊天目标：内部角色 ${role} 不是聊天渠道 target，不能读取或通过 send_channel / notice 发送；${guidance}。主编排不是 Chief/admin/main 或任何聊天机器人。`);
+}
 function replyResponse(refs, row, purpose, delivery) {
 	const failed = row.deliveryState === "failed" && row.nextRetryAt === null;
 	return line(`${row.status === "cancelled" ? "cancelled" : row.status === "done" ? "done" : failed ? "stalled" : row.kind === "ask" ? "asked" : "queued"} ${refs.short("i", row.id)}`, `purpose=${row.replyPurpose ?? purpose}`, `role=${row.origin}`, failed && row.deliveryError ? `error=${row.deliveryError}` : void 0, delivery ? `delivery=${delivery}` : void 0);
@@ -1381,6 +1387,9 @@ async function noticeReply(args, identity, exec, refs) {
 	const targetHandle = args.target?.trim();
 	if (!targetHandle) throw new Error("notice 必须提供环境注入的 target 句柄");
 	if (!args.text?.trim()) throw new Error("notice 必须提供 text");
+	const handleRole = internalRoleOf(targetHandle);
+	if (handleRole) throw internalRoleTargetError(handleRole, identity.role);
+	if (!targetHandle.startsWith("tgt_")) throw new Error("target 仅支持环境注入的稳定聊天 target 句柄（tgt_group_… / tgt_bot_…），不接受显示名、角色名或 Chief/admin/main 等名称；主编排等内部角色不是聊天目标，转交主编排请用 delegate_to_orchestrator 或内部 ask / escalate。");
 	const resolved = await chatEnvironment.readTarget(identity, targetHandle);
 	if (resolved.status === "gone") {
 		if (exec.agent) await chatEnvironment.targetGone(exec.agent, identity);
@@ -1390,6 +1399,7 @@ async function noticeReply(args, identity, exec, refs) {
 	if (resolved.status !== "ok") throw new Error("target_gone: 目标已删除或已移出群");
 	const target = resolved.target;
 	if (!isMessagingChannelId(target.channelId)) throw new Error("notice 只能发往聊天渠道目标");
+	if (target.targetType === "bot" && args.chat !== true) throw new Error("发送给聊天机器人 target 的 notice 仅支持 chat=true，且仅限用户明确要求与该机器人成员聊天；内部反馈、通知、请示不得发给 Chief 等聊天机器人。前台转交主编排请调用 delegate_to_orchestrator，项目编排用 ask / escalate 走内部收件箱。");
 	if (looksLikeUncardedQuestion(args.text)) throw new Error("检测到正文包含需要用户回答或确认的问题：聊天渠道提问必须使用 ask_user 交互卡片（options/allowCustom），send_channel 只发结论或通知，不能夹带问题。");
 	const idempotency = args.idempotencyKey?.trim();
 	const dedupeKey = replyKey(JSON.stringify([
@@ -1426,7 +1436,7 @@ async function noticeReply(args, identity, exec, refs) {
 }
 const send_channel = defineTool({
 	name: "send_channel",
-	description: "统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。前台接待（reception）对聊天渠道直接发声；主编排（orchestrator）与项目编排（manager）在 Git 渠道直接发言，在普通聊天渠道自动中继给前台接待统一转述。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。",
+	description: "统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 用环境 target 句柄单向通知外部聊天目标（群，或用户明确要求聊天时的聊天机器人成员）。ack/answer/result 用 triggerId，notice 不建立 ask。仅用于对外聊天；内部角色（orchestrator/reception/manager/worker）不是聊天 target：前台向主编排反馈、旁听提案、通知与请示用 delegate_to_orchestrator，项目编排用 ask/escalate，主编排用内部 inbox/ask_user，不得用 notice 发给 Chief 等聊天机器人。前台接待对聊天渠道直接发声；主编排与项目编排在 Git 渠道直接发言，聊天渠道自动中继前台接待统一转述。queued 不等于已送达。",
 	parameters: {
 		purpose: {
 			type: "string",
@@ -1437,7 +1447,7 @@ const send_channel = defineTool({
 				"notice"
 			],
 			required: true,
-			description: "ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（DS Bot Bot 直接委托可直接最终回复）；notice 用 target 单向通知，不建立 ask。"
+			description: "ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含回复 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（Bot 直接委托可直接最终回复）；notice 用 target 单向通知外部聊天目标，不建立 ask；发往聊天机器人成员 target 仅限用户明确要求聊天并传 chat: true，不得转交内部事项。"
 		},
 		triggerId: {
 			type: "string",
@@ -1445,7 +1455,11 @@ const send_channel = defineTool({
 		},
 		target: {
 			type: "string",
-			description: "notice 必填：环境注入的稳定 target 句柄；显示名不能代替句柄，不要按名称猜目标。"
+			description: "notice 必填：环境注入的稳定外部聊天 target 句柄（群或聊天机器人成员）；不接受显示名、角色名或 Chief/admin/main 等名称；主编排等内部角色不是聊天 target。"
+		},
+		chat: {
+			type: "boolean",
+			description: "仅当用户明确要求与某位聊天机器人成员聊天时传 true；发往 bot target 的 notice 必填。主编排等内部角色不是聊天机器人，不得用本项或 notice 转交内部反馈、通知、请示。"
 		},
 		idempotencyKey: {
 			type: "string",
@@ -3460,7 +3474,7 @@ function summarizeVisualNote(visual) {
 }
 const ask_user = defineTool({
 	name: "ask_user",
-	description: "向用户提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。省略 triggerId 时仅留在 Web 行动中心。",
+	description: "向人类提问或发起建单审批确认（前台接待直接发出，主编排在聊天话题自动中继前台发声）。仅支持人类触发；机器人成员（如 Chief）不是人类或主编排，不能用 ask_user 向机器人发问。省略 triggerId 时仅留在 Web 行动中心。",
 	parameters: {
 		...questionParameters,
 		question: {
@@ -3546,6 +3560,7 @@ const ask_user = defineTool({
 		} : args.approval;
 		const trigger = triggerId ? await db.trigger.findById(triggerId) : null;
 		if (triggerId && !trigger) throw new Error("触发不存在");
+		if (trigger && !trigger.human) throw new Error("ask_user 仅支持向人类提问，不能发给聊天机器人成员（如 Chief）；回复 Bot 委托请用 send_channel 的 answer/result，面向主编排的内部请示请用 delegate_to_orchestrator 或内部 ask / escalate。");
 		const thread = trigger ? await db.thread.findById(trigger.threadId) : null;
 		if (trigger && (!thread || thread.kind === "ci" || thread.kind !== "chat" && !thread.url)) throw new Error("该触发没有可回复地址");
 		const isMessagingChannel = Boolean(thread && (isChatChannelId(thread.channelId) || isBotChannelId(thread.channelId)));
@@ -5328,7 +5343,7 @@ const orchestrator = definePreset({
 // src/ai/reception/tools/delegate.ts
 const delegate_to_orchestrator = defineTool({
 	name: "delegate_to_orchestrator",
-	description: "把需要深度思考、只读排查仓库/查 issue/PR、建单派工或跨项目协调的事项异步转交给同主代理的后台主编排（orchestrator）。普通聊天、寒暄、简单问答、查工单进度和无权限越权婉拒不要转交，由你直接秒回。",
+	description: "把需要后台主编排（orchestrator）处理的用户反馈、旁听提案、排查请求、通知、请示或跨项目协调事项异步写入同主代理主编排的内部收件箱。主编排是后台角色，不是 Chief/admin/main 等任何聊天机器人，也不是渠道 target；转交主编排只能用本工具，不得用 send_channel(notice) 发给聊天机器人。普通聊天、寒暄、简单问答、查工单进度和无权限越权婉拒直接回复，不转交。",
 	parameters: {
 		summary: {
 			type: "string",
@@ -5376,6 +5391,7 @@ const delegate_to_orchestrator = defineTool({
 		const resolvedTriggerId = rawTriggerId ? refs.resolve("tr", rawTriggerId) : "";
 		const trigger = resolvedTriggerId ? await db.trigger.findById(resolvedTriggerId) : null;
 		if (rawTriggerId && !trigger) throw new Error("来源触发不存在");
+		if (trigger && !trigger.human) throw new Error("delegate_to_orchestrator 仅支持转交人类的用户反馈或请求；Chief 等聊天机器人成员的消息不是用户委托，也不是主编排回执，请按普通渠道聊天处理。");
 		const rawThreadId = args.threadId?.trim();
 		const threadId = (rawThreadId ? refs.resolve("th", rawThreadId) : "") || trigger?.threadId || null;
 		const thread = threadId ? await db.thread.findById(threadId) : null;

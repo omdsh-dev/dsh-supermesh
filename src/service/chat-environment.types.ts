@@ -14,7 +14,6 @@ export interface ChatEnvironmentBot extends ChatEnvironmentTarget {
   id: string
   role?: string
   self: boolean
-  main: boolean
 }
 
 export interface ChatEnvironmentMember {

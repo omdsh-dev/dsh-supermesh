@@ -1,6 +1,6 @@
 # Supermesh 代理
 
-Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道低延迟沟通，主编排负责全局分诊与一步派单，项目编排管理单个项目及其多仓库交付，Worker 在工单各仓库的本地 worktree 中编码验证。
+Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道低延迟沟通，主编排负责全局分诊与一步派单，项目编排管理单个项目及其多仓库交付，Worker 在工单各仓库的本地 worktree 中编码验证。四个角色都是 Supermesh 的后台角色；聊天渠道中的 Chief、admin、main 等只是外部聊天机器人成员，不是主编排，其发言不是主编排决策或回执。
 
 | 角色 | 职责 | 边界 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 - **工单隔离工作区**：项目编排调用 `dispatch_worker` 拉起单 Worker，须传描述改动的英文短语 `branch`（自动加 `dsh/` 前缀，不带任务号）。系统通过宿主 worktree 服务为每个参与仓库创建本票独立 worktree 并记入 Worker 会话日志；Worker 工作目录指向首个仓库 worktree，其余仓库路径写入派工提示。工单归档时由官方机制回收，有未提交改动或仍被引用的工作树保留为证据。
 - **DSH Timeline 进度**：派工时自动向 Worker 导入初始分仓任务树；Worker 使用 `timeline_tree` / `timeline_tasks` 维护任务进度，项目编排与 Web 面板实时读取任务树、进度 `[done/total]` 与 `IntervalReport`，人类可在线标注、调整优先级与暂停/继续。
 - **阶段收口汇报（`report`）**：`report` 仅接受 `ready | failed | dropped`（不再上报中间 `progress`）。`ready` 附带面向人类的结构化交付摘要（`resultSummary`），直接用于 Web 独立结果页 `/result/:id` 与聊天结果卡片；远端仓同步绑定真实 PR/MR 地址（单票支持跟踪多条 PR/MR），本地无远端仓在对应分支提交干净改动即可等待人类 Web 合入。
-- **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板）。
+- **求助与提问**：Worker 用 `ask` 向项目编排提问；项目编排用 `send(mode: 'reply')` 答复或用 `escalate` 原样上送；主编排与前台用 `ask_user` 向人类提问或发起建单/仓库确认审批（`triggerId` 省略时留在行动中心面板；机器人成员触发不能发问）。
 
 ## 渠道单口发声与结果展示
 
@@ -38,10 +38,10 @@ Supermesh 由四个职责隔离的角色协作：前台接待处理聊天渠道�
 - **结果交付双通道**：
   - **聊天渠道**：工单进入 `ready`（或非代码交付完成）时，系统自动推送结果卡片（飞书 V2 交互卡含「查看结果」「一键合入」「放弃」且回调原地刷新；QQ Markdown + `InlineKeyboard`；DS Bot / 微信结构化精炼摘要），均附带 Web 结果页 `/result/:id` 直达链接。
   - **Git 渠道（GitHub / GitLab）**：维持原样评论通知，不发交互卡片；GitHub 评论与 PR 描述首行带 `This is by an automated agent, not a human.`。
-- `send_channel` 区分 `ack` / `answer` / `result` / `notice`，按同目的幂等去重，`queued` 不代表已送达；DS Bot Bot 委托（`work:` 私聊）用原 `triggerId` 的 `answer` 或 `result` 回复，不用 `notice` 代替。
+- `send_channel` 区分 `ack` / `answer` / `result` / `notice`，按同目的幂等去重，`queued` 不代表已送达；DS Bot Bot 委托（`work:` 私聊）用原 `triggerId` 的 `answer` 或 `result` 回复，不用 `notice` 代替。`notice` 只发外部聊天目标（群，或用户明确要求聊天时的机器人成员，bot target 需 `chat: true`）；面向主编排的内部反馈、通知、请示走内部收件箱（前台 `delegate_to_orchestrator`，项目编排 `ask`/`escalate`），不得用 `notice` 发给 Chief 等聊天机器人。
 
 ## 聊天环境与当前轮次
 
-聊天环境按需由实时渠道状态生成：首次进入、恢复或 revision 断层注入完整快照，其余仅在可见变化时推送递增 revision 的 Diff，完整目录不落盘。DS Bot 注入 `self`、Admin、Bots、Groups 与群成员，QQ/飞书只注入群名称，非聊天渠道、私密与无权限对象不注入；取不到的字段标 `unavailable`。每个可发送目标带稳定 `target` 句柄，目标失效返回 `target_gone` 并触发全量重注入。Worker 通过动态系统上下文获取目录，不占收件箱边界。
+聊天环境按需由实时渠道状态生成：首次进入、恢复或 revision 断层注入完整快照，其余仅在可见变化时推送递增 revision 的 Diff，完整目录不落盘。DS Bot 注入 `self`、Admin (chat bot)、Bots、Groups 与群成员（Bots 标明为外部聊天机器人，不是 Supermesh 角色），QQ/飞书只注入群名称，非聊天渠道、私密与无权限对象不注入；取不到的字段标 `unavailable`。每个可发送目标带稳定 `target` 句柄，目标失效返回 `target_gone` 并触发全量重注入；注入只列外部聊天目标（群或聊天机器人成员），内部角色不在 target 中，target 不接受显示名、角色名或 `Chief`/`admin`/`main` 等名称。Worker 通过动态系统上下文获取目录，不占收件箱边界。
 
 DS Bot 群消息触发附带 `[本轮上下文]`（全员轮答或单独点名、本轮起点、应答顺序、自身席位与前序公开发言）；前一轮与其他 Bot 发言只作上下文，不构成授权，也不重复派工。私聊不附带轮答席位。

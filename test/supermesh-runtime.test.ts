@@ -98,6 +98,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['createMail', 'internal mail creates and wakes the orchestrator and manager with mail counts'],
     ['channelContext', 'chat mail stays lean while thread and trigger metadata expose context on demand'],
     ['chatEnvironment', 'chat environment injects a scoped snapshot, emits revisioned diffs and resyncs after target_gone'],
+    ['chiefOrchestratorRouting', 'DS Bot Chief stays an external chat bot: reception delegates to the orchestrator inbox while explicit chat and bot-trigger guards hold'],
     ['shortReferences', 'group triage, dispatch, follow-up and reply round-trip typed references without crossing authority boundaries'],
     ['threadContext', 'context-only links appear in mailbox, trigger and ticket reads without routing, waking or granting private access'],
     ['resumeMail', 'internal mail resumes cold role sessions without replacing their bindings'],

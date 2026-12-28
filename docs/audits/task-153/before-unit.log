@@ -1,0 +1,141 @@
+
+ RUN  v4.1.12 G:/Projects/dsh-supermesh/.agents/worktrees/dsh/fix-chief-orchestrator-routing/.temp/task153/baseline
+
+ ❯ |unit| test/chief-orchestrator-routing.test.ts (11 tests | 6 failed) 1730ms
+     × 注入快照的 Chief 只是外部聊天机器人，没有 main 标签或内部角色 target 9ms
+     × 可见 target 只有外部群和聊天机器人；显示名 Chief/admin/main 不映射为内部角色 3ms
+     ✓ 用户反馈 bug 要求转主编排：主编排内部待办收到，Chief target 不收 notice 5ms
+     ✓ 旁听提案要求转主编排：同样写入主编排待办，不向 Chief 发内部通知 1ms
+     × send_channel(notice) 拒绝内部角色名与显示名，不把内部内容落到任何机器人 target 3ms
+     × send_channel(notice) 未声明 chat=true 时拒绝发往 Chief 等聊天机器人 target 2ms
+     ✓ 明确要求找 Chief 聊天：可按普通渠道消息发给 Chief，不算编排委派 2ms
+     ✓ 群内找 Chief 聊天：走原触发的普通渠道回复，不写入主编排收件箱 9ms
+     × ask_user 拒绝 Chief 的机器人触发，内部提问不会发给聊天机器人 2ms
+     × delegate_to_orchestrator 拒绝 Chief 的机器人触发，不把机器人聊天当用户委托 1ms
+     ✓ 回复 Chief 的机器人触发仍是普通聊天回复 2ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 聊天环境不把 DS Bot 的 Chief 标成内部主编排 > 注入快照的 Chief 只是外部聊天机器人，没有 main 标签或内部角色 target
+AssertionError: expected '[上下文注入 rev=1]\nEnabled channels: DS B…' to match /Bots \(external chat bots, not Superm…/
+
+- Expected:
+/Bots \(external chat bots, not Supermesh roles\)/
+
++ Received:
+"[上下文注入 rev=1]
+Enabled channels: DS Bot
+Disabled channels: QQ, 飞书, 微信
+
+DS Bot
+  self: Mesh
+  Admin: Chief
+  Bots:
+    - Mesh (self, Engineering delivery) target: tgt_bot_e815b7a0fc79
+    - Chief (main, Chief of Staff) target: tgt_bot_942a88402ea8
+    - admin target: tgt_bot_6b030cfb1f6e
+  Groups:
+    - DSH Supermesh target: tgt_group_992378649e43
+      Members: Mesh, Chief (admin)
+
+QQ
+  Status: disabled
+
+飞书
+  Status: disabled
+
+微信
+  Status: disabled"
+
+ ❯ test/chief-orchestrator-routing.test.ts:227:22
+    225|     expect(snapshot).toContain('DSH Supermesh')
+    226|     expect(snapshot).toContain(chiefHandle)
+    227|     expect(snapshot).toMatch(/Bots \(external chat bots, not Supermesh…
+       |                      ^
+    228|     expect(snapshot).toMatch(/Internal roles \(reception, orchestrator…
+    229|     expect(snapshot).toContain(`Chief target: ${chiefHandle}`)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 聊天环境不把 DS Bot 的 Chief 标成内部主编排 > 可见 target 只有外部群和聊天机器人；显示名 Chief/admin/main 不映射为内部角色
+TypeError: internalRoleOf is not a function
+ ❯ test/chief-orchestrator-routing.test.ts:244:12
+    242|     for (const alias of ['orchestrator', 'reception', 'manager', 'work…
+    243|       expect(visible.some(target => target.target === alias || target.…
+    244|     expect(internalRoleOf('Chief')).toBeUndefined()
+       |            ^
+    245|     expect(internalRoleOf('admin')).toBeUndefined()
+    246|     expect(internalRoleOf('main')).toBeUndefined()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 前台转交主编排只进内部收件箱 > send_channel(notice) 拒绝内部角色名与显示名，不把内部内容落到任何机器人 target
+AssertionError: orchestrator: expected 'tool_failed · target_gone: 目标已删除或已移出群…' to match /仅支持.*target|内部角色|不是聊天.*target/
+
+- Expected:
+/仅支持.*target|内部角色|不是聊天.*target/
+
++ Received:
+"tool_failed · target_gone: 目标已删除或已移出群 · 先核对状态、参数和权限；副作用结果未知时先核实，不要盲目重发。"
+
+ ❯ test/chief-orchestrator-routing.test.ts:306:29
+    304|         text: '内部反馈：请后台排查这个问题',
+    305|       })
+    306|       expect(error, target).toMatch(/仅支持.*target|内部角色|不是聊天.*target/)
+       |                             ^
+    307|       expect(error, target).not.toMatch(/目标已删除或已移出群/)
+    308|     }
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 前台转交主编排只进内部收件箱 > send_channel(notice) 未声明 chat=true 时拒绝发往 Chief 等聊天机器人 target
+Error: expected tool to reject: send_channel
+ ❯ callToolError test/chief-orchestrator-routing.test.ts:58:9
+     56|     return error instanceof Error ? error.message : String(error)
+     57|   }
+     58|   throw new Error(`expected tool to reject: ${tool.name ?? 'tool'}`)
+       |         ^
+     59| }
+     60|
+ ❯ test/chief-orchestrator-routing.test.ts:313:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 合法找 Chief 聊天与机器人触发边界 > ask_user 拒绝 Chief 的机器人触发，内部提问不会发给聊天机器人
+Error: expected tool to reject: ask_user
+ ❯ callToolError test/chief-orchestrator-routing.test.ts:58:9
+     56|     return error instanceof Error ? error.message : String(error)
+     57|   }
+     58|   throw new Error(`expected tool to reject: ${tool.name ?? 'tool'}`)
+       |         ^
+     59| }
+     60|
+ ❯ test/chief-orchestrator-routing.test.ts:371:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  |unit| test/chief-orchestrator-routing.test.ts > 合法找 Chief 聊天与机器人触发边界 > delegate_to_orchestrator 拒绝 Chief 的机器人触发，不把机器人聊天当用户委托
+AssertionError: expected 'tool_failed · 触发 ds-bot:group:room:me…' to match /机器人|人类|Chief/
+
+- Expected:
+/机器人|人类|Chief/
+
++ Received:
+"tool_failed · 触发 ds-bot:group:room:mesh:r1:msg:chief-1 的发送者当前权限档位为仅聊天（canReadRepo=false, canPropose=false），不得委派后台查仓库或建单：请直接自然回复或婉拒。 · 先核对状态、参数和权限；副作用结果未知时先核实，不要盲目重发。"
+
+ ❯ test/chief-orchestrator-routing.test.ts:386:19
+    384|       triggerId: chiefBotTriggerId,
+    385|     })
+    386|     expect(error).toMatch(/机器人|人类|Chief/)
+       |                   ^
+    387|     expect(await orchestratorMailFor(chiefBotTriggerId)).toEqual([])
+    388|     expect(await noticeRowsFromToChief()).toEqual([])
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  6 failed | 5 passed (11)
+   Start at  00:35:50
+   Duration  1.87s (transform 1.70s, setup 18ms, import 18ms, tests 1.73s, environment 0ms)
+

@@ -5,6 +5,7 @@ import type { ThreadRow } from '@/channel/_shared/types'
 import type { ChatRoundContext } from '@/channel/bot/types'
 import type { ChatReadMode, ChatReadOptions } from '@/channel/chat'
 import type { InboxRow } from '@/database/inbox-roles'
+import type { InternalRole } from '@/service/chat-environment'
 import type { ChatEnvironmentIdentity, ChatEnvironmentTarget } from '@/service/chat-environment.types'
 import type { VisualBlockInput } from '@/service/deliverable.types'
 import type { MessagingChannelId } from '@/types/chat'
@@ -55,7 +56,7 @@ import { isOpenAsk } from '@/database/inbox-roles'
 import { resolveChatTriggerAuthority, triggerStrength } from '@/service/admission'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
-import { chatEnvironment } from '@/service/chat-environment'
+import { chatEnvironment, internalRoleOf } from '@/service/chat-environment'
 import { courier } from '@/service/courier'
 import { deliverable } from '@/service/deliverable'
 import { git } from '@/service/git'
@@ -330,6 +331,9 @@ export const read_channel = defineTool({
     const view = args.view as ReadChannelView | undefined
     const chatReadOptions = buildChatReadOptions(args)
     const handle = args.resource.trim()
+    const handleRole = internalRoleOf(handle)
+    if (handleRole)
+      throw internalRoleTargetError(handleRole, identity.role)
     if (handle.startsWith('tgt_')) {
       const resolved = await chatEnvironment.readTarget(identity, handle)
       if (resolved.status === 'gone') {
@@ -588,11 +592,23 @@ interface ReplyArgs {
   purpose: ReplyPurpose
   triggerId?: string
   target?: string
+  chat?: boolean
   idempotencyKey?: string
   text?: string
   mentionUserIds?: string[]
   cardMode?: 'auto' | 'text' | 'card'
   visual?: VisualBlockInput
+}
+
+function internalRoleTargetError(role: InternalRole, callerRole: string): Error {
+  const guidance = role === 'orchestrator'
+    ? callerRole === 'reception'
+      ? '前台转交主编排请调用 delegate_to_orchestrator（写入同主代理主编排的内部收件箱）'
+      : callerRole === 'manager'
+        ? '项目编排向主编排请示或上送请调用 ask / escalate（写入内部收件箱）'
+        : '主编排是内部后台角色，内部协作使用 inbox / ask，向人提问用 ask_user'
+    : `内部角色 ${role} 不是聊天成员`
+  return new Error(`仅支持把 target 用于外部聊天目标：内部角色 ${role} 不是聊天渠道 target，不能读取或通过 send_channel / notice 发送；${guidance}。主编排不是 Chief/admin/main 或任何聊天机器人。`)
 }
 
 function replyResponse(refs: ShortIds, row: InboxRow, purpose: ReplyPurpose, delivery?: 'queued' | 'panel'): string {
@@ -656,6 +672,11 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
     throw new Error('notice 必须提供环境注入的 target 句柄')
   if (!args.text?.trim())
     throw new Error('notice 必须提供 text')
+  const handleRole = internalRoleOf(targetHandle)
+  if (handleRole)
+    throw internalRoleTargetError(handleRole, identity.role)
+  if (!targetHandle.startsWith('tgt_'))
+    throw new Error('target 仅支持环境注入的稳定聊天 target 句柄（tgt_group_… / tgt_bot_…），不接受显示名、角色名或 Chief/admin/main 等名称；主编排等内部角色不是聊天目标，转交主编排请用 delegate_to_orchestrator 或内部 ask / escalate。')
   const resolved = await chatEnvironment.readTarget(identity, targetHandle)
   if (resolved.status === 'gone') {
     if (exec.agent)
@@ -669,6 +690,8 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
   const target = resolved.target
   if (!isMessagingChannelId(target.channelId))
     throw new Error('notice 只能发往聊天渠道目标')
+  if (target.targetType === 'bot' && args.chat !== true)
+    throw new Error('发送给聊天机器人 target 的 notice 仅支持 chat=true，且仅限用户明确要求与该机器人成员聊天；内部反馈、通知、请示不得发给 Chief 等聊天机器人。前台转交主编排请调用 delegate_to_orchestrator，项目编排用 ask / escalate 走内部收件箱。')
   if (looksLikeUncardedQuestion(args.text))
     throw new Error('检测到正文包含需要用户回答或确认的问题：聊天渠道提问必须使用 ask_user 交互卡片（options/allowCustom），send_channel 只发结论或通知，不能夹带问题。')
   const idempotency = args.idempotencyKey?.trim()
@@ -710,13 +733,13 @@ async function noticeReply(args: ReplyArgs, identity: ChatEnvironmentIdentity, e
 
 export const send_channel = defineTool({
   name: 'send_channel',
-  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 按 target 句柄单向通知；ack/answer/result 用 triggerId，notice 不建立 ask。前台接待（reception）对聊天渠道直接发声；主编排（orchestrator）与项目编排（manager）在 Git 渠道直接发言，在普通聊天渠道自动中继给前台接待统一转述。queued 不等于已送达；向人提问、选项、建单审批和面板提问用 ask_user。',
+  description: '统一对外发送入口：ack 确认收到，answer 回答已有问题或回复 Bot 委托，result 交付最终结果或回复 Bot 委托，notice 用环境 target 句柄单向通知外部聊天目标（群，或用户明确要求聊天时的聊天机器人成员）。ack/answer/result 用 triggerId，notice 不建立 ask。仅用于对外聊天；内部角色（orchestrator/reception/manager/worker）不是聊天 target：前台向主编排反馈、旁听提案、通知与请示用 delegate_to_orchestrator，项目编排用 ask/escalate，主编排用内部 inbox/ask_user，不得用 notice 发给 Chief 等聊天机器人。前台接待对聊天渠道直接发声；主编排与项目编排在 Git 渠道直接发言，聊天渠道自动中继前台接待统一转述。queued 不等于已送达。',
   parameters: {
     purpose: {
       type: 'string',
       enum: ['ack', 'answer', 'result', 'notice'],
       required: true,
-      description: 'ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（DS Bot Bot 直接委托可直接最终回复）；notice 用 target 单向通知，不建立 ask。',
+      description: 'ack 确认收到一条触发，不占 result 位；answer 回答已有问题（含回复 DS Bot Bot 委托）；result 交付已就绪或已结束工单的最终结果（Bot 直接委托可直接最终回复）；notice 用 target 单向通知外部聊天目标，不建立 ask；发往聊天机器人成员 target 仅限用户明确要求聊天并传 chat: true，不得转交内部事项。',
     },
     triggerId: {
       type: 'string',
@@ -724,7 +747,11 @@ export const send_channel = defineTool({
     },
     target: {
       type: 'string',
-      description: 'notice 必填：环境注入的稳定 target 句柄；显示名不能代替句柄，不要按名称猜目标。',
+      description: 'notice 必填：环境注入的稳定外部聊天 target 句柄（群或聊天机器人成员）；不接受显示名、角色名或 Chief/admin/main 等名称；主编排等内部角色不是聊天 target。',
+    },
+    chat: {
+      type: 'boolean',
+      description: '仅当用户明确要求与某位聊天机器人成员聊天时传 true；发往 bot target 的 notice 必填。主编排等内部角色不是聊天机器人，不得用本项或 notice 转交内部反馈、通知、请示。',
     },
     idempotencyKey: {
       type: 'string',
