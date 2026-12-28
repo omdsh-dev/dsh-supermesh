@@ -28445,7 +28445,7 @@ async function decideTicketApproval(input) {
 		if (input.origin === "channel" && input.config) {
 			const actorId = input.actorId ?? "";
 			const administrators = await chatAdministratorsFor(summary.channelId, actorId);
-			const check = isBotChannelId(summary.channelId) ? (await import("./bot-dZxkILg4.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
+			const check = isBotChannelId(summary.channelId) ? (await import("./bot-ByXzQw2N.js")).bot.checkAccess(input.config, actorId, administrators, summary.channelId) : checkUserAccess(input.config, actorId, administrators, summary.channelId);
 			if (!check.isAdmin) {
 				await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? "user_not_allowed", check.account || input.actorName || actorId || "unknown", now());
 				return {
@@ -28493,7 +28493,7 @@ async function decideTicketApproval(input) {
 		if (input.decision === "approve") {
 			if (isPresetChange) {
 				if (summary.chatId && summary.targetPreset && isChatChannelId(summary.channelId)) {
-					const { chat } = await import("./chat-B8VXOvBF.js");
+					const { chat } = await import("./chat-BclVtSTX.js");
 					await chat.updateGroupPreset(summary.channelId, summary.chatId, summary.targetPreset, {
 						actor: "reception",
 						chatName: summary.chatName,
@@ -28513,10 +28513,10 @@ async function decideTicketApproval(input) {
 		await db.sourceState.set(summary.channelId, `${APPROVAL_KEY_PREFIX}${summary.askId}`, JSON.stringify(updated), decidedAt);
 		const syncOptions = input.excludeMessageId ? { excludeMessageId: input.excludeMessageId } : void 0;
 		if (isChatChannelId(summary.channelId)) {
-			const { chat } = await import("./chat-B8VXOvBF.js");
+			const { chat } = await import("./chat-BclVtSTX.js");
 			await chat.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		} else if (isBotChannelId(summary.channelId)) {
-			const { bot } = await import("./bot-dZxkILg4.js");
+			const { bot } = await import("./bot-ByXzQw2N.js");
 			await bot.getChannel(summary.channelId)?.syncApprovalDecision?.(updated, syncOptions).catch(() => void 0);
 		}
 		if (input.wakeAnswers) await input.wakeAnswers();
@@ -34962,6 +34962,8 @@ const session = defineService({
 				activeWorkers.delete(agent.session.id);
 			}, "supermesh:worker-role");
 			await bindWorkerWorkspace(agent.session.id, worker.ticketId, agent.session.header.cwd);
+			const ticket = await db.ticket.findById(worker.ticketId);
+			if (ticket) pinWorkerTitle(agent, ticket.title);
 			return "worker";
 		}
 		const preset = ctx.agentPresets.composedPreset(agent.ctx);
@@ -35047,7 +35049,8 @@ const session = defineService({
 				role: "worker",
 				projectId: ticket.projectId,
 				ticketId: ticket.id,
-				workerId: worker.id
+				workerId: worker.id,
+				ticketTitle: ticket.title
 			} : null;
 		}
 		if (!preset || !registered.has(preset)) return null;
@@ -35140,10 +35143,12 @@ const session = defineService({
 		if (options.sessionId && ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(requestedId))) throw new Error("session_identity_conflict");
 		let created;
 		let workerDirectory;
+		let workerTicketTitle;
 		if (role === "worker") {
 			const worker = await db.worker.findById(requestedId);
 			const ticket = worker ? await db.ticket.findById(worker.ticketId) : void 0;
 			if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === "ended" || !project || ticket.projectId !== project.id) throw new Error("worker_binding_required");
+			workerTicketTitle = ticket.title;
 			workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || ticketWorkspaceDir(ticket.id);
 			await mkdir(workerDirectory, { recursive: true });
 			const workspace = await workerWorkspace(ticket.id);
@@ -35176,11 +35181,17 @@ const session = defineService({
 		}
 		if (role === "reception" && mainAgentRow) await db.mainAgent.setReceptionSession(mainAgentRow.id, id);
 		if (project && role === "manager") await db.project.setManager(project.id, id, (/* @__PURE__ */ new Date()).toISOString());
-		const title = role === "orchestrator" ? mainAgentRow?.isDefault ? "[路由] 主编排" : `[路由] ${mainAgentRow.name}` : role === "reception" ? mainAgentRow?.isDefault ? "[前台] 前台接待" : `[前台] ${mainAgentRow.name}` : role === "manager" ? `[路由] ${project.name}` : options.title;
-		if (title) await ctx.sessionController.rename({
-			sessionId: id,
-			title
-		});
+		if (role === "worker") {
+			const agent = ctx.agents.get(SessionId(id));
+			if (!agent) throw new Error("worker_agent_missing");
+			pinWorkerTitle(agent, workerTicketTitle ?? "");
+		} else {
+			const title = role === "orchestrator" ? mainAgentRow?.isDefault ? "[路由] 主编排" : `[路由] ${mainAgentRow.name}` : role === "reception" ? mainAgentRow?.isDefault ? "[前台] 前台接待" : `[前台] ${mainAgentRow.name}` : `[路由] ${project.name}`;
+			await ctx.sessionController.rename({
+				sessionId: id,
+				title
+			});
+		}
 		if (role === "orchestrator" || role === "reception") await ctx.workspaceRegistry.pinSession(SessionId(id)).catch(() => void 0);
 		if (role !== "worker") await inbox.notify(await resolveAgent(id));
 		if (options.prompt) await session.send(id, (await references.load()).text(options.prompt));
@@ -35189,11 +35200,13 @@ const session = defineService({
 	send: singlet((id, text, _mode, requestId = "") => `session:send:${id}:${requestId}:${text.length}:${text.slice(0, 64)}`, async (id, text, mode = "queue", requestId = `supermesh:send:${randomUUID()}`) => {
 		if (!text.trim()) throw new Error("empty_message");
 		if (stopped$1) throw new Error("runtime_stopping");
-		if (!await session.resolve(id)) throw new Error(await db.worker.findById(id) ? "worker_session_unavailable" : "unknown_session");
+		const identity = await session.resolve(id);
+		if (!identity) throw new Error(await db.worker.findById(id) ? "worker_session_unavailable" : "unknown_session");
 		if (mode !== "reply") askWait.interruptSession(id, text.slice(0, 80));
 		const ctx = getServerContext(server);
 		if (mode === "interrupt") await session.cancel(id, true);
 		const live = ctx.agents.get(SessionId(id));
+		if (live && identity.role === "worker") pinWorkerTitle(live, identity.ticketTitle ?? "");
 		if (mode === "recover" && live) {
 			if (live.status === "running") return requestId;
 			const goal = ctx.get("goals")?.get(live);
@@ -35204,6 +35217,7 @@ const session = defineService({
 			}
 		}
 		const target = mode === "interrupt" || mode === "recover" && live?.inbox.nextTurn.length ? "steer" : mode === "queue" || live?.status !== "running" ? "queue" : "steer";
+		if (!live && identity.role === "worker") pinWorkerTitle(await resolveAgent(id), identity.ticketTitle ?? "");
 		const admitted = await ctx.sessionController.prompt({
 			sessionId: SessionId(id),
 			requestId,
@@ -35404,6 +35418,17 @@ function isHumanUserMessage(message) {
 	if (message.source.principal !== void 0) return true;
 	if (typeof message.source.rpcId !== "string" || !message.source.rpcId) return false;
 	return !message.source.rpcId.startsWith("supermesh:");
+}
+function workerTitle(ticketTitle) {
+	const title = ticketTitle.trim();
+	return title ? `[执行] ${title}` : "[执行]";
+}
+function pinWorkerTitle(agent, ticketTitle) {
+	const titles = getServerContext(server).get("sessionTitle");
+	if (!titles) return;
+	const current = titles.get(agent.session);
+	if (current?.source.kind === "user") return;
+	titles.rename(agent.session, current?.title ?? workerTitle(ticketTitle));
 }
 async function resolveAgent(id) {
 	if (!await session.resolve(id)) throw new Error("unknown_session");
@@ -36527,12 +36552,12 @@ async function notifyTicketReady(ticketId, options) {
 	const dedupeKey = options?.forceNew ? `result:${ticket.id}:${revisionKey}:${Date.now()}` : `result:${ticket.id}:${revisionKey}`;
 	const publishRow = async (inboxId) => {
 		if (isBotChannelId(channelId)) {
-			const { bot } = await import("./bot-dZxkILg4.js");
+			const { bot } = await import("./bot-ByXzQw2N.js");
 			await bot.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 			return;
 		}
 		if (isChatChannelId(channelId)) {
-			const { chat } = await import("./chat-B8VXOvBF.js");
+			const { chat } = await import("./chat-BclVtSTX.js");
 			await chat.getChannel(channelId)?.publish(inboxId).catch(() => void 0);
 		}
 	};
@@ -36591,7 +36616,7 @@ async function refreshResultCard(ticketId, options) {
 			messageId: latest.externalMessageId
 		}).catch(() => false)) return;
 	}
-	const { chat } = await import("./chat-B8VXOvBF.js");
+	const { chat } = await import("./chat-BclVtSTX.js");
 	await chat.getChannel(ticket.channelId)?.updateResultCard?.(latest.externalMessageId, cardData, options).catch(() => void 0);
 }
 // src/channel/chat/providers/feishu/card.ts
@@ -38297,7 +38322,7 @@ async function saveState(state) {
 	await courier.record(state.channelId, PROGRESS_CARD_STATE_KIND, state.ticketId, state);
 }
 async function loadCredentials(channelId) {
-	const { chat } = await import("./chat-B8VXOvBF.js");
+	const { chat } = await import("./chat-BclVtSTX.js");
 	return chat.loadCredentials(channelId);
 }
 function progressDigestOf(data) {
@@ -38392,7 +38417,7 @@ async function sendInitialProgressMessage(channelId, credentials, ticketId, data
 	}
 	rememberFeishuOwnMessage(sent.messageId);
 	if (scope === "group") {
-		const { chat } = await import("./chat-B8VXOvBF.js");
+		const { chat } = await import("./chat-BclVtSTX.js");
 		await chat.getChannel(channelId)?.rememberParticipatedThread?.([
 			sent.threadId,
 			sent.rootId,

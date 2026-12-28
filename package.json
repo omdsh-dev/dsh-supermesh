@@ -154,6 +154,7 @@
     "@deepseek-ai/dsh-session-projection": "catalog:dsh",
     "@deepseek-ai/dsh-session-query": "catalog:dsh",
     "@deepseek-ai/dsh-session-store": "catalog:dsh",
+    "@deepseek-ai/dsh-session-title": "catalog:dsh",
     "@deepseek-ai/dsh-shell-env": "catalog:dsh",
     "@deepseek-ai/dsh-skill-filesystem": "catalog:dsh",
     "@deepseek-ai/dsh-subprocess": "catalog:dsh",

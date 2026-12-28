@@ -123,6 +123,8 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     }
     if (caseName === 'workerNonRetryableFailure')
       return next()
+    if (caseName === 'workerSessionTitle')
+      return next()
     if (['pluginStartup', 'workerSkillAccess', 'workerCrashOnRecovery', 'workerRepeatedCrash', 'workerDirectInput', 'workerDirectGuards', 'workerReviewInput'].includes(caseName)) {
       const step = await next()
       if (step.kind === 'reject')
@@ -175,7 +177,10 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     ['dsh-storage-domain', { backend: 'json' }],
     ['dsh-workspace', {}],
     ['dsh-session-title', { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 }],
-    ['dsh-agent-default-model', { provider: 'deepseek-official', model: 'deepseek-chat' }],
+    ...caseName === 'workerSessionTitle'
+      ? [['dsh-session-title-all-prompts-llm', { targetWords: 5, targetCjkCharacters: 10, maxInputBytes: 4096, maxOutputTokens: 64, timeoutMs: 60000 }]]
+      : [],
+    ['dsh-agent-default-model', caseName === 'workerSessionTitle' ? { provider: 'offline', model: 'title' } : { provider: 'deepseek-official', model: 'deepseek-chat' }],
     ['dsh-fs-local', {}],
     ['dsh-attachment-local', { dshHome: process.env.DSH_HOME }],
     ['dsh-credentials-local', { dshHome: process.env.DSH_HOME, watch: false }],
@@ -221,6 +226,10 @@ async function start({ pluginStartup = caseName === 'pluginStartup' || caseName 
     for (const [name, fiber] of fibers) {
       await fiber.await()
       assert.equal(fiber.state, 2, `${name} must activate using real official services`)
+    }
+    if (caseName === 'workerSessionTitle') {
+      const { ChiefModel } = await import('./mesh-chief.mjs')
+      ctx.llm.registerAdapter(['offline'], new ChiefModel())
     }
     if (caseName === 'niubWorkerShell') {
       const niub = await import(new URL('../../node_modules/dsh-niub/dist/index.js', import.meta.url).href)
@@ -1499,6 +1508,153 @@ const cases = {
     assert.equal(agent.inbox.nextStep.some(message => textOf(message).includes('queued now')), false, 'an explicit queue must not steer')
     running.release()
     await settle()
+  },
+  async workerSessionTitle() {
+    const p = await project('title-project')
+    await session.workspace()
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    const history = async id => (await session.history(id)).events
+    const snapshotOf = async (id) => {
+      const agent = await session.activate(id)
+      const snapshot = runtime.ctx.sessionTitle.get(agent.session)
+      assert.ok(snapshot, 'session title snapshot must exist')
+      return snapshot
+    }
+    const titleEvents = async id => (await history(id)).filter(event => event.type === 'session/title')
+    const titleRequests = async id => (await history(id)).filter(event => event.type === 'session/title-llm-request')
+    const waitTurns = async (id, count) => {
+      await waitFor(async () => (await history(id)).filter(event => event.type === 'turn/end').length >= count)
+      await settle()
+      await waitFor(async () => runtime.ctx.agents.get(SessionId(id))?.status !== 'running')
+    }
+
+    const ordinary = await runtime.ctx.sessionController.create({ cwd: p.directory, agentPreset: 'standard' })
+    await runtime.ctx.sessionController.prompt({
+      sessionId: ordinary.sessionId,
+      requestId: 'title-test-ordinary',
+      mode: 'queue',
+      content: [{ type: 'text', text: '整理版本发布流程' }],
+    }, AbortSignal.timeout(15000))
+    const officialTitle = await waitFor(async () => {
+      const agent = runtime.ctx.agents.get(ordinary.sessionId)
+      const snapshot = agent ? runtime.ctx.sessionTitle.get(agent.session) : undefined
+      return snapshot?.source.kind === 'provider' ? snapshot : undefined
+    })
+    assert.equal(officialTitle.title, '收到。')
+    assert.equal(officialTitle.source.provider, 'session-title-all-prompts-llm')
+    assert.equal(officialTitle.messageSeqs.length, 1)
+    assert.equal((await titleRequests(ordinary.sessionId)).length, 1, 'ordinary sessions must still issue official title generation requests')
+    assert.equal((await titleEvents(ordinary.sessionId)).some(event => event.data.source.kind === 'fallback'), true, 'ordinary sessions must keep the official fallback before the provider title')
+    await waitTurns(ordinary.sessionId, 1)
+
+    const ticketId = 'title-new-worker'
+    await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: '修复 Worker 标题回归', description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    const queued = await db.worker.queue(ticketId, p.id)
+    await session.create('worker', { sessionId: queued.id, ticketId, projectId: p.id, directory: p.directory })
+    const initial = runtime.ctx.sessionTitle.get(runtime.ctx.agents.get(SessionId(queued.id)).session)
+    assert.equal(initial.title, '[执行] 修复 Worker 标题回归')
+    assert.deepEqual(initial.source, { kind: 'user' })
+    assert.deepEqual(initial.messageSeqs, [])
+    assert.equal((await titleEvents(queued.id)).length, 1)
+
+    await session.send(queued.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${queued.id}:title-1`)
+    await waitTurns(queued.id, 1)
+    await session.send(queued.id, `${ticketId}: 继续核实标题`, 'queue', `supermesh:worker:${queued.id}:title-2`)
+    await waitTurns(queued.id, 2)
+    const pinned = await snapshotOf(queued.id)
+    assert.equal(pinned.title, '[执行] 修复 Worker 标题回归')
+    assert.deepEqual(pinned.source, { kind: 'user' })
+    assert.equal((await titleEvents(queued.id)).length, 1, 'the pinned Worker title must not be overwritten or re-appended')
+    assert.equal((await titleRequests(queued.id)).length, 0, 'a new Worker must never issue an official title generation request')
+
+    await runtime.ctx.sessionController.rename({ sessionId: SessionId(queued.id), title: '人工标题' })
+    await session.send(queued.id, `${ticketId}: 用户重命名后的消息`, 'queue', `supermesh:worker:${queued.id}:title-3`)
+    await waitTurns(queued.id, 3)
+    assert.equal((await snapshotOf(queued.id)).title, '人工标题')
+    assert.equal((await titleRequests(queued.id)).length, 0)
+
+    const legacyTicket = 'title-legacy-worker'
+    await db.ticket.create({ id: legacyTicket, projectId: p.id, channelId: 'github', title: '旧 Worker 标题兼容', description: null, status: 'running', createdAt: now, updatedAt: now, startedAt: now, endedAt: null, paused: 0, prepareError: null })
+    const legacyId = 'legacy-worker-title-session'
+    const workspace = await session.workspace()
+    const legacy = await runtime.ctx.sessionController.create({ sessionId: SessionId(legacyId), workspaceId: workspace.id, agentPreset: 'standard' })
+    await runtime.ctx.sessionController.prompt({
+      sessionId: legacy.sessionId,
+      requestId: 'legacy-title-1',
+      mode: 'queue',
+      content: [{ type: 'text', text: '旧会话的首条消息' }],
+    }, AbortSignal.timeout(15000))
+    const legacyTitle = await waitFor(async () => {
+      const agent = runtime.ctx.agents.get(SessionId(legacyId))
+      const snapshot = agent ? runtime.ctx.sessionTitle.get(agent.session) : undefined
+      return snapshot?.source.kind === 'provider' ? snapshot : undefined
+    })
+    assert.equal(legacyTitle.title, '收到。')
+    assert.equal((await titleRequests(legacyId)).length, 1)
+    await waitTurns(legacyId, 1)
+    await db.insertInto('worker').values({
+      id: legacyId,
+      ticketId: legacyTicket,
+      status: 'ended',
+      priority: 'background',
+      createdAt: now,
+      startedAt: now,
+      endedAt: now,
+      title: '旧 Worker 标题兼容',
+      endedReason: 'completed',
+      workspaceDir: p.directory,
+      directCheckout: 0,
+      reportState: null,
+      report: null,
+      reportAt: null,
+      backgroundUntil: null,
+      recoveryNote: null,
+      retryAttempts: 0,
+      retryAt: null,
+    }).execute()
+    assert.equal((await session.resolve(legacyId)).role, 'worker')
+    await session.send(legacyId, `${legacyTicket}: 重派继续`, 'queue', `supermesh:worker:${legacyId}:redispatch`)
+    await waitTurns(legacyId, 2)
+    const legacyPinned = await snapshotOf(legacyId)
+    assert.equal(legacyPinned.title, '收到。', 'a legacy Worker must keep its existing visible title')
+    assert.deepEqual(legacyPinned.source, { kind: 'user' })
+    assert.equal((await titleRequests(legacyId)).length, 1, 're-dispatching a legacy Worker must not start another title request')
+
+    const untitledTicket = 'title-legacy-untitled'
+    await db.ticket.create({ id: untitledTicket, projectId: p.id, channelId: 'github', title: '旧 Worker 无标题', description: null, status: 'running', createdAt: now, updatedAt: now, startedAt: now, endedAt: null, paused: 0, prepareError: null })
+    const untitledId = 'legacy-worker-untitled-session'
+    const untitled = await runtime.ctx.sessionController.create({ sessionId: SessionId(untitledId), workspaceId: workspace.id, agentPreset: 'standard' })
+    assert.equal(runtime.ctx.sessionTitle.get(runtime.ctx.agents.get(untitled.sessionId).session), undefined)
+    const untitledRow = await db.worker.queue(untitledTicket, p.id)
+    await db.updateTable('worker').set({ id: untitledId }).where('id', '=', untitledRow.id).execute()
+    await session.send(untitledId, `${untitledTicket}: 继续`, 'queue', `supermesh:worker:${untitledId}:redispatch`)
+    await waitTurns(untitledId, 1)
+    const untitledPinned = await snapshotOf(untitledId)
+    assert.equal(untitledPinned.title, '[执行] 旧 Worker 无标题')
+    assert.deepEqual(untitledPinned.source, { kind: 'user' })
+    assert.equal((await titleRequests(untitledId)).length, 0)
+
+    await runtime.ctx.sessionPersistence.flush()
+    await runtime.close()
+    runtime = await start()
+    assert.equal(runtime.ctx.agents.list().length, 0)
+    const restarted = await snapshotOf(queued.id)
+    assert.equal(restarted.title, '人工标题')
+    assert.deepEqual(restarted.source, { kind: 'user' })
+    assert.equal((await titleRequests(queued.id)).length, 0)
+    const restartedLegacy = await snapshotOf(legacyId)
+    assert.equal(restartedLegacy.title, '收到。')
+    assert.deepEqual(restartedLegacy.source, { kind: 'user' })
+
+    await runtime.ctx.workspaceRegistry.archiveSession(SessionId(queued.id), { stopActivity: true })
+    assert.equal(session.isArchived(queued.id), true)
+    assert.equal(await session.resolve(queued.id), null)
+    await runtime.ctx.workspaceRegistry.unarchiveSession(SessionId(queued.id))
+    assert.equal(session.isArchived(queued.id), false)
+    const restored = await snapshotOf(queued.id)
+    assert.equal(restored.title, '人工标题')
+    assert.deepEqual(restored.source, { kind: 'user' })
+    assert.equal((await titleRequests(queued.id)).length, 0)
   },
   async workerEnd() {
     const p = await project('worker-end-project')

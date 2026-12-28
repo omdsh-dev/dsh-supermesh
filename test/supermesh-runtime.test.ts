@@ -104,6 +104,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['invalidMail', 'disabled projects are skipped and an invalid mail does not prevent valid delivery'],
     ['channelIsolation', 'a permanently failed channel delivery does not block internal mail for the same recipient'],
     ['workerEnd', 'a ticket that reached a terminal state ends the worker that was still running'],
+    ['workerSessionTitle', 'a Supermesh Worker pins its stable ticket title without official title requests while ordinary sessions still accept official auto naming'],
     ['replyFailure', 'a reply that never reaches the channel stalls and tells the orchestrator instead of failing silently'],
     ['replyQueueGuard', 'a permanently stalled earlier reply no longer blocks later replies, and a reply held behind an in-flight one stalls and tells the orchestrator'],
     ['replyPurposeDedupe', 'ack does not block result, same-purpose duplicates return the existing row across roles, unready results fail, and ask_user owns questions'],
