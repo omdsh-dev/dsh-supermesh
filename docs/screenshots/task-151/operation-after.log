@@ -1,5 +1,5 @@
 $ dsh --profile supermesh-evidence --from-default-profile web --dump-config -> 0
 $ dsh plugin --profile supermesh-evidence add --ignore-scripts link:$REPO -> 0
-seed: {"seeded":true,"home":"$REPO\\.temp\\evidence\\home-after","repoDir":"$REPO\\.temp\\evidence\\fixtures-after\\orbit-gateway","projectId":"proj_orbit_evidence","repoId":"repo_orbit_evidence","ticketId":"T-901","workerId":"4f020878-aa7e-4ab6-936e-aaec55e61a3a"}
-started host pid=9796 port=49392
-dispatched worker startedAt=2026-12-28T04:36:54.214Z workspaceDir=$REPO\.temp\evidence\fixtures-after\orbit-gateway\.agents\worktrees\dsh\task-d6b560
+seed: {"seeded":true,"home":"G:\\Projects\\dsh-supermesh\\.agents\\worktrees\\dsh\\verify-t144-audit-and-workspace-screenshots\\.temp\\evidence\\home-after","repoDir":"G:\\Projects\\dsh-supermesh\\.agents\\worktrees\\dsh\\verify-t144-audit-and-workspace-screenshots\\.temp\\evidence\\fixtures-after\\orbit-gateway","projectId":"proj_orbit_evidence","repoId":"repo_orbit_evidence","ticketId":"T-901","workerId":"c10e9a96-0b64-46f8-bc58-b5789f20f02b"}
+started host pid=34036 port=57382
+dispatched worker startedAt=2026-12-28T11:57:24.107Z workspaceDir=$REPO\.temp\evidence\fixtures-after\orbit-gateway\.agents\worktrees\dsh\task-d6b560
