@@ -33,7 +33,7 @@ register()
 const { Context } = await import('@deepseek-ai/cordis')
 const { Loader } = await import('@deepseek-ai/cordis-plugin-loader')
 const { WebServer } = await import('@deepseek-ai/dsh-host-webserver')
-const { SessionId } = await import('@deepseek-ai/dsh-session')
+const { SessionId, SessionSeq } = await import('@deepseek-ai/dsh-session')
 const { LlmError } = await import('@deepseek-ai/dsh-llm')
 const { server } = await import('@/server/index.ts')
 const { session } = await import('@/service/session.ts')
@@ -1513,6 +1513,199 @@ const cases = {
     running.release()
     await settle()
   },
+  async writerHeldDeliveryRetry() {
+    const { setting } = await import('@/service/setting.ts')
+    await setting.save({ deliveryMaxAttempts: 1, deliveryRetryCeilingSeconds: 2 })
+    const p = await project('writer-held-delivery-project')
+    const managerId = 'foreign-manager-session'
+    const orphan = await runtime.ctx.sessionData.create(SessionId(managerId), { cwd: p.directory, agentPreset: 'manager' }, {
+      seed: [{ type: 'session/end-seed', seq: SessionSeq(0), time: Date.now(), data: {} }],
+    })
+    await orphan.flush()
+    await db.project.setManager(p.id, managerId, now)
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.ticket.create({
+      id: 'T-185',
+      projectId: p.id,
+      channelId: 'github',
+      title: 'Writer held delivery',
+      description: null,
+      status: 'running',
+      createdAt: now,
+      updatedAt: now,
+      startedAt: now,
+      endedAt: null,
+      paused: 0,
+      prepareError: null,
+    })
+    try {
+      const ids = ['supermesh:dispatch:T-185', 'supermesh:settlement:foreign-worker:2026-12-28T00:00:00.000Z']
+      await db.inbox.enqueue({
+        id: ids[0],
+        type: 'manager',
+        projectId: p.id,
+        origin: 'system',
+        kind: 'ticket',
+        ticketId: 'T-185',
+        title: 'Writer held dispatch',
+        message: 'Private payload writer-held-1',
+      })
+      await db.inbox.enqueue({
+        id: ids[1],
+        type: 'manager',
+        projectId: p.id,
+        origin: 'worker',
+        kind: 'notice',
+        ticketId: 'T-185',
+        title: 'Writer held settlement',
+        message: 'Private payload writer-held-2',
+      })
+
+      await inbox.deliver()
+      for (const id of ids) {
+        const row = await db.inbox.findById(id)
+        assert.equal(row.deliveryState, 'failed')
+        assert.match(row.deliveryError, /active write handle/)
+        assert.equal(row.deliveryAttempts, 1)
+        assert.ok(row.nextRetryAt, 'writer-held delivery must keep a retry time instead of stalling')
+      }
+      assert.equal(runtime.ctx.agents.get(SessionId(managerId)), undefined, 'an active writer must not be taken over')
+      assert.equal((await inbox.peek(managerId)).pendingCount, 2, 'mail must stay pending while the writer is held')
+      assert.equal(runtime.proposals.filter(item => item.id === managerId).length, 0, 'no mailbox notice may be pushed while the writer is held')
+
+      // Even with deliveryMaxAttempts=1, contention must not become a permanent failure.
+      await db.updateTable('inbox').set({ nextRetryAt: new Date(0).toISOString() }).where('id', 'in', ids).execute()
+      await inbox.deliver()
+      for (const id of ids) {
+        const row = await db.inbox.findById(id)
+        assert.equal(row.deliveryAttempts, 2)
+        assert.equal(row.nextRetryAt !== null, true, 'contention must never clear nextRetryAt')
+      }
+
+      // Legacy rows already stuck with nextRetryAt=NULL must revive automatically once the writer is released.
+      for (const id of ids)
+        await db.inbox.markStalled(id, (await db.inbox.findById(id)).deliveryError)
+      assert.equal((await db.inbox.listDelivery()).filter(row => ids.includes(row.id)).length, 2)
+      await orphan.close()
+
+      await inbox.deliver()
+      await settle()
+      for (const id of ids) {
+        const row = await db.inbox.findById(id)
+        assert.equal(row.deliveryState, 'sent', `${id} must be delivered after the writer is released`)
+        assert.equal(row.deliveryAttempts, 0)
+        assert.ok(row.deliveredAt)
+      }
+      const notices = runtime.proposals.filter(item => item.id === managerId).flatMap(item => item.messages).filter(message => message.source.kind === 'supermesh-mailbox')
+      assert.equal(notices.length, 1, 'the recovered manager must receive one mailbox notice')
+      assert.equal(notices[0].content[0].text, '你有2个未处理邮件。用 inbox_read 读取邮件和项目上下文，处理完成后显式完成邮件。')
+    }
+    finally {
+      await orphan.close().catch(() => undefined)
+    }
+  },
+  async workerDispatchWriterHeldRetry() {
+    const p = await project('worker-writer-held-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.ticket.create({
+      id: 'T-186',
+      projectId: p.id,
+      channelId: 'github',
+      title: 'Worker dispatch writer held',
+      description: null,
+      status: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      startedAt: null,
+      endedAt: null,
+      paused: 0,
+      prepareError: null,
+    })
+    const worker = await db.worker.queue('T-186', p.id, true)
+    const orphan = await runtime.ctx.sessionData.create(SessionId(worker.id), { cwd: p.directory }, {
+      seed: [{ type: 'session/end-seed', seq: SessionSeq(0), time: Date.now(), data: {} }],
+    })
+    await orphan.flush()
+    try {
+      await workers.reconcile()
+      const waiting = await db.worker.findById(worker.id)
+      const queuedTicket = await db.ticket.findById('T-186')
+      assert.equal(waiting.status, 'queued', 'a writer-held dispatch must leave the worker queued for retry')
+      assert.equal(queuedTicket.status, 'queued')
+      assert.equal(queuedTicket.prepareError, null, 'writer contention must not write a prepareError')
+      assert.equal(runtime.ctx.agents.get(SessionId(worker.id)), undefined, 'an active writer must not be taken over')
+      assert.equal((await db.inbox.listByTicket('T-186')).length, 0, 'writer contention must not enqueue a dispatch failure notice')
+
+      await orphan.close()
+      await workers.reconcile()
+      const started = await db.worker.findById(worker.id)
+      const startedTicket = await db.ticket.findById('T-186')
+      assert.equal(started.status, 'running')
+      assert.equal(startedTicket.status, 'running')
+      assert.equal(startedTicket.prepareError, null)
+      assert.ok(runtime.ctx.agents.get(SessionId(worker.id)), 'the worker session must resume once the writer is released')
+      const prompts = runtime.proposals.filter(item => item.id === worker.id).flatMap(item => item.messages).flatMap(message => message.content.flatMap(part => part.type === 'text' ? [part.text] : []))
+      assert.equal(prompts.some(text => text.startsWith('T-186:')), true, 'the queued worker must receive its dispatch prompt after retry')
+      await settle()
+    }
+    finally {
+      await orphan.close().catch(() => undefined)
+    }
+  },
+  async workerRunningWriterHeldRecovery() {
+    const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
+    const p = await project('worker-recovery-writer-held-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await db.ticket.create({
+      id: 'T-187',
+      projectId: p.id,
+      channelId: 'github',
+      title: 'Worker recovery writer held',
+      description: null,
+      status: 'running',
+      createdAt: now,
+      updatedAt: now,
+      startedAt: now,
+      endedAt: null,
+      paused: 0,
+      prepareError: null,
+    })
+    const worker = await db.worker.queue('T-187', p.id, true)
+    await db.worker.start(worker.id, now)
+    const orphan = await runtime.ctx.sessionData.create(SessionId(worker.id), { cwd: p.directory, agentPreset: 'standard' }, {
+      seed: [{
+        type: 'user/message',
+        seq: SessionSeq(0),
+        time: Date.now(),
+        data: createUserMessage({
+          content: [{ type: 'text', text: 'T-187: dispatched before the host paused' }],
+          source: { kind: 'user', rpcId: `supermesh:worker:${worker.id}:seed` },
+        }),
+        surfaceOp: 'append',
+      }],
+    })
+    await orphan.flush()
+    try {
+      await workers.recover()
+      const ticket = await db.ticket.findById('T-187')
+      assert.equal(ticket.prepareError, null, 'writer contention during recovery must not write prepareError')
+      assert.equal((await db.worker.findById(worker.id)).status, 'running')
+      assert.equal(runtime.ctx.agents.get(SessionId(worker.id)), undefined, 'recovery must not take over an active writer')
+      assert.equal((await db.inbox.listByTicket('T-187')).length, 0)
+
+      await orphan.close()
+      await new Promise(resolve => setTimeout(resolve, 5100))
+      await workers.recoverDeferred()
+      assert.ok(runtime.ctx.agents.get(SessionId(worker.id)), 'deferred recovery must resume the worker after the writer is released')
+      assert.equal((await db.ticket.findById('T-187')).prepareError, null)
+      await waitFor(() => runtime.proposals.some(item => item.id === worker.id && item.messages
+        .some(message => message.content.some(part => part.type === 'text' && part.text.includes('运行已恢复')))))
+      await settle()
+    }
+    finally {
+      await orphan.close().catch(() => undefined)
+    }
+  },
   async workerSessionTitle() {
     const p = await project('title-project')
     await session.workspace()
@@ -1784,6 +1977,63 @@ const cases = {
     await closeThread({ channel: 'github', projectId: p.id, thread: (await db.thread.findById(threadId)), outcome: 'merged', at: now, closeIssue: async () => {} })
     assert.equal((await db.ticket.findById('archive-pull-ticket')).status, 'done')
     assert.equal(archived().includes(pullWorker.id), true, 'PR 合并结单同样要归档票名下的 Worker 会话')
+  },
+  async workerArchiveSweep() {
+    const { randomUUID } = await import('node:crypto')
+    const { createUserMessage } = await import('@deepseek-ai/dsh-llm')
+    const { setting } = await import('@/service/setting.ts')
+    const p = await project('worker-archive-sweep-project')
+    await db.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 0, host: null, createdAt: now }).onConflict(oc => oc.column('id').doNothing()).execute()
+    await setting.save({ autoArchiveWorkers: true })
+    const runReady = async (ticketId, extras = []) => {
+      await db.ticket.create({ id: ticketId, projectId: p.id, channelId: 'github', title: ticketId, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+      const worker = await db.worker.queue(ticketId, p.id)
+      await session.create('worker', { sessionId: worker.id, ticketId, projectId: p.id, directory: p.directory })
+      await db.worker.start(worker.id, now)
+      await db.ticket.start(ticketId, now, now)
+      const agent = await session.activate(worker.id)
+      for (const message of extras)
+        agent.session.append('user/message', message, { surfaceOp: 'append' })
+      const held = runtime.holdPreStep()
+      await session.send(worker.id, `${ticketId}: 执行这张票`, 'queue', `supermesh:worker:${worker.id}:archive`)
+      await held.entered
+      const outcome = await runtime.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `archive-report-${ticketId}`, name: 'report', arguments: JSON.stringify({ state: 'ready', summary: '完成' }) }],
+        signal: AbortSignal.timeout(15000),
+        agent: runtime.ctx.agents.get(SessionId(worker.id)),
+      })
+      assert.equal(outcome.results[0].result.isError, false, 'worker report must be recorded')
+      held.release()
+      await settle()
+      return worker
+    }
+
+    const autoWorker = await runReady('archive-auto-ready', [
+      createUserMessage({ content: [{ type: 'text', text: '继续' }], source: { kind: 'plugin:dsh-client-auto-continue' } }),
+    ])
+    assert.equal((await db.ticket.findById('archive-auto-ready')).status, 'ready')
+    assert.equal((await db.worker.findById(autoWorker.id)).status, 'ended')
+    assert.equal(session.isArchived(autoWorker.id), true, 'a dedicated ready worker must archive automatically, ignoring auto-continue plugin prompts')
+
+    const humanWorker = await runReady('archive-human-ready', [
+      createUserMessage({ content: [{ type: 'text', text: '解决冲突' }], source: { kind: 'user', rpcId: randomUUID(), clientTimeZone: 'Asia/Shanghai' } }),
+    ])
+    assert.equal((await db.ticket.findById('archive-human-ready')).status, 'ready')
+    assert.equal(session.isArchived(humanWorker.id), false, 'a human-used worker stays available while the ticket is open')
+    await db.ticket.finish('archive-human-ready', 'done', now, now)
+    await workers.reconcile()
+    assert.equal(session.isArchived(humanWorker.id), true, 'closing the ticket archives its ended worker through compensation')
+    assert.equal(await session.resolve(humanWorker.id), null)
+
+    const missingTicket = 'archive-missing-session'
+    await db.ticket.create({ id: missingTicket, projectId: p.id, channelId: 'github', title: missingTicket, description: null, status: 'queued', createdAt: now, updatedAt: now, startedAt: null, endedAt: null, paused: 0, prepareError: null })
+    const missingWorker = await db.worker.queue(missingTicket, p.id)
+    await db.worker.start(missingWorker.id, now)
+    await db.worker.end(missingWorker.id, 'completed', now)
+    await db.ticket.finish(missingTicket, 'done', now, now)
+    await workers.reconcile()
+    assert.equal(session.isArchived(missingWorker.id), false)
+    assert.equal((await db.worker.findById(missingWorker.id)).status, 'ended')
   },
   async threadIssueClose() {
     const p = await project('thread-issue-close-project')

@@ -65,6 +65,16 @@ async function activate(): Promise<() => Promise<void>> {
     pending.add(task)
     return task
   }
+  async function stage(name: string, work: () => Promise<unknown>): Promise<void> {
+    if (controller.signal.aborted)
+      return
+    try {
+      await work()
+    }
+    catch (error) {
+      getServerContext<Context>(server).logger.warn('supermesh: runtime stage %s failed: %s', name, error instanceof Error ? error.message : String(error))
+    }
+  }
   try {
     stops.push(() => channel.cleanup())
     stops.push(session.start(), worktree.start(), project.start(), inbox.start(), worker.start())
@@ -81,21 +91,22 @@ async function activate(): Promise<() => Promise<void>> {
     await worker.recover()
     await triggerRouting.reconcileClosed()
     unregister.push(scheduler.use({ id: 'supermesh:runtime', cron: '* * * * * *' }, () => track(async () => {
-      await worker.rescue()
-      await worker.reconcileBackground()
-      await worker.reconcileRetries()
-      await inbox.deliverAnswers()
-      await inbox.deliver()
-      await worker.reconcile()
-      await forge.reconcile()
+      await stage('rescue', () => worker.rescue())
+      await stage('background', () => worker.reconcileBackground())
+      await stage('retries', () => worker.reconcileRetries())
+      await stage('answers', () => inbox.deliverAnswers())
+      await stage('delivery', () => inbox.deliver())
+      await stage('reconcile', () => worker.reconcile())
+      await stage('recovery', () => worker.recoverDeferred())
+      await stage('forge', () => forge.reconcile())
       const active = getServerContext<Context>(server).agents.list()
-      const entries = []
-      for (const agent of active) {
-        const identity = await session.resolve(agent.id)
-        if (identity)
-          entries.push({ agent, identity })
-      }
-      await chatEnvironment.reconcile(entries)
+      await stage('environment', async () => {
+        const entries = (await Promise.all(active.map(async (agent) => {
+          const identity = await session.resolve(agent.id)
+          return identity ? { agent, identity } : undefined
+        }))).filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
+        await chatEnvironment.reconcile(entries)
+      })
     })))
     unregister.push(scheduler.use({ id: 'supermesh:projects', cron: '*/5 * * * * *' }, () => track(async () => {
       await project.sync()

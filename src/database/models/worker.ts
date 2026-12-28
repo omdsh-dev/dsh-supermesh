@@ -80,6 +80,20 @@ export class Worker extends Model<DB, 'worker'> {
     return failedRestores(this.db).execute()
   }
 
+  async listEndedInClosedTickets(limit = 200): Promise<Selectable<DB['worker']>[]> {
+    const rows = await this.db
+      .selectFrom('worker')
+      .innerJoin('ticket', 'ticket.id', 'worker.ticketId')
+      .selectAll('worker')
+      .where('worker.status', '=', 'ended')
+      .where('worker.startedAt', 'is not', null)
+      .where('ticket.status', 'in', ['done', 'cancelled'])
+      .orderBy('worker.endedAt', 'desc')
+      .limit(Math.max(1, Math.min(1000, limit)))
+      .execute()
+    return rows
+  }
+
   async findDirectExecution(id: string) {
     return directExecution(this.db, id).executeTakeFirst()
   }
