@@ -15,6 +15,7 @@ import { bindThreads } from '@/channel/_shared/thread'
 import { collectBranchesCi } from '@/channel/git/ci'
 import { gitlabCi, gitlabMergeRequest } from '@/channel/git/gitlab/ci'
 import { gitlabHosts } from '@/channel/git/gitlab/hosts'
+import { gitlabReply } from '@/channel/git/gitlab/reply'
 import { gitlabResource } from '@/channel/git/gitlab/resource'
 import { FetchGitLabRunner, GITLAB_DEFAULT_SITE, gitlabSite } from '@/channel/git/gitlab/runner'
 import { db } from '@/database'
@@ -141,6 +142,7 @@ export const gitlabProvider: GitProvider = {
   apiRoot: target => gitlabResource.apiRoot(target),
   commentsPath: target => gitlabResource.commentsPath(target),
   threadRefId: target => gitlabResource.threadRefId(target),
+  postReply: (remote, target, body, reply, signal) => gitlabReply.reply(remote, target, body, reply, signal),
   validateTopic: (row, target) => gitlabResource.validateTopic(row, target),
   validateNote: (row, target) => gitlabResource.validateNote(row, target),
   item: (row, kind, target) => gitlabResource.item(row, kind, target),

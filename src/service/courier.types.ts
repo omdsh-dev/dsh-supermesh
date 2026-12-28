@@ -65,6 +65,11 @@ export interface AnswerPort {
   scope: (thread: ThreadRow) => Promise<string>
 }
 
+export interface DeliveryReply {
+  triggerId: string
+  triggerUrl: string | null
+}
+
 export interface DeliveryPort<Resource> {
   channel: ChannelId
   detail: boolean
@@ -75,7 +80,7 @@ export interface DeliveryPort<Resource> {
   comments: (resource: Resource, signal?: AbortSignal) => Promise<ChannelRow[]>
   authorId: (row: ChannelRow) => string | null
   body: (row: ChannelRow) => string
-  post: (resource: Resource, body: string, signal?: AbortSignal) => Promise<ChannelRow>
+  post: (resource: Resource, body: string, signal?: AbortSignal, reply?: DeliveryReply) => Promise<ChannelRow>
   commentUrl: (row: ChannelRow, resource: Resource) => string
   skipReasons: readonly string[]
 }

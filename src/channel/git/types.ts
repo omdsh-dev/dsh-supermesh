@@ -11,7 +11,7 @@ import type {
   ThreadRow,
   TicketRow,
 } from '@/channel/_shared/types'
-import type { AnswerPort, CollectContext, CollectPort, Cursor, DeliveryPort, IngestPort } from '@/service/courier.types'
+import type { AnswerPort, CollectContext, CollectPort, Cursor, DeliveryPort, DeliveryReply, IngestPort } from '@/service/courier.types'
 import type { ChannelGitCapabilities, GitCapability, GitPlatformId } from '@/types/git'
 
 export type { ChannelGitCapabilities, GitCapability, GitPlatformId }
@@ -181,6 +181,8 @@ export interface GitProvider {
   apiRoot: (target: GitResource) => string
   commentsPath: (target: GitResource) => string
   threadRefId: (target: GitResource) => string
+  deliveryComments?: (remote: GitRemotePort, target: GitResource, signal?: AbortSignal) => Promise<ChannelRow[]>
+  postReply?: (remote: GitRemotePort, target: GitResource, body: string, reply: DeliveryReply, signal?: AbortSignal) => Promise<ChannelRow>
   validateTopic: (row: ChannelRow, target: GitResource) => void
   validateNote?: (row: ChannelRow, target: GitResource) => void
   item: (row: ChannelRow, kind: ItemKind, target: GitResource) => ChannelItem

@@ -1,6 +1,5 @@
 import type { Selectable } from 'kysely'
-import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult } from '@/channel/_shared/types'
-import type { TriggerRecord } from '@/database/models/trigger'
+import type { ChannelId, ChannelIdentity, ChannelRow, CollectOutcome, DeliveryResult, TriggerRow } from '@/channel/_shared/types'
 import type { DB } from '@/database/types'
 import type {
   AnswerPort,
@@ -282,12 +281,12 @@ export const courier = defineService({
   async publish<Resource>(port: DeliveryPort<Resource>, inboxId: string, signal?: AbortSignal): Promise<DeliveryResult> {
     if (await processing.isPaused())
       return { ok: false, reason: 'processing_paused' }
-    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string } }> => {
+    const destination = async (row: InboxRow): Promise<{ thread: ThreadRow, target: Resource, project: { id: string }, trigger: TriggerRow }> => {
       if (row.type !== 'user' || !['notice', 'ask'].includes(row.kind) || !row.triggerId)
         throw new ChannelError('invalid_delivery')
       const trigger = await db.trigger.findById(row.triggerId)
       const thread = trigger && await db.thread.findById(trigger.threadId)
-      if (!thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
+      if (!trigger || !thread?.url || thread.channelId !== port.channel || !['issue', 'pull'].includes(thread.kind) || (row.threadId && row.threadId !== thread.id))
         throw new ChannelError('no_reply_address')
       const target = await port.parse(thread.url)
       const ticket = row.ticketId ? await db.ticket.findById(row.ticketId) : undefined
@@ -302,7 +301,7 @@ export const courier = defineService({
         if (!(await db.ticketThread.listTicketIds(thread.id)).includes(ticket.id))
           throw new ChannelError('unsubscribed_thread')
       }
-      return { thread, target, project }
+      return { thread, target, project, trigger }
     }
     const deliver = async (): Promise<DeliveryResult> => {
       let row = await db.inbox.findById(inboxId)
@@ -355,7 +354,7 @@ export const courier = defineService({
           const current = await db.inbox.findById(row.id)
           if (!current || current.status !== 'pending' || current.type !== row.type || current.kind !== row.kind)
             return { ok: false, reason: 'delivery_superseded' }
-          await destination(current)
+          const { trigger } = await destination(current)
           await db.inbox.markSending(row.id)
           posting = true
           let body = row.kind === 'ask' ? repositoryQuestion(row.message, environment.login) : row.message
@@ -378,7 +377,7 @@ export const courier = defineService({
                 body = `${body}\n\n${extraLines.join('\n')}`
             }
           }
-          remote = await port.post(target, `${body}\n\n${marker}`, signal)
+          remote = await port.post(target, `${body}\n\n${marker}`, signal, { triggerId: trigger.id, triggerUrl: trigger.url })
         }
         if (port.authorId(remote) !== environment.providerId || !port.body(remote).includes(marker))
           throw new ChannelError('managed_comment_mismatch')
@@ -624,7 +623,7 @@ interface TriggerEvaluationOutcome {
   created: number
 }
 
-async function evaluateTrigger(trigger: TriggerRecord, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+async function evaluateTrigger(trigger: TriggerRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
   if (await processing.isPaused()) {
     await triggerRouting.recordDeferred(trigger.id)
     return { status: 'deferred', created: 0 }
@@ -639,7 +638,7 @@ async function evaluateTrigger(trigger: TriggerRecord, input: TriggerEvaluationI
   return evaluateGitTrigger(trigger, thread, input)
 }
 
-async function evaluateCiTrigger(trigger: TriggerRecord, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+async function evaluateCiTrigger(trigger: TriggerRow, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
   await triggerRouting.recordAdmitted(trigger.id, '检查结果变化，进入关联工单评估', now())
   const deliveries: TriggerDeliveryEntry[] = []
   for (const ticketId of await db.ticketThread.listTicketIds(thread.id)) {
@@ -665,7 +664,7 @@ async function evaluateCiTrigger(trigger: TriggerRecord, thread: ThreadRow, inpu
   return { status: 'delivered', created: delivered.created }
 }
 
-async function evaluateChatTrigger(trigger: TriggerRecord, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+async function evaluateChatTrigger(trigger: TriggerRow, thread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
   if (trigger.ref !== 'passive_batch' && thread.triage === 'ignored' && !trigger.mentioned) {
     await triggerRouting.recordRejected(trigger.id, 'ignored_thread', now())
     return { status: 'rejected', reason: admissionReason('ignored_thread'), created: 0 }
@@ -699,7 +698,7 @@ async function evaluateChatTrigger(trigger: TriggerRecord, thread: ThreadRow, in
     : { status: 'skipped', reason: '没有可投递的目标，未进入评估', created: 0 }
 }
 
-async function evaluateGitTrigger(trigger: TriggerRecord, initialThread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
+async function evaluateGitTrigger(trigger: TriggerRow, initialThread: ThreadRow, input: TriggerEvaluationInput): Promise<TriggerEvaluationOutcome> {
   let thread = initialThread
   const links = await db.ticketThread.listByThread(thread.id)
   const subscriptions = links.filter(link => link.relation !== 'context').map(link => link.ticketId)
