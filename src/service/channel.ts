@@ -85,6 +85,24 @@ export const channel = defineService({
     throw new TypeError('channel_unsupported')
   },
 
+  importHostAccount(channelId: string) {
+    if (isGitChannelId(channelId))
+      return channel.serialize(() => git.importHostAccount(channelId))
+    throw new TypeError('channel_unsupported')
+  },
+
+  removePoolAccount(channelId: string, accountId: string): Promise<ChannelView> {
+    if (isGitChannelId(channelId))
+      return channel.serialize(() => git.removePoolAccount(channelId, accountId))
+    throw new TypeError('channel_unsupported')
+  },
+
+  diagnoseAuth(channelId: string) {
+    if (isGitChannelId(channelId))
+      return git.diagnoseAuth(channelId)
+    throw new TypeError('channel_unsupported')
+  },
+
   save(channelId: string, patch: ChannelConfiguration): Promise<ChannelView> {
     if (isGitChannelId(channelId))
       return channel.serialize(() => git.save(channelId, patch))

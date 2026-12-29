@@ -4,17 +4,20 @@ import type { SubprocessHandle, SubprocessSpawnSpec, SubprocessTerminalHandle, S
 import type {} from '@deepseek-ai/dsh-tools'
 import type { GitProvider } from '@/channel/git'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { access, mkdir, rename, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
 import { escapeRegex } from '@/channel/_shared/primitives'
+import { channelProxyEnvironment } from '@/channel/_shared/proxy'
 import { hasGitCapability, listGitProviders } from '@/channel/git'
 import { DSH_PLUGIN_HOME } from '@/config/paths'
 import { db } from '@/database'
 import { server } from '@/server'
 import { git } from '@/service/git'
 import { session } from '@/service/session'
+import { buildGitConfigCountEnv, checkUnsafeGitPush, publishesOrAccounts, writesAuthentication } from '@/utils/git-guard'
 import { defineService } from '@/utils/service'
 
 const directory = join(DSH_PLUGIN_HOME, 'role-cli')
@@ -41,7 +44,6 @@ const cleared = [
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_NAMESPACE',
   'GIT_CONFIG',
-  'GIT_CONFIG_COUNT',
   'GIT_CONFIG_PARAMETERS',
   'SSH_ASKPASS',
   'GIT_AUTHOR_NAME',
@@ -55,17 +57,16 @@ const AUTO_MERGE_REJECT = 'gh-default only allows auto-merge: pr merge --auto --
 const ROLE_ENV_REJECT = 'Supermesh role environment unavailable; refusing to fall back to host credentials. Use a role shell.'
 const SHELL_TOOL_NAMES = new Set(['pwsh', 'bash', 'run_code'])
 const RUN_CODE_SPAWN = /\b(?:node:)?child_process\b|\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|execa)\s*\(/
-const GIT_PUSH = /(?<![\w-])git(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b/i
-const GIT_SPAWN_PUSH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`]git['"`][^\n]*?['"`]push['"`]/i
-const CLI_CALL = /(?<![\w-])(?:gh|glab)(?![\w-])/i
-const CLI_PUBLISH_OPERATION = /(?:^|[\s'"`(,[\]])(?:pr\s+(?:create|merge|edit|close|comment|review)|mr\s+(?:create|merge|edit|close|note|approve)|api(?=[\s'"`),\]&|;]|$)|repo\s+(?:create|delete|edit|fork)|release\s+create|issue\s+create|auth\s+(?:login|logout|refresh|switch|setup-git))/i
 interface ActiveRole { role: NonNullable<ReturnType<typeof session.roleOf>>, tool: string, dialect?: 'pwsh' | 'bash' }
-const CLI_SPAWN_PUBLISH = /\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync|execa)\s*\(\s*['"`](?:gh|glab)['"`][^\n]*?['"`](?:api|create|merge|auth|repo)['"`]/i
 let restore: (() => void) | undefined
 let writing: Promise<unknown> = Promise.resolve()
 let basePath = ''
 let roleProviderEnvironment: Record<string, string> = {}
+let roleGitConfigEnv: Record<string, string> = {}
 let providerReady: Record<string, boolean> = {}
+let lastRefreshFingerprint = ''
+const directCheckoutWorkers = new Set<string>()
+let protectedBranches: string[] = ['main', 'master', 'production', 'release']
 
 function cliNamesPattern(): string {
   const names = listGitProviders().map(provider => escapeRegex(provider.cliName))
@@ -77,6 +78,7 @@ export const shell = defineService({
     if (restore)
       throw new Error('shell_already_started')
     basePath = (process.env.PATH ?? '').split(delimiter).filter(path => resolve(path).toLowerCase() !== resolve(bin).toLowerCase()).join(delimiter)
+    lastRefreshFingerprint = ''
     await refresh()
     const ctx = getServerContext<Context>(server)
     const active = new AsyncLocalStorage<ActiveRole>()
@@ -115,8 +117,13 @@ export const shell = defineService({
         const command = args && typeof args === 'object' && 'command' in args && typeof args.command === 'string' ? args.command : undefined
         if (command === undefined)
           return '缺少 Shell 命令。'
-        if (writesAuthentication(command))
+        if (writesAuthentication(command, cliNamesPattern()))
           return '禁止持久化 Git 凭据或更改 CLI 登录。认证失败时请上报，不要修改仓库或全局配置。'
+        const allowDirectPush = directCheckoutWorkers.has(agent.session.id)
+          || Boolean(agent.session.header.parentSession && directCheckoutWorkers.has(agent.session.header.parentSession))
+        const unsafePush = checkUnsafeGitPush(command, { allowDirectPush, protectedBranches })
+        if (unsafePush)
+          return unsafePush
         const unavailable = unavailablePublishIdentity(command)
         if (unavailable)
           return unavailable
@@ -149,9 +156,16 @@ export const shell = defineService({
     return async () => {
       const release = restore
       restore = undefined
+      lastRefreshFingerprint = ''
       release?.()
       await writing
     }
+  },
+  markDirectCheckout(sessionId: string, direct: boolean): void {
+    if (direct)
+      directCheckoutWorkers.add(sessionId)
+    else
+      directCheckoutWorkers.delete(sessionId)
   },
   commandEnvironment(): NodeJS.ProcessEnv {
     return { ...process.env }
@@ -168,7 +182,7 @@ export const shell = defineService({
   },
   botCommandEnvironment(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of tokens)
+    for (const key of cleared)
       delete env[key]
     const currentPath = effectiveBasePath()
     env.PATH = currentPath ? [bin, currentPath].join(delimiter) : bin
@@ -177,8 +191,30 @@ export const shell = defineService({
     env.GIT_CONFIG_NOSYSTEM = '1'
     env.GIT_ASKPASS = ''
     env.GIT_TERMINAL_PROMPT = '0'
-    Object.assign(env, roleProviderEnvironment)
+    env.GCM_INTERACTIVE = 'never'
+    Object.assign(env, roleProviderEnvironment, roleGitConfigEnv)
     return env
+  },
+  async internalGitEnvironment(remoteUrl?: string | null): Promise<NodeJS.ProcessEnv> {
+    let useBotEnv = false
+    if (restore && remoteUrl?.trim()) {
+      const resolved = await git.resolveForRemote(remoteUrl.trim()).catch(() => null)
+      useBotEnv = Boolean(resolved && providerReady[resolved.provider.id])
+    }
+    const base: NodeJS.ProcessEnv = useBotEnv
+      ? shell.botCommandEnvironment()
+      : { ...process.env }
+    base.LC_ALL = 'C'
+    base.GIT_TERMINAL_PROMPT = '0'
+    base.GCM_INTERACTIVE = 'never'
+    base.GIT_SSH_COMMAND = 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15'
+    if (remoteUrl && /^https?:\/\//i.test(remoteUrl.trim())) {
+      try {
+        return await channelProxyEnvironment(new URL(remoteUrl.trim()), base)
+      }
+      catch {}
+    }
+    return base
   },
   refresh(): Promise<void> {
     if (!restore)
@@ -197,7 +233,9 @@ function roleEnvironment(role: NonNullable<ReturnType<typeof session.roleOf>>, c
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_ASKPASS: '',
     GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
     ...roleProviderEnvironment,
+    ...roleGitConfigEnv,
   }
 }
 
@@ -254,11 +292,10 @@ function patchSubprocess(active: AsyncLocalStorage<ActiveRole>): (() => void) | 
 function applyRoleSpawnEnvironment(spec: SubprocessSpawnSpec, current: ActiveRole): SubprocessSpawnSpec {
   const env = spec.env ?? {}
   const currentPath = readEnvironment(env, 'PATH') ?? basePath
-  const overrides: NodeJS.ProcessEnv = { ...roleEnvironment(current.role, currentPath) }
-  for (const key of tokens)
-    overrides[key] = undefined
+  const overrides: NodeJS.ProcessEnv = {}
   for (const key of cleared)
     overrides[key] = undefined
+  Object.assign(overrides, roleEnvironment(current.role, currentPath))
   return { ...spec, env: mergeEnvironment(env, overrides) }
 }
 
@@ -297,7 +334,7 @@ function mergeEnvironment(base: NodeJS.ProcessEnv, overrides: NodeJS.ProcessEnv)
 function roleShell(executor: Context['shell'], dialect: 'pwsh' | 'bash', role: NonNullable<ReturnType<typeof session.roleOf>>): Context['shell'] {
   const resolveRequest: Context['shell']['resolve'] = (request) => {
     const env: Record<string, string> = { ...request.env }
-    for (const key of tokens)
+    for (const key of cleared)
       delete env[key]
     return executor.resolve({
       ...request,
@@ -326,51 +363,28 @@ function spawnsRoleCliInRunCode(code: string): boolean {
   return cliPattern.test(code)
 }
 
-function writesAuthentication(command: string): boolean {
-  const cliAuthPattern = new RegExp(`\\b(?:${cliNamesPattern()})(?:\\.exe|\\.cmd)?\\s+auth\\s+(?:setup-git|login|logout|switch|refresh)\\b`, 'i')
-  return command.replaceAll(/["'`]/g, '').split(/[;&|\n]/).some((part) => {
-    if (cliAuthPattern.test(part))
-      return true
-    const words = part.toLowerCase().trim().split(/\s+/)
-    const gitIndex = words.findIndex(word => /(?:^|[\\/])git(?:\.exe)?$/.test(word))
-    const config = words.indexOf('config', gitIndex + 1)
-    if (gitIndex < 0 || config < 0)
-      return false
-    for (const word of words.slice(config + 1)) {
-      if (/^(?:--get(?:-all|-regexp|-urlmatch)?|--list|get|list)$/.test(word))
-        return false
-      if (/^(?:credential\.|http\..*extraheader|include(?:if)?\.)/.test(word))
-        return true
-    }
-    return false
-  })
-}
-
-function publishesOrAccounts(command: string): boolean {
-  return GIT_PUSH.test(command)
-    || GIT_SPAWN_PUSH.test(command)
-    || (CLI_CALL.test(command) && CLI_PUBLISH_OPERATION.test(command))
-    || CLI_SPAWN_PUBLISH.test(command)
-}
-
 function unavailablePublishIdentity(command: string): string | undefined {
   if (!publishesOrAccounts(command))
     return undefined
   const usesGh = /(?<![\w-])gh(?![\w-])/.test(command)
   const usesGlab = /(?<![\w-])glab(?![\w-])/.test(command)
   if (usesGh && !providerReady.github)
-    return 'GitHub 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitHub 渠道，不会回退到宿主凭据。'
+    return 'GitHub 机器人凭据不可用，禁止在角色会话中发布或调用账号写入接口；请先连接 GitHub 渠道，不会回退到宿主凭据。'
   if (usesGlab && !providerReady.gitlab)
-    return 'GitLab 机器人凭据不可用，禁止在角色会话中发布或调用账号接口；请先连接 GitLab 渠道，不会回退到宿主凭据。'
+    return 'GitLab 机器人凭据不可用，禁止在角色会话中发布或调用账号写入接口；请先连接 GitLab 渠道，不会回退到宿主凭据。'
   if (!usesGh && !usesGlab && !providerReady.github && !providerReady.gitlab)
     return 'GitHub / GitLab 机器人凭据不可用，禁止在角色会话中推送或发布；请先连接渠道，不会回退到宿主凭据。'
   return undefined
 }
 
-async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promise<void> {
+async function writeAutoMergeDefaultShim(
+  cli: string,
+  shellPath: string,
+  mergeConfig?: { mode: 'bot' | 'account' | 'host_default', enabled: boolean, token?: string, host?: string },
+): Promise<void> {
   const native = await nativeCli(cli)
   const escaping = HOST_DEFAULT_UNSET
-  // Only allow auto-merge commands on the host default login so Worker never publishes under a human account.
+  // Only allow auto-merge commands on the merge shim so Worker never publishes under a human account.
   const shGuard = [
     'gh_allowed=',
     'if [ "$1" = pr ] && [ "$2" = merge ]; then',
@@ -410,29 +424,114 @@ async function writeAutoMergeDefaultShim(cli: string, shellPath: string): Promis
     'exit /b 1',
     ':allow',
   ]
+  const isManagedMode = Boolean(mergeConfig && mergeConfig.mode !== 'host_default')
+  const useManagedMergeConfig = Boolean(isManagedMode && mergeConfig!.enabled && mergeConfig!.token)
+  const failClosedManaged = isManagedMode && !useManagedMergeConfig
+  const mergeConfigDir = join(directory, `${cli}-merge`)
+  const mergeHostsFile = join(mergeConfigDir, 'hosts.yml')
+  if (useManagedMergeConfig) {
+    await mkdir(mergeConfigDir, { recursive: true, mode: 0o700 })
+    await own(mergeHostsFile, JSON.stringify({
+      [mergeConfig!.host || 'github.com']: {
+        oauth_token: mergeConfig!.token,
+        git_protocol: 'https',
+      },
+    }))
+  }
+  else {
+    await rm(mergeHostsFile, { force: true }).catch(() => undefined)
+  }
   const shim = `${cli}-default`
-  await own(join(bin, shim), ['#!/bin/sh', ...wrapperRoleGuardSh(), ...shGuard, ...escaping.map(key => `unset ${key}`), `export PATH=${quote(shellPath)}`, native ? `exec ${quote(native.replaceAll('\\', '/'))} "$@"` : `echo ${cli} is not installed >&2; exit 127`, ''].join('\n'), 0o700)
-  await own(join(bin, `${shim}.cmd`), ['@echo off', 'setlocal', ...wrapperRoleGuardCmd(), ...cmdGuard, ...escaping.map(key => `set "${key}="`), `set "PATH=${basePath.replaceAll('%', '%%')}"`, native ? `"${native.replaceAll('%', '%%')}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':missing', `echo ${ROLE_ENV_REJECT} 1>&2`, 'exit /b 1', ''].join('\r\n'), 0o700)
+  if (failClosedManaged) {
+    const disabledMsg = `${cli} merge identity is disabled or missing credentials`
+    await own(join(bin, shim), ['#!/bin/sh', ...wrapperRoleGuardSh(), ...shGuard, `echo ${quote(disabledMsg)} >&2`, 'exit 1', ''].join('\n'), 0o700)
+    await own(join(bin, `${shim}.cmd`), ['@echo off', 'setlocal', ...wrapperRoleGuardCmd(), ...cmdGuard, `echo ${disabledMsg} 1>&2`, 'exit /b 1', ':missing', `echo ${ROLE_ENV_REJECT} 1>&2`, 'exit /b 1', ''].join('\r\n'), 0o700)
+    return
+  }
+  const shEnvLines = useManagedMergeConfig
+    ? [
+        ...escaping.map(key => `unset ${key}`),
+        `export GH_CONFIG_DIR=${quote(mergeConfigDir.replaceAll('\\', '/'))}`,
+        `export GH_HOST=${quote(mergeConfig!.host || 'github.com')}`,
+        `export PATH=${quote(shellPath)}`,
+      ]
+    : [
+        ...escaping.map(key => `unset ${key}`),
+        `export PATH=${quote(shellPath)}`,
+      ]
+  const cmdEnvLines = useManagedMergeConfig
+    ? [
+        ...escaping.map(key => `set "${key}="`),
+        `set "GH_CONFIG_DIR=${mergeConfigDir.replaceAll('%', '%%')}"`,
+        `set "GH_HOST=${mergeConfig!.host || 'github.com'}"`,
+        `set "PATH=${basePath.replaceAll('%', '%%')}"`,
+      ]
+    : [
+        ...escaping.map(key => `set "${key}="`),
+        `set "PATH=${basePath.replaceAll('%', '%%')}"`,
+      ]
+  await own(join(bin, shim), ['#!/bin/sh', ...wrapperRoleGuardSh(), ...shGuard, ...shEnvLines, native ? `exec ${quote(native.replaceAll('\\', '/'))} "$@"` : `echo ${cli} is not installed >&2; exit 127`, ''].join('\n'), 0o700)
+  await own(join(bin, `${shim}.cmd`), ['@echo off', 'setlocal', ...wrapperRoleGuardCmd(), ...cmdGuard, ...cmdEnvLines, native ? `"${native.replaceAll('%', '%%')}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':missing', `echo ${ROLE_ENV_REJECT} 1>&2`, 'exit /b 1', ''].join('\r\n'), 0o700)
 }
 
 async function refresh(): Promise<void> {
   const providers = listGitProviders()
-  const [channelRows, accountRows, repositories] = await Promise.all([
+  const [channelRows, accountRows, repositories, runningWorkers] = await Promise.all([
     db.channel.listAll(),
     db.channelAccount.listAll(),
     db.repository.listAll(),
+    db.worker.listRunning().catch(() => []),
   ])
+  directCheckoutWorkers.clear()
+  for (const w of runningWorkers) {
+    if (w.directCheckout === 1)
+      directCheckoutWorkers.add(w.id)
+  }
+  const branchSet = new Set(['main', 'master', 'production', 'release'])
+  for (const repo of repositories) {
+    if (repo.defaultBranch?.trim())
+      branchSet.add(repo.defaultBranch.trim())
+  }
+  protectedBranches = [...branchSet]
+
   const entries = await Promise.all(providers.map(async (provider) => {
-    const [connection, view] = await Promise.all([
+    const [connection, view, executable] = await Promise.all([
       git.connection(provider.id),
       git.buildChannelView(provider.id, channelRows, accountRows),
+      nativeCli(provider.cliName),
     ])
     const site = provider.normalizeSite(connection.host ?? provider.defaultHost)
-    return { provider, connection, view, site, host: new URL(site).host }
+    const mergeRole = hasGitCapability(provider.capabilities, 'auto_merge_default_cli')
+      ? await git.resolveCredentialForRole(provider.id, 'merge').catch(() => ({ mode: 'bot' as const, token: undefined }))
+      : undefined
+    return { provider, connection, view, site, host: new URL(site).host, executable, mergeRole }
   }))
-  await Promise.all([bin, ...providers.map(provider => join(directory, provider.cliName))].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
-  const shellPath = shellPathOf(basePath)
-  const cmd = (value: string) => value.replaceAll('%', '%%')
+
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    basePath,
+    entries: entries.map(entry => ({
+      id: entry.provider.id,
+      site: entry.site,
+      host: entry.host,
+      enabled: entry.connection.enabled,
+      tokenHash: entry.connection.token ? createHash('sha256').update(entry.connection.token).digest('hex') : '',
+      bot: entry.view.accounts.find(acc => acc.role === 'bot')?.name ?? '',
+      providerId: entry.view.providerId,
+      commitName: entry.view.commitName,
+      commitEmail: entry.view.commitEmail,
+      commitEmailSuggestion: entry.view.commitEmailSuggestion,
+      executable: entry.executable ?? '',
+      mergeMode: entry.mergeRole?.mode ?? '',
+      mergeTokenHash: entry.mergeRole?.token ? createHash('sha256').update(entry.mergeRole.token).digest('hex') : '',
+    })),
+    repositories: repositories.map(repo => ({
+      id: repo.id,
+      directory: repo.directory,
+      remoteUrl: repo.remoteUrl ?? '',
+    })),
+  })).digest('hex')
+
+  const cliPath = (cli: string) => quote(join(bin, cli).replaceAll('\\', '/'))
   providerReady = Object.fromEntries(entries.map(entry => [entry.provider.id, Boolean(entry.connection.enabled && entry.connection.token)]))
   roleProviderEnvironment = {}
   for (const { provider, host } of entries) {
@@ -442,7 +541,24 @@ async function refresh(): Promise<void> {
     for (const [key, value] of Object.entries(provider.cliEnv.keyringEnv ?? {}))
       roleProviderEnvironment[key] = value
   }
-  for (const { provider, connection, view, site, host } of entries) {
+  const gitConfigEntries: [string, string][] = [
+    ['credential.helper', ''],
+    ['http.extraheader', ''],
+  ]
+  for (const { provider, site } of entries) {
+    gitConfigEntries.push([`http.${site}.extraheader`, ''], [`http.${site}/.extraheader`, ''])
+    if (provider.gitCredentialHelper)
+      gitConfigEntries.push([`credential.${site}.helper`, provider.gitCredentialHelper(site, cliPath(provider.cliName))])
+  }
+  roleGitConfigEnv = buildGitConfigCountEnv(gitConfigEntries)
+
+  if (fingerprint === lastRefreshFingerprint)
+    return
+
+  await Promise.all([bin, ...providers.map(provider => join(directory, provider.cliName))].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
+  const shellPath = shellPathOf(basePath)
+  const cmd = (value: string) => value.replaceAll('%', '%%')
+  for (const { provider, connection, view, site, host, executable, mergeRole } of entries) {
     const bot = view.accounts.find(account => account.role === 'bot')?.name ?? ''
     if (provider.hostsConfig) {
       const configFile = provider.cliConfigFile ?? 'config.yml'
@@ -455,7 +571,6 @@ async function refresh(): Promise<void> {
       await own(join(bin, `${cli}.cmd`), `@echo off\r\necho ${cli} bot is disabled 1>&2\r\nexit /b 1\r\n`, 0o700)
     }
     else {
-      const executable = await nativeCli(cli)
       const keyringEntries = Object.entries(provider.cliEnv.keyringEnv ?? {})
       const botEnv = [
         ...tokens.map(key => `unset ${key}`),
@@ -474,11 +589,13 @@ async function refresh(): Promise<void> {
       ]
       await own(join(bin, `${cli}.cmd`), ['@echo off', 'setlocal', ...wrapperRoleGuardCmd(), ...botCmd, executable ? `"${cmd(executable)}" %*` : `echo ${cli} is not installed 1>&2 & exit /b 127`, 'exit /b %errorlevel%', ':missing', `echo ${ROLE_ENV_REJECT} 1>&2`, 'exit /b 1', ''].join('\r\n'), 0o700)
     }
-    if (hasGitCapability(provider.capabilities, 'auto_merge_default_cli'))
-      await writeAutoMergeDefaultShim(cli, shellPath)
+    if (hasGitCapability(provider.capabilities, 'auto_merge_default_cli')) {
+      await writeAutoMergeDefaultShim(cli, shellPath, mergeRole
+        ? { mode: mergeRole.mode, enabled: connection.enabled, token: mergeRole.token, host }
+        : undefined)
+    }
   }
   const gitQuote = (value: string) => JSON.stringify(value)
-  const cliPath = (cli: string) => quote(join(bin, cli).replaceAll('\\', '/'))
   const effectiveIdentityOf = (entry: (typeof entries)[number]) => {
     const botLogin = entry.view.accounts.find(account => account.role === 'bot')?.name?.trim() ?? ''
     const name = entry.view.commitName.trim() || botLogin
@@ -546,23 +663,24 @@ async function refresh(): Promise<void> {
       lines.push(`[includeIf ${gitQuote(`gitdir/i:${pattern}`)}]`, `\tpath = ${gitQuote(identity)}`)
   }
   await own(gitconfig, `${lines.join('\n')}\n`)
+  lastRefreshFingerprint = fingerprint
 }
 
 function initialization(dialect: 'pwsh' | 'bash'): string {
-  const check = String.raw`git config --show-scope --name-only --get-regexp '^(credential\..*|http\..*extraheader)$'`
-  const conflict = 'Supermesh: cannot verify isolated credentials; check local/worktree Git configuration.'
+  const check = String.raw`git config --show-scope --name-only --get-regexp '^http\..+\.extraheader$'`
+  const conflict = 'Supermesh: cannot verify isolated credentials; remove local/worktree http.<url>.extraheader from Git configuration.'
   if (dialect === 'pwsh') {
     return [
       ...cleared.map(key => `$env:${key} = $null`),
-      `$supermeshScopes = ${check}`,
-      `if ($LASTEXITCODE -ne 0 -or $supermeshScopes -match '^(local|worktree)\\s') { throw '${conflict}' }`,
+      `$supermeshExtra = ${check} 2>$null`,
+      `if ($LASTEXITCODE -eq 0 -and $supermeshExtra -match '^(local|worktree)\\s') { throw '${conflict}' }`,
       '',
     ].join('\r\n')
   }
   return [
     `unset ${cleared.join(' ')}`,
-    `supermesh_scopes=$(${check}) || exit 1`,
-    `if [[ $supermesh_scopes =~ (^|[[:space:]])(local|worktree)[[:space:]] ]]; then echo '${conflict}' >&2; exit 1; fi`,
+    `supermesh_extra=$(${check} 2>/dev/null || true)`,
+    `if [[ $supermesh_extra =~ (^|[[:space:]])(local|worktree)[[:space:]] ]]; then echo '${conflict}' >&2; exit 1; fi`,
     '',
   ].join('\n')
 }

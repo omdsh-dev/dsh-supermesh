@@ -5,6 +5,7 @@ import { useTimeoutPoll } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
+  deleteApiSupermeshChannelIdAuthentication,
   deleteApiSupermeshChannelIdCredential,
   getApiSupermeshChannel,
   getApiSupermeshChannelIdAuthenticationAuthenticationId,
@@ -17,6 +18,8 @@ import { useTranslation } from '@/client/hooks/use-translation'
 import { AdmissionNotice } from '@/client/pages/channel/detail/components/admission'
 import { DeleteConfirmation } from '@/client/pages/channel/detail/components/delete-confirmation'
 import { Environment } from '@/client/pages/channel/detail/components/environment'
+import { GitHubAccountPool } from '@/client/pages/channel/detail/components/github-account-pool'
+import { GitHubMonitorCard } from '@/client/pages/channel/detail/components/github-monitor-card'
 import { DetailHeader } from '@/client/pages/channel/detail/components/header'
 import { Section } from '@/client/pages/channel/detail/components/section'
 
@@ -74,6 +77,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
   const [authenticating, setAuthenticating] = useState(false)
   const [authNotice, setAuthNotice] = useState('')
   const [copyNotice, setCopyNotice] = useState('')
+  const [poolBusy, setPoolBusy] = useState(false)
 
   // keep:effect Abort in-flight authentication and save requests when this channel view unmounts.
   useEffect(() => {
@@ -164,7 +168,21 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
       return
     }
     pause()
-    setAuthNotice(t(value.status === 'succeeded' ? 'channelAuthSucceeded' : 'channelAuthFailed'))
+    if (value.status === 'succeeded') {
+      setAuthNotice(t('channelAuthSucceeded'))
+    }
+    else if (value.error === 'gh_missing' || value.error === 'glab_missing') {
+      setAuthNotice(t('channelAuthGhMissing'))
+    }
+    else if (value.error === 'channel_auth_network_timeout') {
+      setAuthNotice(t('channelAuthNetworkTimeout'))
+    }
+    else if (value.error === 'channel_auth_cancelled') {
+      setAuthNotice(t('channelAuthCancelled'))
+    }
+    else {
+      setAuthNotice(t('channelAuthFailed'))
+    }
     authRequest.current = false
     setAuthenticating(false)
   }
@@ -176,6 +194,20 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     authRequest.current = false
     setAuthenticating(false)
     setAuthNotice(t('channelAuthFailed'))
+  }
+
+  const cancelAuth = async (): Promise<void> => {
+    pause()
+    try {
+      await deleteApiSupermeshChannelIdAuthentication({ id: encodedId })
+    }
+    catch {}
+    if (lifetime.current.signal.aborted)
+      return
+    authRequest.current = false
+    authId.current = null
+    setAuthenticating(false)
+    setAuthNotice(t('channelAuthCancelled'))
   }
 
   const startAuth = useMutation({
@@ -259,8 +291,8 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
         ? { enabled }
         : {
             ...(supportsCustomHost ? { host: effectiveHost.trim() } : {}),
-            commitName: nameValue.trim(),
-            commitEmail: emailValue.trim(),
+            ...(commitName !== null ? { commitName: commitName.trim() } : {}),
+            ...(commitEmail !== null ? { commitEmail: commitEmail.trim() } : {}),
             ...(token.trim()
               ? { token: token.trim(), ...(hasCredential ? {} : { enabled: true }) }
               : {}),
@@ -293,7 +325,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     }
     catch (error) {
       if (!lifetime.current.signal.aborted)
-        setErrorNotice(t(credentialRejected(error) ? 'channelGitlabAuthRejected' : 'channelSaveFailed'))
+        setErrorNotice(t(credentialRejected(error) ? (kind === 'gitlab' ? 'channelGitlabAuthRejected' : 'channelAuthRejected') : 'channelSaveFailed'))
     }
     finally {
       savingRequest.current = false
@@ -305,7 +337,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
       return
     if (!toggle && !validateHost())
       return
-    if (!toggle && emailMismatch) {
+    if (!toggle && commitEmail !== null && emailMismatch) {
       setConfirmingEmail(true)
       return
     }
@@ -362,7 +394,7 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
     }
   }
 
-  const busy = saving || authenticating || confirmingDelete
+  const busy = saving || authenticating || confirmingDelete || poolBusy
   const authTabs = [
     { value: 'device' as const, label: t('channelAuthorize'), id: `${id}-device`, panelId: `${id}-device-panel` },
     { value: 'token' as const, label: t('channelToken'), id: `${id}-token`, panelId: `${id}-token-panel` },
@@ -392,10 +424,24 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
       )}
 
       <AdmissionNotice channel={channel} />
-      <p className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('channelSingleAccount')}</p>
+      {kind !== 'github' && <p className="m-0 text-xs text-(--dsw-alias-label-secondary)">{t('channelSingleAccount')}</p>}
 
       <div className="grid min-w-0 items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
+          {kind === 'github' && (
+            <GitHubAccountPool
+              channelId={channelId}
+              channel={channel}
+              disabled={busy}
+              onBusyChange={setPoolBusy}
+              onAccountChanged={() => {
+                setCommitName(null)
+                setCommitEmail(null)
+              }}
+              onReload={reload}
+            />
+          )}
+
           {supportsCustomHost && (
             <Section title={t('channelSite')} description={t('channelSiteDescription')}>
               <div className="flex flex-col gap-2">
@@ -501,17 +547,36 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
                             <Button size="sm" variant="primary" disabled={busy} onClick={() => void authorize()}>
                               {t('channelAuthorizeAction', { name: displayName })}
                             </Button>
+                            {authenticating && (
+                              <Button size="sm" variant="outline" onClick={() => void cancelAuth()}>
+                                {t('channelAuthCancel')}
+                              </Button>
+                            )}
                             {authNotice && <p role="status" className="m-0 text-xs leading-5">{authNotice}</p>}
                           </div>
                           {authentication?.userCode && (
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span>{t('channelAuthCode')}</span>
-                              <code>{authentication.userCode}</code>
-                              <Button size="sm" variant="outline" onClick={() => void copyCode()}>{t('channelAuthCopyCode')}</Button>
-                              {copyNotice && <span role="status">{copyNotice}</span>}
+                            <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-card-fill) px-3 py-2.5 text-xs">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-(--dsw-alias-label-secondary)">{t('channelAuthCode')}</span>
+                                <code className="rounded bg-(--dsw-alias-bg-secondary) px-2 py-0.5 font-mono text-sm font-semibold tracking-wider text-(--dsw-alias-label-primary)">
+                                  {authentication.userCode}
+                                </code>
+                                <Button size="sm" variant="outline" onClick={() => void copyCode()}>{t('channelAuthCopyCode')}</Button>
+                                {copyNotice && <span role="status" className="text-(--dsw-alias-label-secondary)">{copyNotice}</span>}
+                              </div>
+                              {verificationUri && (
+                                <a
+                                  href={verificationUri}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center rounded-md bg-(--dsw-alias-state-business-primary) px-2.5 py-1 text-xs font-medium text-white no-underline hover:opacity-90"
+                                >
+                                  {t('channelAuthOpenVerification')}
+                                </a>
+                              )}
                             </div>
                           )}
-                          {verificationUri && (
+                          {!authentication?.userCode && verificationUri && (
                             <a href={verificationUri} target="_blank" rel="noopener noreferrer" className="text-xs text-(--dsw-alias-state-business-primary) underline">
                               {t('channelAuthOpenVerification')}
                             </a>
@@ -560,7 +625,17 @@ export function GitDetail({ channelId }: { channelId: string }): ReactNode {
           </Section>
         </div>
 
-        <Environment channel={channel} description={t('channelGitWorkerIdentity', { name: displayName })} />
+        <div className="flex min-w-0 flex-col gap-4">
+          {Boolean(gitCaps?.pollInterval) && (
+            <GitHubMonitorCard
+              channelId={channelId}
+              channel={channel}
+              disabled={busy}
+              onReload={reload}
+            />
+          )}
+          <Environment channel={channel} description={t('channelGitWorkerIdentity', { name: displayName })} />
+        </div>
       </div>
 
       <Modal

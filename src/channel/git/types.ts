@@ -35,6 +35,7 @@ export interface GitRequest {
   body?: Record<string, unknown>
   headers?: Record<string, string>
   withEtag?: boolean
+  authRole?: 'bot' | 'monitor'
   signal?: AbortSignal
 }
 
@@ -80,6 +81,7 @@ export interface GitStreamOptions {
   name: string
   path: string
   baseline: string
+  useSince?: boolean
   accept: (row: ChannelRow) => Promise<void>
   signal?: AbortSignal
 }
@@ -102,12 +104,14 @@ export interface GitRemotePort {
     method?: GitHttpMethod,
     body?: Record<string, unknown>,
     headers?: Record<string, string>,
+    authRole?: 'bot' | 'monitor',
   ) => Promise<unknown>
   requestMetadata: (
     site: string,
     path: string,
     signal?: AbortSignal,
     headers?: Record<string, string>,
+    authRole?: 'bot' | 'monitor',
   ) => Promise<GitMetadataResponse>
   pages: (
     site: string,
@@ -139,6 +143,7 @@ export interface GitChannelInstance extends GitRemotePort {
   flush: (signal?: AbortSignal) => Promise<({ id: string } & DeliveryResult)[]>
   pollInterval: (signal?: AbortSignal) => Promise<number>
   pollIntervalSeconds: () => number
+  invalidateIdentity: () => void
 }
 
 export interface GitProvider {

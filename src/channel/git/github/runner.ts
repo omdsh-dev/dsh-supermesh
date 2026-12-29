@@ -1,92 +1,126 @@
 import type { GitMetadataResponse, GitRequest, GitRunner } from '@/channel/git/types'
-import { execFile } from 'node:child_process'
+import process from 'node:process'
+import { createRouteDispatcher } from '@deepseek-ai/dsh-http-proxy'
+import { fetch } from 'undici'
 import { ChannelError } from '@/channel/_shared/error'
 import { channelProxyEnvironment } from '@/channel/_shared/proxy'
-import { parseResponse } from '@/channel/git/github/response'
+import { githubRateLimit } from '@/channel/git/github/rate-limit'
 import { git } from '@/service/git'
-import { shell } from '@/service/shell'
+import { computeRateLimitBackoffSeconds, parseGitHubRateLimitHeaders } from '@/utils/github-rate-limit'
 
 export class GhError extends ChannelError {}
 
-export class ExecFileGhRunner implements GitRunner {
+const GITHUB_API_ORIGIN = 'https://api.github.com'
+
+function resolveApiUrl(site: string, path: string): URL {
+  const cleanPath = path.replace(/^\/+/, '')
+  const siteUrl = new URL(site.includes('://') ? site : `https://${site}`)
+  const base = siteUrl.hostname.toLowerCase() === 'github.com'
+    ? GITHUB_API_ORIGIN
+    : `${siteUrl.origin}/api/v3`
+  return new URL(`${base}/${cleanPath}`)
+}
+
+export class FetchGitHubRunner implements GitRunner {
   async request(request: GitRequest): Promise<unknown> {
     if (request.signal?.aborted)
       throw new GhError('interrupted')
-    const token = await git.resolveCredential('github')
+    const role = request.authRole ?? (request.method === 'GET' ? 'monitor' : 'bot')
+    const resolved = await git.resolveCredentialForRole('github', role)
+    const token = resolved.token?.trim()
     if (request.signal?.aborted)
       throw new GhError('interrupted')
-    if (!token?.trim())
+    if (!token)
       throw new GhError('not_logged_in')
-    const url = new URL(request.site.includes('://') ? request.site : `https://${request.site}`)
-    const hostname = url.host
-    const env = await channelProxyEnvironment(url, shell.commandEnvironment())
-    for (const key of Object.keys(env)) {
-      if (['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].includes(key.toUpperCase()))
-        delete env[key]
-    }
-    env.GH_TOKEN = token
-    const args = ['api', '--hostname', hostname, '--method', request.method, '--include', request.path]
-    for (const [key, value] of Object.entries(request.headers ?? {}))
-      args.push('-H', `${key}: ${value}`)
-    if (request.body)
-      args.push('--input', '-')
+
+    const url = resolveApiUrl(request.site, request.path)
     const location = `${request.method} ${request.path.split('?')[0]}`
-    return new Promise((resolve, reject) => {
-      const child = execFile('gh', args, { signal: request.signal, timeout: 30000, maxBuffer: 16 * 1024 * 1024, env }, (error, stdout, stderr) => {
-        let parsed: ReturnType<typeof parseResponse> | undefined
-        try {
-          parsed = parseResponse(stdout)
+    const env = await channelProxyEnvironment(url, process.env)
+    const dispatcher = await createRouteDispatcher({ get: name => env[name] === undefined ? undefined : { value: env[name] } }, { allowH2: false })
+    try {
+      const headers: Record<string, string> = {
+        'authorization': `Bearer ${token}`,
+        'accept': 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'dsh-supermesh',
+        ...(request.body ? { 'content-type': 'application/json' } : {}),
+        ...request.headers,
+      }
+      let response: Awaited<ReturnType<typeof fetch>>
+      try {
+        response = await fetch(url.href, {
+          dispatcher,
+          method: request.method,
+          headers,
+          ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+          redirect: 'follow',
+          signal: request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
+        })
+      }
+      catch (error) {
+        if (request.signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
+          throw new GhError('interrupted', undefined, location)
+        throw new GhError('transport_unknown', undefined, location)
+      }
+
+      githubRateLimit.observe(response.headers, role)
+
+      if (response.status === 304) {
+        await response.body?.cancel()
+        return metadata(null, response.headers, true)
+      }
+
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => '')
+        const parsedRate = parseGitHubRateLimitHeaders(response.headers)
+        const rateDecision = computeRateLimitBackoffSeconds(response.status, parsedRate, bodyText)
+        if (rateDecision.rateLimited) {
+          if (rateDecision.retryAfterSeconds)
+            githubRateLimit.recordBackoff(rateDecision.retryAfterSeconds, role)
+          throw new GhError('rate_limited', rateDecision.retryAfterSeconds, location)
         }
-        catch {}
-        // `gh api --include` exits non-zero on 304 Not Modified, so check status before `error`.
-        if (parsed?.status === 304) {
-          resolve(metadata(parsed, true))
-          return
-        }
-        if (error) {
-          const code = (error as NodeJS.ErrnoException).code
-          const status = parsed?.status
-          const retryAfter = parsed?.headers['retry-after']
-          reject(new GhError(
-            code === 'ENOENT'
-              ? 'gh_missing'
-              : status === 401 || /gh auth login|not logged/i.test(stderr)
-                ? 'not_logged_in'
-                : status === 429 || /rate limit/i.test(stderr)
-                  ? 'rate_limited'
-                  : status === 403
-                    ? 'forbidden'
-                    : status === 404
-                      ? 'not_found'
-                      : status !== undefined && status >= 400 && status < 500
-                        ? 'remote_rejected'
-                        : code === 'ABORT_ERR'
-                          ? 'interrupted'
-                          : 'transport_unknown',
-            retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined,
-            location,
-          ))
-          return
-        }
-        if (!parsed) {
-          reject(new GhError('invalid_response', undefined, location))
-          return
-        }
-        resolve(request.withEtag ? metadata(parsed, false) : parsed.body)
-      })
-      if (request.body)
-        child.stdin!.end(JSON.stringify(request.body))
-    })
+        throw new GhError(
+          response.status === 401
+            ? 'not_logged_in'
+            : response.status === 403
+              ? 'forbidden'
+              : response.status === 404
+                ? 'not_found'
+                : response.status >= 400 && response.status < 500
+                  ? 'remote_rejected'
+                  : 'transport_unknown',
+          parsedRate.retryAfterSeconds ?? undefined,
+          location,
+        )
+      }
+
+      if (response.status === 204) {
+        await response.body?.cancel()
+        return request.withEtag ? metadata(null, response.headers, false) : null
+      }
+
+      let body: unknown
+      try {
+        body = await response.json()
+      }
+      catch {
+        throw new GhError('invalid_response', undefined, location)
+      }
+      return request.withEtag ? metadata(body, response.headers, false) : body
+    }
+    finally {
+      await dispatcher.close()
+    }
   }
 }
 
-function metadata(parsed: ReturnType<typeof parseResponse>, notModified: boolean): GitMetadataResponse {
-  const poll = parsed.headers['x-poll-interval']
+function metadata(body: unknown, headers: { get: (name: string) => string | null }, notModified: boolean): GitMetadataResponse {
+  const poll = headers.get('x-poll-interval')
   return {
-    body: notModified ? null : parsed.body,
-    etag: parsed.headers.etag ?? null,
+    body: notModified ? null : body,
+    etag: headers.get('etag') ?? null,
     pollInterval: poll && /^\d+$/.test(poll) ? Number(poll) : null,
-    oauthScopes: parsed.headers['x-oauth-scopes'] ?? null,
+    oauthScopes: headers.get('x-oauth-scopes') ?? null,
     notModified,
   }
 }

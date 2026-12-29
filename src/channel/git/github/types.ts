@@ -4,6 +4,8 @@ export interface GitHubCiSnapshot {
   state: 'pending' | 'running' | 'passing' | 'failing'
   checks: Record<string, unknown>[]
   statuses: Record<string, unknown>[]
+  checkRunsEtag?: string | null
+  statusEtag?: string | null
 }
 
 export interface GitHubPullFact {
@@ -15,8 +17,9 @@ export interface GitHubPullFact {
   updatedAt: string
   ciError?: string
   url: string
+  etag?: string | null
 }
 
-export type GitHubCiRemote = Pick<GitRemotePort, 'request' | 'project' | 'probe'>
+export type GitHubCiRemote = Pick<GitRemotePort, 'request' | 'project' | 'probe'> & Partial<Pick<GitRemotePort, 'requestMetadata'>>
 
-export type GitHubPullRemote = Pick<GitRemotePort, 'request' | 'project' | 'probe' | 'threadClosed'>
+export type GitHubPullRemote = Pick<GitRemotePort, 'request' | 'project' | 'probe' | 'threadClosed'> & Partial<Pick<GitRemotePort, 'requestMetadata'>>

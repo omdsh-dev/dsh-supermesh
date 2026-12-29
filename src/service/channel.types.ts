@@ -9,7 +9,7 @@ import type {
   ChatObserverCriteria,
   ChatPlatformId,
 } from '@/types/chat'
-import type { ChannelGitCapabilities, GitPlatformId } from '@/types/git'
+import type { ChannelGitCapabilities, GitHubAccountPoolView, GitMergeIdentityMode, GitPlatformId } from '@/types/git'
 
 export type { ChannelCategory, ChannelGitCapabilities }
 
@@ -29,6 +29,12 @@ export interface ChannelConfiguration {
   commitName?: string
   commitEmail?: string
   token?: string
+  accountId?: string
+  botAccountId?: string | null
+  monitorAccountId?: string | null
+  mergeMode?: GitMergeIdentityMode
+  mergeAccountId?: string | null
+  collectIntervalSeconds?: number
   appId?: string
   appSecret?: string
   createMeshBot?: boolean
@@ -91,6 +97,8 @@ export interface ChannelView {
   defaultHost?: string | null
   supportsMultiInstance?: boolean
   gitCapabilities?: ChannelGitCapabilities
+  githubPool?: GitHubAccountPoolView
+  collectIntervalSeconds?: number
   missingScopes?: string[]
   proactiveNote?: string | null
   appId?: string

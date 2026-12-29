@@ -58,9 +58,10 @@ export class GitChannel implements GitChannelInstance {
     method: GitHttpMethod = 'GET',
     body?: Record<string, unknown>,
     headers?: Record<string, string>,
+    authRole?: 'bot' | 'monitor',
   ): Promise<unknown> {
     signal?.throwIfAborted()
-    return this.runner.request({ site, path, method, body, headers, signal })
+    return this.runner.request({ site, path, method, body, headers, ...(authRole ? { authRole } : {}), signal })
   }
 
   async requestMetadata(
@@ -68,6 +69,7 @@ export class GitChannel implements GitChannelInstance {
     path: string,
     signal?: AbortSignal,
     headers?: Record<string, string>,
+    authRole?: 'bot' | 'monitor',
   ): Promise<GitMetadataResponse> {
     signal?.throwIfAborted()
     const value = await this.runner.request({
@@ -76,6 +78,7 @@ export class GitChannel implements GitChannelInstance {
       path,
       withEtag: true,
       ...(headers ? { headers } : {}),
+      ...(authRole ? { authRole } : {}),
       ...(signal ? { signal } : {}),
     })
     if (!value || typeof value !== 'object')
@@ -263,7 +266,7 @@ export class GitChannel implements GitChannelInstance {
     const bots = (await db.channelAccount.findByRole(this.provider.id, 'bot')).filter(account => account.status === 'online')
     let accountRow: ChannelRow
     if (this.provider.id === 'github') {
-      const userMeta = await this.requestMetadata(site, 'user', signal)
+      const userMeta = await this.requestMetadata(site, 'user', signal, undefined, 'bot')
       accountRow = record(userMeta.body)
       if (userMeta.oauthScopes)
         await db.sourceState.set('github', 'token_scopes', userMeta.oauthScopes, new Date().toISOString()).catch(() => undefined)
@@ -271,7 +274,7 @@ export class GitChannel implements GitChannelInstance {
         await db.sourceState.remove('github', 'token_scopes').catch(() => undefined)
     }
     else {
-      accountRow = record(await this.request(site, 'user', signal))
+      accountRow = record(await this.request(site, 'user', signal, 'GET', undefined, undefined, 'bot'))
     }
     const verified = this.provider.parseIdentity(accountRow)
     if (
@@ -316,9 +319,24 @@ export class GitChannel implements GitChannelInstance {
       name: input.name,
       initial: this.provider.initialCursor(input.baseline),
       read: async (cursor: Cursor) => {
-        // Send If-None-Match only when cursor `since` has not moved since the ETag was captured.
-        const conditional: Record<string, string> | undefined = cursor.etag && cursor.etagSince === cursor.since ? { 'If-None-Match': cursor.etag } : undefined
+        const useSince = input.useSince !== false
         const separator = input.path.includes('?') ? '&' : '?'
+        if (!useSince) {
+          return courier.pages(async (page) => {
+            const headers = page === 1 && cursor.etag ? { 'If-None-Match': cursor.etag } : undefined
+            const value = await this.requestMetadata(input.site, `${input.path}${separator}per_page=100&page=${page}`, input.signal, headers)
+            if (value.notModified)
+              return { rows: [], notModified: true, etag: cursor.etag ?? value.etag }
+            const rows = array(value.body).map(record)
+            // Only keep ETag when the entire collection fits on page 1; multi-page streams must check page 2+.
+            const etag = page === 1 && rows.length < 100 ? value.etag : null
+            return { rows, notModified: false, etag }
+          })
+        }
+        // Send If-None-Match only when cursor `since` has not moved since the ETag was captured.
+        const conditional: Record<string, string> | undefined = cursor.etag && cursor.etagSince === cursor.since
+          ? { 'If-None-Match': cursor.etag }
+          : undefined
         const value = await this.requestMetadata(input.site, `${input.path}${separator}since=${encodeURIComponent(cursor.since)}&per_page=100`, input.signal, conditional)
         if (value.notModified)
           return { rows: [], notModified: true, etag: cursor.etag ?? value.etag }
@@ -432,6 +450,10 @@ export class GitChannel implements GitChannelInstance {
 
   pollIntervalSeconds(): number {
     return this.serverPoll?.seconds ?? POLL_INTERVAL_MIN
+  }
+
+  invalidateIdentity(): void {
+    this.probes.clear()
   }
 }
 

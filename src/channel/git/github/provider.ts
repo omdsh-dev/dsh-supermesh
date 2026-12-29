@@ -1,4 +1,5 @@
 import type { ChannelItem, ChannelRow } from '@/channel/_shared/types'
+import type { GitHubPullFact } from '@/channel/git/github/types'
 import type {
   GitBindingPorts,
   GitCapability,
@@ -16,11 +17,12 @@ import { isSettledChangeRequest } from '@/channel/git/change-request'
 import { githubCi, githubPull } from '@/channel/git/github/ci'
 import { githubReply } from '@/channel/git/github/reply'
 import { GITHUB_SITE, githubResource } from '@/channel/git/github/resource'
-import { ExecFileGhRunner } from '@/channel/git/github/runner'
+import { FetchGitHubRunner } from '@/channel/git/github/runner'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
 import { authorization } from '@/service/authorization'
 import { courier } from '@/service/courier'
+import { computeTieredPullCooldownMs } from '@/utils/github-rate-limit'
 
 const CAPABILITIES: ReadonlySet<GitCapability> = new Set([
   'device_auth',
@@ -122,7 +124,7 @@ export const githubProvider: GitProvider = {
       [`${GITHUB_SITE}/`, 'ssh://git@github.com/'],
     ]
   },
-  createRunner: () => new ExecFileGhRunner(),
+  createRunner: () => new FetchGitHubRunner(),
   site: async () => GITHUB_SITE,
   remote: url => githubResource.remote(url),
   parse: value => githubResource.parse(value),
@@ -158,10 +160,6 @@ export const githubProvider: GitProvider = {
     catch {
       return null
     }
-  },
-  async fetchPollInterval(remote, signal) {
-    const value = await remote.requestMetadata(GITHUB_SITE, 'notifications?per_page=1', signal)
-    return value.pollInterval ?? null
   },
   async readExtraStreams(remote, target, signal) {
     if (target.kind !== 'pull')
@@ -230,6 +228,8 @@ export const githubProvider: GitProvider = {
     const owner = await remote.bindingProject(GITHUB_SITE, repo)
     if (owner)
       await bindThreads({ channel: 'github', refPrefix: `${repo}:`, projectId: owner })
+    const topicsUpdatedPulls = new Set<number>()
+    const collectedPulls = new Set<number>()
     await attempt('topics', () => remote.stream({
       site: GITHUB_SITE,
       scope: repo,
@@ -242,8 +242,11 @@ export const githubProvider: GitProvider = {
         const thread = await remote.ensureThread(target, row, owner)
         const kind = target.kind === 'issue' && row.state === 'closed' ? 'close' : 'open'
         await courier.ingest(ports.ingestor, thread, row, kind, baseline, kind)
-        if (target.kind === 'pull')
+        if (target.kind === 'pull') {
+          topicsUpdatedPulls.add(target.number)
           await collectPullRequest(remote, context.projectId, thread.id, target.number, signal)
+          collectedPulls.add(target.number)
+        }
       },
       signal,
     }))
@@ -285,23 +288,51 @@ export const githubProvider: GitProvider = {
       }
       if (target.repository !== repo)
         continue
+
+      const [tickets, prevFact, lastPolledAt] = await Promise.all([
+        Promise.all(ticketIds.map(id => db.ticket.findById(id))),
+        courier.state<GitHubPullFact>('github', repo, `pr_fact:${target.number}`),
+        courier.state<number>('github', repo, `pull_polled_at:${target.number}`),
+      ])
+      const cooldownMs = computeTieredPullCooldownMs({
+        hasLiveRunningTicket: tickets.some(ticket => ticket?.status === 'running' || ticket?.status === 'queued'),
+        ciActive: !prevFact || prevFact.ciState === 'pending' || prevFact.ciState === 'running',
+        hasReadyTicket: tickets.some(ticket => ticket?.status === 'ready'),
+        recentlyUpdated: topicsUpdatedPulls.has(target.number),
+      })
+      if (lastPolledAt && cooldownMs > 0 && Date.now() - lastPolledAt < cooldownMs)
+        continue
+
       await attempt(`pull:${target.number}`, async () => {
         const root = `repos/${repo}/pulls/${target.number}`
-        for (const [path, kind] of [['reviews', 'review'], ['comments', 'review_comment']] as const) {
-          await attempt(`pull:${target.number}:${path}`, () => remote.stream({
-            site: GITHUB_SITE,
-            scope: repo,
-            name: `pull:${target.number}:${path}`,
-            path: `${root}/${path}?sort=updated&direction=asc`,
-            baseline,
-            accept: async (row) => {
-              await courier.answers(ports.answerer, thread, row, environment, kind)
-              await courier.ingest(ports.ingestor, thread, row, 'comment', baseline, kind)
-            },
-            signal,
-          }))
-        }
-        await collectPullRequest(remote, context.projectId, thread.id, target.number, signal)
+        await attempt(`pull:${target.number}:reviews`, () => remote.stream({
+          site: GITHUB_SITE,
+          scope: repo,
+          name: `pull:${target.number}:reviews`,
+          path: `${root}/reviews`,
+          useSince: false,
+          baseline,
+          accept: async (row) => {
+            await courier.answers(ports.answerer, thread, row, environment, 'review')
+            await courier.ingest(ports.ingestor, thread, row, 'comment', baseline, 'review')
+          },
+          signal,
+        }))
+        await attempt(`pull:${target.number}:comments`, () => remote.stream({
+          site: GITHUB_SITE,
+          scope: repo,
+          name: `pull:${target.number}:comments`,
+          path: `${root}/comments?sort=updated&direction=asc`,
+          baseline,
+          accept: async (row) => {
+            await courier.answers(ports.answerer, thread, row, environment, 'review_comment')
+            await courier.ingest(ports.ingestor, thread, row, 'comment', baseline, 'review_comment')
+          },
+          signal,
+        }))
+        if (!collectedPulls.has(target.number))
+          await collectPullRequest(remote, context.projectId, thread.id, target.number, signal)
+        await courier.record('github', repo, `pull_polled_at:${target.number}`, Date.now())
       })
     }
     if (environment.defaultBranch)

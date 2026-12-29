@@ -11,12 +11,16 @@ import agentModelPatch from '@/server/routes/agent.model.patch'
 import agentPresetGet from '@/server/routes/agent.preset.get'
 import agentPresetPatch from '@/server/routes/agent.preset.patch'
 import askAnswerPost from '@/server/routes/ask.[id].answer.post'
+import channelAccountDelete from '@/server/routes/channel.[id].account.[accountId].delete'
+import channelAccountImportHostPost from '@/server/routes/channel.[id].account.import-host.post'
 import channelAdministratorsPut from '@/server/routes/channel.[id].administrators.put'
 import channelAuthenticationGet from '@/server/routes/channel.[id].authentication.[authenticationId].get'
+import channelAuthenticationDelete from '@/server/routes/channel.[id].authentication.delete'
 import channelAuthenticationPost from '@/server/routes/channel.[id].authentication.post'
 import channelConfigurationPut from '@/server/routes/channel.[id].configuration.put'
 import channelCredentialDelete from '@/server/routes/channel.[id].credential.delete'
 import channelDelete from '@/server/routes/channel.[id].delete'
+import channelDiagnosticsGet from '@/server/routes/channel.[id].diagnostics.get'
 import channelDsBotRoleDelete from '@/server/routes/channel.ds-bot.role.[botId].delete'
 import channelGet from '@/server/routes/channel.get'
 import channelPost from '@/server/routes/channel.post'
@@ -175,7 +179,11 @@ export const server = defineWebServer<ServerOptions>((app) => {
   app.delete('/api/supermesh/channel/:id/credential', channelCredentialDelete)
   app.delete('/api/supermesh/channel/ds-bot/role/:botId', channelDsBotRoleDelete)
   app.post('/api/supermesh/channel/:id/authentication', channelAuthenticationPost)
+  app.delete('/api/supermesh/channel/:id/authentication', channelAuthenticationDelete)
   app.get('/api/supermesh/channel/:id/authentication/:authenticationId', channelAuthenticationGet)
+  app.post('/api/supermesh/channel/:id/account/import-host', channelAccountImportHostPost)
+  app.delete('/api/supermesh/channel/:id/account/:accountId', channelAccountDelete)
+  app.get('/api/supermesh/channel/:id/diagnostics', channelDiagnosticsGet)
 
   app.get('/api/supermesh/chat/admin-bind', chatAdminBindGet)
   app.post('/api/supermesh/chat/admin-bind', chatAdminBindPost)

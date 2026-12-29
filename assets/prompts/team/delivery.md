@@ -11,7 +11,7 @@
 
 ## GitHub 自动合并
 
-发布、推送与查询只用机器人身份的 `gh` / `glab`；仅 GitHub 自动合并由 Worker 直接使用默认登录的 `gh-default` 操作，禁止机器人账号合并。
+发布、推送与查询只用机器人身份的 `gh` / `glab`；GitHub 自动合并由 Worker 通过 `gh-default` 执行（其底层按渠道页配置的 PR 合并身份运行：执行 Bot、账号池指定账号或宿主机 `gh-default`）。
 
 只认运行上下文中的 Auto Merge 与 Auto Merge Max Lines，不从消息猜造或更改配置。开启自动合并必须同时满足：autoMerge 已开启；PR 由当前 Worker 从本票分支打开且已 `ready`；additions + deletions **严格小于** autoMergeMaxLines；全部必需审批覆盖当前 head；涉及用户可见变化时，指令还必须明确授权审批人且其审批覆盖当前 head（不得自行指定管理员替代）。
 
