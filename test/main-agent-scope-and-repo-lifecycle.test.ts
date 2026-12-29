@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -196,7 +196,8 @@ describe('主代理可见范围隔离、Git 地址去重与项目/仓库删除',
       expect(saved.reposBaseDir).toBe(resolve(customBase))
 
       const created = await repository.initLocal({ name: `custom-init-${suffix}` })
-      expect(created.repository.directory.startsWith(resolve(customBase))).toBe(true)
+      const norm = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p
+      expect(norm(await realpath(created.repository.directory)).startsWith(norm(await realpath(customBase)))).toBe(true)
       await repository.remove(created.repository.id, { deleteDirectory: true })
     }
     finally {

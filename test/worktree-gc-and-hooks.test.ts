@@ -86,11 +86,11 @@ describe('worktree GC 修复与开始/结束 Hook', () => {
       worktreeHooks: JSON.stringify({
         mode: 'override',
         start: {
-          command: `node ${JSON.stringify(startScript)}`,
+          command: `node "${startScript.replaceAll('\\', '/')}"`,
           timeoutSeconds: 30,
         },
         end: {
-          command: `node ${JSON.stringify(endScript)}`,
+          command: `node "${endScript.replaceAll('\\', '/')}"`,
           timeoutSeconds: 30,
           onlyWhenChanged: true,
           onFailure: 'keep',
@@ -160,7 +160,7 @@ describe('worktree GC 修复与开始/结束 Hook', () => {
     expect(await access(changedEntry.worktreePath).then(() => true, () => false)).toBe(false)
 
     const tags = await runGit(repoDir, ['tag', '--list'])
-    expect(tags.split('\n')).toContain(`backup/${ticketId}`)
+    expect(tags.split(/\r?\n/)).toContain(`backup/${ticketId}`)
     const finalLog = await readFile(logFile, 'utf8')
     expect(finalLog).toContain(`END:${ticketId}:changes=true`)
   }, 30_000)

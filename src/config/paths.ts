@@ -48,22 +48,27 @@ export function managedRepoDir(projectId: string, repoSlug: string, customBaseDi
   )
 }
 
+function comparePath(candidate: string): string {
+  const resolved = resolve(candidate)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 export function isForbiddenReposBaseDir(candidatePath: string): boolean {
   const trimmed = candidatePath.trim()
   if (!trimmed || !isAbsolute(trimmed))
     return true
-  const resolved = resolve(trimmed)
-  const root = parse(resolved).root
+  const resolved = comparePath(trimmed)
+  const root = comparePath(parse(resolve(trimmed)).root)
   if (resolved === root)
     return true
-  const home = resolve(homedir())
-  const dshHome = resolve(DSH_HOME)
-  const pluginHome = resolve(DSH_PLUGIN_HOME)
-  const workspaceHome = resolve(DSH_WORKSPACE_HOME)
-  const ticketWorkspacesHome = resolve(DSH_TICKET_WORKSPACES_HOME)
-  const managedReposHome = resolve(DSH_MANAGED_REPOS_HOME)
-  const legacyReposHome = resolve(DSH_LEGACY_REPOS_HOME)
-  const artifactsHome = resolve(DSH_ARTIFACTS_HOME)
+  const home = comparePath(homedir())
+  const dshHome = comparePath(DSH_HOME)
+  const pluginHome = comparePath(DSH_PLUGIN_HOME)
+  const workspaceHome = comparePath(DSH_WORKSPACE_HOME)
+  const ticketWorkspacesHome = comparePath(DSH_TICKET_WORKSPACES_HOME)
+  const managedReposHome = comparePath(DSH_MANAGED_REPOS_HOME)
+  const legacyReposHome = comparePath(DSH_LEGACY_REPOS_HOME)
+  const artifactsHome = comparePath(DSH_ARTIFACTS_HOME)
   const forbiddenExact = new Set([home, dshHome, pluginHome, workspaceHome, ticketWorkspacesHome, artifactsHome])
   if (forbiddenExact.has(resolved))
     return true
@@ -82,19 +87,19 @@ export function isForbiddenRepoPath(candidatePath: string, customReposBaseDir?: 
   const trimmed = candidatePath.trim()
   if (!trimmed)
     return true
-  const resolved = resolve(trimmed)
-  const root = parse(resolved).root
+  const resolved = comparePath(trimmed)
+  const root = comparePath(parse(resolve(trimmed)).root)
   if (resolved === root)
     return true
-  const home = resolve(homedir())
-  const dshHome = resolve(DSH_HOME)
-  const pluginHome = resolve(DSH_PLUGIN_HOME)
-  const workspaceHome = resolve(DSH_WORKSPACE_HOME)
-  const ticketWorkspacesHome = resolve(DSH_TICKET_WORKSPACES_HOME)
-  const managedReposHome = resolve(DSH_MANAGED_REPOS_HOME)
-  const legacyReposHome = resolve(DSH_LEGACY_REPOS_HOME)
-  const artifactsHome = resolve(DSH_ARTIFACTS_HOME)
-  const customBase = customReposBaseDir?.trim() ? resolve(customReposBaseDir.trim()) : null
+  const home = comparePath(homedir())
+  const dshHome = comparePath(DSH_HOME)
+  const pluginHome = comparePath(DSH_PLUGIN_HOME)
+  const workspaceHome = comparePath(DSH_WORKSPACE_HOME)
+  const ticketWorkspacesHome = comparePath(DSH_TICKET_WORKSPACES_HOME)
+  const managedReposHome = comparePath(DSH_MANAGED_REPOS_HOME)
+  const legacyReposHome = comparePath(DSH_LEGACY_REPOS_HOME)
+  const artifactsHome = comparePath(DSH_ARTIFACTS_HOME)
+  const customBase = customReposBaseDir?.trim() ? comparePath(customReposBaseDir.trim()) : null
   const forbiddenExact = new Set([
     home,
     dshHome,
