@@ -483,7 +483,7 @@ export const courier = defineService({
     const results: CollectOutcome[] = []
     for (const project of await db.project.listAll()) {
       signal?.throwIfAborted()
-      if (!project.enabled || !(await port.scopes(project)).length)
+      if (!project.enabled || !project.monitorEnabled || !(await port.scopes(project)).length)
         continue
       const outcome = await courier.collect(port, project.id, undefined, signal)
       if (!outcome.ok)

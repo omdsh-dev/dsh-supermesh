@@ -82,8 +82,9 @@ export async function postApiSupermeshRepository(body: Types.PostApiSupermeshRep
 }
 
 /** @method delete */
-export async function deleteApiSupermeshRepositoryId(paths: Types.DeleteApiSupermeshRepositoryidPath, config?: RequestInit) {
-  const response = await fetch(`/api/supermesh/repository/${paths.id}`, {
+export async function deleteApiSupermeshRepositoryId(paths: Types.DeleteApiSupermeshRepositoryidPath, query?: Types.DeleteApiSupermeshRepositoryidQuery, config?: RequestInit) {
+  const querystr = new URLSearchParams(Object.entries(query || {}));
+  const response = await fetch(`/api/supermesh/repository/${paths.id}?${querystr}`, {
     method: "DELETE",
     ...config,
   });

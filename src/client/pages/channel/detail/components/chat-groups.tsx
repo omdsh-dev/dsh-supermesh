@@ -49,7 +49,7 @@ export interface ChatGroupDraft {
   defaultProjectId: string
   chatPersonaMode: ChatPersonaMode
   chatPersona: string
-  quietHoursEnabled: boolean
+  quietHoursMode: TriStateChoice
   quietHoursStart: string
   quietHoursEnd: string
   observerInstructions: string
@@ -98,7 +98,7 @@ export function toGroupDrafts(groups: readonly ChatGroupOverride[]): ChatGroupDr
     defaultProjectId: group.defaultProjectId ?? '',
     chatPersonaMode: group.chatPersonaMode ?? (group.chatPersona?.trim() ? 'override' : 'inherit'),
     chatPersona: group.chatPersona ?? '',
-    quietHoursEnabled: Boolean(group.quietHours?.enabled),
+    quietHoursMode: group.quietHours === undefined ? 'inherit' : group.quietHours.enabled ? 'on' : 'off',
     quietHoursStart: group.quietHours?.start ?? '22:00',
     quietHoursEnd: group.quietHours?.end ?? '09:00',
     observerInstructions: group.observerCriteria?.instructions ?? '',
@@ -134,7 +134,7 @@ export function isGroupDraftValid(row: ChatGroupDraft): boolean {
     return false
   if (row.chatPersona.trim().length > MAX_CHAT_PERSONA_LENGTH)
     return false
-  if (!isQuietHoursValid(row.quietHoursEnabled, row.quietHoursStart, row.quietHoursEnd))
+  if (!isQuietHoursValid(row.quietHoursMode === 'on', row.quietHoursStart, row.quietHoursEnd))
     return false
   if (row.observerInstructions.trim().length > MAX_OBSERVER_INSTRUCTIONS_LENGTH)
     return false
@@ -195,11 +195,18 @@ export function fromGroupDrafts(rows: readonly ChatGroupDraft[]): ChatGroupOverr
       if (row.chatPersona.trim())
         out.chatPersona = row.chatPersona.trim()
     }
-    if (row.quietHoursEnabled && isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd)) {
+    if (row.quietHoursMode === 'on' && isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd)) {
       out.quietHours = {
         enabled: true,
         start: row.quietHoursStart.trim(),
         end: row.quietHoursEnd.trim(),
+      }
+    }
+    else if (row.quietHoursMode === 'off') {
+      out.quietHours = {
+        enabled: false,
+        start: isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd) ? row.quietHoursStart.trim() : '22:00',
+        end: isQuietHoursValid(true, row.quietHoursStart, row.quietHoursEnd) ? row.quietHoursEnd.trim() : '09:00',
       }
     }
     const instructions = row.observerInstructions.trim()
@@ -369,7 +376,7 @@ export function ChatGroupOverrides({
   onChange,
 }: {
   kind?: ChatChannelId
-  rooms?: readonly { chatId: string, name: string }[]
+  rooms?: readonly { chatId: string, name: string, chatMode?: 'group' | 'topic' }[]
   listenMode: ChatGroupListenMode
   rows: ChatGroupDraft[]
   projects?: readonly ChatProjectOption[]
@@ -413,6 +420,7 @@ export function ChatGroupOverrides({
     { id: 'chat_only', label: t('channelChatMemberPermissionChatOnly') },
     { id: 'readonly', label: t('channelChatMemberPermissionReadonly') },
     { id: 'propose', label: t('channelChatMemberPermissionPropose') },
+    { id: 'admin', label: t('channelChatMemberPermissionAdmin') },
   ]
 
   const addRow = (initial?: { chatId?: string, name?: string }): void => {
@@ -433,7 +441,7 @@ export function ChatGroupOverrides({
         defaultProjectId: '',
         chatPersonaMode: 'inherit',
         chatPersona: '',
-        quietHoursEnabled: false,
+        quietHoursMode: 'inherit',
         quietHoursStart: '22:00',
         quietHoursEnd: '09:00',
         observerInstructions: '',
@@ -471,7 +479,12 @@ export function ChatGroupOverrides({
     id: room.chatId,
     label: (
       <span className="flex max-w-72 flex-col gap-0.5 py-0.5">
-        <span className="truncate text-xs leading-4 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-xs leading-4 font-medium text-(--dsw-alias-label-primary)">{room.name}</span>
+          {room.chatMode === 'topic' && (
+            <Tag tone="info" className="shrink-0 px-1.5! py-0! text-[10px]! leading-4!">{t('channelChatTopicGroupBadge')}</Tag>
+          )}
+        </span>
         <span className="truncate font-mono text-[11px] leading-3.5 text-(--dsw-alias-label-tertiary)">
           {middleEllipsis(room.chatId, { head: 8, tail: 6 })}
         </span>
@@ -532,7 +545,9 @@ export function ChatGroupOverrides({
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
               {rows.map((row, index) => {
                 const trimmedId = row.chatId.trim()
-                const roomName = rooms.find(room => room.chatId === trimmedId)?.name
+                const matchedRoom = rooms.find(room => room.chatId === trimmedId)
+                const roomName = matchedRoom?.name
+                const isTopicGroup = matchedRoom?.chatMode === 'topic'
                 const idInvalid = !trimmedId || /\s/.test(trimmedId) || (idCounts.get(trimmedId) ?? 0) > 1
                 const intervalInvalid = !isOptionalWholeNumberInRange(row.passiveIntervalSeconds, MAX_CHAT_INTERVAL_SECONDS)
                 const countInvalid = !isOptionalWholeNumberInRange(row.passiveMessageCount, MAX_CHAT_MESSAGE_COUNT)
@@ -551,9 +566,8 @@ export function ChatGroupOverrides({
                   || row.observerTriggerKeywords.some(item => item.trim().length > 0),
                 )
                 const hasCustomAdvanced = Boolean(
-                  row.quietHoursEnabled
+                  row.quietHoursMode !== 'inherit'
                   || row.directEnabled !== 'inherit'
-                  || row.memberPermission !== 'inherit'
                   || row.scenarioPreset === 'custom'
                   || row.passiveIntervalSeconds.trim() !== ''
                   || row.passiveMessageCount.trim() !== '',
@@ -570,6 +584,9 @@ export function ChatGroupOverrides({
                             <span title={roomName} className="max-w-40 truncate rounded bg-(--dsw-alias-bg-layer-1) px-1.5 py-0.5 text-[11px] leading-3.5 text-(--dsw-alias-label-secondary)">
                               {roomName}
                             </span>
+                          )}
+                          {isTopicGroup && (
+                            <Tag tone="info" className="px-1.5! py-0! text-[10px]! leading-4!">{t('channelChatTopicGroupBadge')}</Tag>
                           )}
                         </div>
                         <Input
@@ -611,7 +628,7 @@ export function ChatGroupOverrides({
                       </div>
                     </div>
 
-                    <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-3">
+                    <div className="grid gap-2.5 border-t border-(--dsw-alias-border-l3) pt-3 @min-[540px]:grid-cols-2 @min-[760px]:grid-cols-4">
                       <div className="flex flex-col gap-1">
                         <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupPresetLabel')}</span>
                         <InlineChoiceMenu
@@ -624,6 +641,16 @@ export function ChatGroupOverrides({
                               setOpenAdvanced(prev => ({ ...prev, [row.key]: true }))
                             updateRow(row.key, { scenarioPreset })
                           }}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupMemberPermission')}</span>
+                        <InlineChoiceMenu
+                          label={t('channelChatGroupMemberPermission')}
+                          value={row.memberPermission}
+                          options={memberPermissionOptions}
+                          disabled={disabled}
+                          onChange={memberPermission => updateRow(row.key, { memberPermission })}
                         />
                       </div>
                       <div className="flex flex-col gap-1">
@@ -707,16 +734,6 @@ export function ChatGroupOverrides({
                               />
                             </div>
                             <div className="flex flex-col gap-1">
-                              <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatGroupMemberPermission')}</span>
-                              <InlineChoiceMenu
-                                label={t('channelChatGroupMemberPermission')}
-                                value={row.memberPermission}
-                                options={memberPermissionOptions}
-                                disabled={disabled}
-                                onChange={memberPermission => updateRow(row.key, { memberPermission })}
-                              />
-                            </div>
-                            <div className="flex flex-col gap-1">
                               <span className="text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('channelChatPassiveEnabled')}</span>
                               <InlineChoiceMenu
                                 label={t('channelChatPassiveEnabled')}
@@ -761,13 +778,16 @@ export function ChatGroupOverrides({
                           </div>
                           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3 py-2">
                             <span className="text-[11px] font-medium text-(--dsw-alias-label-primary)">{t('channelChatQuietHours')}</span>
-                            <Switch
-                              checked={row.quietHoursEnabled}
-                              disabled={disabled}
-                              label={t('channelChatQuietHours')}
-                              onChange={quietHoursEnabled => updateRow(row.key, { quietHoursEnabled })}
-                            />
-                            {row.quietHoursEnabled && (
+                            <div className="w-32">
+                              <InlineChoiceMenu
+                                label={t('channelChatQuietHours')}
+                                value={row.quietHoursMode}
+                                options={triOptions}
+                                disabled={disabled}
+                                onChange={quietHoursMode => updateRow(row.key, { quietHoursMode })}
+                              />
+                            </div>
+                            {row.quietHoursMode === 'on' && (
                               <div className="flex items-center gap-1.5">
                                 <Input
                                   value={row.quietHoursStart}

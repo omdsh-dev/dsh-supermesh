@@ -5,6 +5,7 @@ import { formatTicketChange } from '@/ai/_shared/tools/receipts'
 import { isBotChannelId } from '@/channel/bot'
 import { hasTicketApprovalGrant, isChatChannelId } from '@/channel/chat'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { references } from '@/service/references'
 import { session } from '@/service/session'
@@ -53,7 +54,7 @@ export const triage_thread = defineTool({
     if (!followers.length && thread.triage !== 'pending')
       throw new Error('话题已分诊')
     if (args.action === 'claim') {
-      if (!projectId || !(await db.project.findById(projectId)))
+      if (!projectId || !(await db.project.findById(projectId)) || !(await db.mainAgent.isProjectVisible(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, projectId)))
         throw new Error('claim 必须指定存在的 projectId')
       await requireMeshProject([thread.id], projectId)
       await db.thread.claim(thread.id, projectId, new Date().toISOString())

@@ -131,6 +131,16 @@ export class TicketRepository {
       .execute()
   }
 
+  async listClosedTicketWorktrees(): Promise<Selectable<DB['ticket_repository']>[]> {
+    return this.db
+      .selectFrom('ticket_repository')
+      .innerJoin('ticket', 'ticket.id', 'ticket_repository.ticketId')
+      .selectAll('ticket_repository')
+      .where('ticket_repository.worktreePath', 'is not', null)
+      .where('ticket.status', 'in', ['done', 'cancelled'])
+      .execute()
+  }
+
   async attach(value: Insertable<DB['ticket_repository']>): Promise<Selectable<DB['ticket_repository']>> {
     await this.db
       .insertInto('ticket_repository')

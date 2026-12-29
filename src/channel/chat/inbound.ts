@@ -14,6 +14,7 @@ import type {
   ChatInteractionAction,
   ChatInteractionResult,
 } from '@/channel/chat/types'
+import type { ChatScope } from '@/types/chat'
 import { resolveQuestionReply } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
 import { recordThread } from '@/channel/_shared/thread'
@@ -29,11 +30,11 @@ import {
   appendBufferedMessage,
   clearPassiveBuffer,
   evaluateBufferReadiness,
+  passiveBufferKeyForMessage,
   readPassiveBuffer,
   writePassiveBuffer,
 } from '@/channel/chat/buffer'
 import {
-  checkUserAccess,
   DEFAULT_KEYWORD_COALESCE_SECONDS,
   evaluateChatAccess,
   extractChatScopeAndId,
@@ -143,8 +144,10 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       rootId: message.rootId ?? (ctx.driver.facets.threading?.perMessageRoot && message.scope === 'group' ? message.messageId : undefined),
       parentId: message.parentId,
       replyToMessageId: message.replyToMessageId,
+      ...(message.platformThreadId ? { platformThreadId: message.platformThreadId } : {}),
       chatId: message.chatId,
       scope: message.scope,
+      ...(message.chatMode ? { chatMode: message.chatMode } : {}),
       senderId: message.senderId,
     }
     await courier.record(ctx.driver.id, 'trigger_meta', triggerId, meta)
@@ -382,16 +385,32 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       }
     }
     const config = ctx.privateOnly ? undefined : await ctx.deps.loadConfig()
+    const extractedInteraction = action.threadId ? extractChatScopeAndId(ctx.driver.id, action.threadId) : undefined
+    const interactionScope: ChatScope = extractedInteraction?.scope ?? (ctx.privateOnly ? 'direct' : 'group')
+    const interactionChatId = action.chatId?.trim() || extractedInteraction?.chatId || undefined
     let userAccess: ChatAccessDecision = { allowed: true, denied: false, isAdmin: true }
-    if (action.senderId && config)
-      userAccess = checkUserAccess(config, action.senderId, await chatAdministratorsFor(ctx.driver.id, action.senderId), ctx.driver.id)
-    if (action.senderId && action.chatId) {
-      const extracted = action.threadId ? extractChatScopeAndId(ctx.driver.id, action.threadId) : undefined
+    if (action.senderId && config) {
+      const evaluated = evaluateChatAccess(config, {
+        channelId: ctx.driver.id,
+        userId: action.senderId,
+        scope: interactionScope,
+        chatId: interactionChatId,
+        administrators: await chatAdministratorsFor(ctx.driver.id, action.senderId),
+      })
+      userAccess = {
+        allowed: evaluated.allowed,
+        denied: evaluated.denied,
+        isAdmin: evaluated.role === 'admin',
+        ...(evaluated.reason ? { reason: evaluated.reason } : {}),
+        ...(evaluated.account ? { account: evaluated.account } : {}),
+      }
+    }
+    if (action.senderId && interactionChatId) {
       await recordChatKnownMember(ctx.driver.id, {
         senderId: action.senderId,
         senderName: action.senderName || action.senderId,
-        scope: extracted?.scope ?? (ctx.privateOnly ? 'direct' : 'group'),
-        chatId: action.chatId,
+        scope: interactionScope,
+        chatId: interactionChatId,
         lastSeenAt: normalizeIsoTimestamp(action.createdAt),
         ...(!userAccess.allowed ? { lastDroppedReason: userAccess.reason ?? 'user_not_allowed' } : {}),
       })
@@ -776,6 +795,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         await recordChatRoomMeta(ctx.driver.id, {
           chatId: message.chatId,
           scope: message.scope,
+          ...(message.chatMode ? { chatMode: message.chatMode } : {}),
           ...(message.chatTitle ? { title: message.chatTitle } : {}),
           lastMessageAt: answeredAt,
           lastMessagePreview: message.text,
@@ -805,6 +825,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         await recordChatRoomMeta(ctx.driver.id, {
           chatId: message.chatId,
           scope: message.scope,
+          ...(message.chatMode ? { chatMode: message.chatMode } : {}),
           ...(message.chatTitle ? { title: message.chatTitle } : {}),
           lastMessageAt: actedAt,
           lastMessagePreview: message.text,
@@ -862,6 +883,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         await recordChatRoomMeta(ctx.driver.id, {
           chatId: effectiveMessage.chatId,
           scope: effectiveMessage.scope,
+          ...(effectiveMessage.chatMode ? { chatMode: effectiveMessage.chatMode } : {}),
           ...(effectiveMessage.chatTitle ? { title: effectiveMessage.chatTitle } : {}),
           lastMessageAt: createdAt,
           lastMessagePreview: fullText,
@@ -869,10 +891,11 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         })
 
         if (effectiveMessage.scope === 'group') {
-          ctx.clearKeywordTimer(effectiveMessage.chatId)
-          ctx.directTriggerEpoch.set(effectiveMessage.chatId, (ctx.directTriggerEpoch.get(effectiveMessage.chatId) ?? 0) + 1)
-          await ctx.serializeChatFlush(effectiveMessage.chatId, async () => {
-            const pendingBuf = await readPassiveBuffer(ctx.driver.id, effectiveMessage.chatId)
+          const { bufferKey } = passiveBufferKeyForMessage(effectiveMessage)
+          ctx.clearKeywordTimer(bufferKey)
+          ctx.directTriggerEpoch.set(bufferKey, (ctx.directTriggerEpoch.get(bufferKey) ?? 0) + 1)
+          await ctx.serializeChatFlush(bufferKey, async () => {
+            const pendingBuf = await readPassiveBuffer(ctx.driver.id, bufferKey)
             const directBufferedItem: BufferedChatMessage = {
               messageId: effectiveMessage.messageId,
               senderId: effectiveMessage.senderId,
@@ -881,14 +904,15 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
               createdAt,
               ...(effectiveMessage.rootId ? { rootId: effectiveMessage.rootId } : {}),
               ...(effectiveMessage.replyToMessageId ? { replyToMessageId: effectiveMessage.replyToMessageId } : {}),
+              ...(effectiveMessage.platformThreadId ? { platformThreadId: effectiveMessage.platformThreadId } : {}),
               ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
               ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
             }
-            await advanceObserverWatermark(ctx.driver.id, effectiveMessage.chatId, [
+            await advanceObserverWatermark(ctx.driver.id, bufferKey, [
               ...(pendingBuf?.messages ?? []),
               directBufferedItem,
             ])
-            await clearPassiveBuffer(ctx.driver.id, effectiveMessage.chatId)
+            await clearPassiveBuffer(ctx.driver.id, bufferKey)
           })
         }
 
@@ -940,8 +964,10 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
           rootId: effectiveMessage.rootId ?? (ctx.driver.facets.threading?.perMessageRoot && effectiveMessage.scope === 'group' ? effectiveMessage.messageId : undefined),
           parentId: effectiveMessage.parentId,
           replyToMessageId: effectiveMessage.replyToMessageId,
+          ...(effectiveMessage.platformThreadId ? { platformThreadId: effectiveMessage.platformThreadId } : {}),
           chatId: effectiveMessage.chatId,
           scope: effectiveMessage.scope,
+          ...(effectiveMessage.chatMode ? { chatMode: effectiveMessage.chatMode } : {}),
           senderId: effectiveMessage.senderId,
           senderRole: access.role,
         }
@@ -964,7 +990,12 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       if (debounceMs <= 0)
         return executeDirectMessage(message)
 
-      const debounceKey = `${message.chatId}:${message.senderId.toLowerCase()}`
+      const topicScopeKey = message.scope === 'group'
+        ? (message.platformThreadId ?? (message.chatMode === 'topic' ? (message.rootId ?? message.messageId) : message.rootId) ?? '')
+        : ''
+      const debounceKey = topicScopeKey
+        ? `${message.chatId}:${topicScopeKey}:${message.senderId.toLowerCase()}`
+        : `${message.chatId}:${message.senderId.toLowerCase()}`
       const mergeMessages = (items: ChatInboundMessage[]): ChatInboundMessage => {
         const latest = items.at(-1)!
         const first = items[0]!
@@ -976,6 +1007,8 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
           ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
           ...(first.rootId && !latest.rootId ? { rootId: first.rootId } : {}),
           ...(first.replyToMessageId && !latest.replyToMessageId ? { replyToMessageId: first.replyToMessageId } : {}),
+          ...(first.platformThreadId && !latest.platformThreadId ? { platformThreadId: first.platformThreadId } : {}),
+          ...(first.chatMode && !latest.chatMode ? { chatMode: first.chatMode } : {}),
         }
       }
 
@@ -1058,6 +1091,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         await recordChatRoomMeta(ctx.driver.id, {
           chatId: message.chatId,
           scope: 'group',
+          ...(message.chatMode ? { chatMode: message.chatMode } : {}),
           ...(message.chatTitle ? { title: message.chatTitle } : {}),
           lastMessageAt: groupAt,
           lastMessagePreview: message.text.trim()
@@ -1092,6 +1126,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
     await recordChatRoomMeta(ctx.driver.id, {
       chatId: message.chatId,
       scope: 'group',
+      ...(message.chatMode ? { chatMode: message.chatMode } : {}),
       ...(message.chatTitle ? { title: message.chatTitle } : {}),
       lastMessageAt: createdAt,
       lastMessagePreview: message.text.trim()
@@ -1100,20 +1135,39 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       lastSenderName: actorLabel,
     })
 
-    const defaultGroupThreadId = `${ctx.driver.id}:${formatGroupRef(ctx.driver, message.chatId)}`
+    const { bufferKey, topicKey } = passiveBufferKeyForMessage(message)
+    const defaultGroupThreadId = `${ctx.driver.id}:${formatGroupRef(ctx.driver, message.chatId, topicKey ?? message.rootId)}`
     const matchedKeywords = matchTriggerKeywords(passiveText, policy.observer.criteria.triggerKeywords)
-    const bufferedStep = await ctx.serializeChatFlush(message.chatId, async () => {
-      const current = await readPassiveBuffer(ctx.driver.id, message.chatId)
+    const bufferedStep = await ctx.serializeChatFlush(bufferKey, async () => {
+      const current = await readPassiveBuffer(ctx.driver.id, bufferKey)
       const appended = appendBufferedMessage(
-        current ? { ...current, chatId: message.chatId } : { chatId: message.chatId, firstAtMs: 0, lastAtMs: 0, anchorMessageId: message.messageId, messages: [] },
+        current
+          ? {
+              ...current,
+              chatId: message.chatId,
+              ...(bufferKey !== message.chatId ? { bufferKey } : {}),
+              ...(topicKey && !current.topicKey ? { topicKey } : {}),
+              ...(message.platformThreadId && !current.platformThreadId ? { platformThreadId: message.platformThreadId } : {}),
+            }
+          : {
+              chatId: message.chatId,
+              ...(bufferKey !== message.chatId ? { bufferKey } : {}),
+              ...(topicKey ? { topicKey } : {}),
+              ...(message.platformThreadId ? { platformThreadId: message.platformThreadId } : {}),
+              firstAtMs: 0,
+              lastAtMs: 0,
+              anchorMessageId: message.messageId,
+              messages: [],
+            },
         {
           messageId: message.messageId,
           senderId: message.senderId,
           senderName: actorLabel,
           text: message.text,
           createdAt,
-          rootId: message.rootId,
+          rootId: message.rootId ?? topicKey,
           replyToMessageId: message.replyToMessageId,
+          ...(message.platformThreadId ? { platformThreadId: message.platformThreadId } : {}),
           ...(landed.imagePaths.length > 0 ? { imagePaths: landed.imagePaths } : {}),
           ...(landed.files.length > 0 ? { attachments: landed.files } : {}),
         },
@@ -1127,7 +1181,7 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         ...(matchedKeywords.length > 0 && appended.keywordMatchedAtMs === undefined ? { keywordMatchedAtMs: appended.lastAtMs } : {}),
         ...(mergedKeywords?.length ? { matchedKeywords: mergedKeywords } : {}),
       }
-      await writePassiveBuffer(ctx.driver.id, message.chatId, next)
+      await writePassiveBuffer(ctx.driver.id, bufferKey, next)
       const effectiveNowMs = next.lastAtMs
       const readiness = evaluateBufferReadiness(next, policy, effectiveNowMs)
       return { next, effectiveNowMs, readiness }
@@ -1138,18 +1192,18 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
         const coalesceMs = (policy.observer.keywordCoalesceSeconds ?? DEFAULT_KEYWORD_COALESCE_SECONDS) * 1000
         const firstHitMs = bufferedStep.next.keywordMatchedAtMs ?? Date.now()
         const maxRemainingMs = Math.max(0, Math.max(coalesceMs, 8_000) - (Date.now() - firstHitMs))
-        helpers.observerRunner.scheduleKeywordFlush(message.chatId, Math.min(coalesceMs, maxRemainingMs))
+        helpers.observerRunner.scheduleKeywordFlush(bufferKey, Math.min(coalesceMs, maxRemainingMs))
       }
       return { action: 'buffered', ...(bufferedStep.readiness.reason === 'keyword_coalesce' ? { reason: 'keyword_coalesce' } : {}), threadId: defaultGroupThreadId }
     }
-    ctx.clearKeywordTimer(message.chatId)
+    ctx.clearKeywordTimer(bufferKey)
 
     const useObserver = policy.observer.enabled && Boolean(ctx.deps.evaluateObserver)
     if (useObserver) {
-      if (ctx.inFlightObserver.has(message.chatId))
+      if (ctx.inFlightObserver.has(bufferKey))
         return { action: 'buffered', threadId: defaultGroupThreadId }
 
-      const result = await helpers.observerRunner.runSingleFlightObserver(message.chatId, bufferedStep.effectiveNowMs, signal)
+      const result = await helpers.observerRunner.runSingleFlightObserver(bufferKey, bufferedStep.effectiveNowMs, signal)
       const latestTrigger = result.triggered.at(-1)
       if (latestTrigger)
         return { action: 'triggered', triggerId: latestTrigger.triggerId, threadId: latestTrigger.threadId }
@@ -1162,8 +1216,8 @@ export function createChatInbound(ctx: ChatRuntimeContext, helpers: ChatInboundH
       }
     }
 
-    const flushed = await ctx.serializeChatFlush(message.chatId, async () => {
-      const freshState = await readPassiveBuffer(ctx.driver.id, message.chatId)
+    const flushed = await ctx.serializeChatFlush(bufferKey, async () => {
+      const freshState = await readPassiveBuffer(ctx.driver.id, bufferKey)
       if (!freshState)
         return null
       const effectiveNowMs = freshState.lastAtMs

@@ -339,6 +339,8 @@ async function project(id, enabled = true, remoteUrl = `https://example.invalid/
   await mkdir(directory, { recursive: true })
   const workspace = await runtime.ctx.workspaceRegistry.create(directory, `Repository ${id}`)
   const proj = await db.project.findById(id) ?? await db.project.createProject({ id, name: `Project ${id}`, enabled: enabled ? 1 : 0, createdAt: now, updatedAt: now })
+  const defaultMain = await db.mainAgent.ensureDefault()
+  await db.mainAgent.grantProject(defaultMain.id, proj.id, now)
   const repo = await db.repository.upsertWorkspace({ id: `repo-${id}`, projectId: proj.id, workspaceId: workspace.id, name: `Project ${id}`, slug: id, directory, remoteUrl }, now)
   if (!enabled) {
     await db.project.setEnabled(id, false, now)

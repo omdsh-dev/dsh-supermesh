@@ -240,9 +240,11 @@ function parseRoomMeta(raw: string, fallbackChatId: string): ChatRoomMeta | unde
     const obj = parsed as Record<string, unknown>
     const chatId = typeof obj.chatId === 'string' && obj.chatId.trim() ? obj.chatId.trim() : fallbackChatId
     const scope: ChatScope = obj.scope === 'direct' ? 'direct' : 'group'
+    const chatMode = obj.chatMode === 'topic' ? 'topic' as const : (obj.chatMode === 'group' ? 'group' as const : undefined)
     return {
       chatId,
       scope,
+      ...(chatMode ? { chatMode } : {}),
       ...(typeof obj.title === 'string' && obj.title.trim() ? { title: obj.title.trim() } : {}),
       ...(typeof obj.lastMessageAt === 'string' && obj.lastMessageAt ? { lastMessageAt: obj.lastMessageAt } : {}),
       ...(typeof obj.lastMessagePreview === 'string' && obj.lastMessagePreview ? { lastMessagePreview: obj.lastMessagePreview } : {}),
@@ -289,9 +291,11 @@ export async function recordChatRoomMeta(channelId: MessagingChannelId, meta: Ch
     const mergedTitle = incomingTitle && (!isSyntheticChatTitle(incomingTitle) || isSyntheticChatTitle(existingTitle))
       ? incomingTitle
       : (existingTitle || incomingTitle)
+    const mergedChatMode = meta.chatMode ?? existing?.chatMode
     const merged: ChatRoomMeta = {
       chatId,
       scope: meta.scope ?? existing?.scope ?? 'group',
+      ...(mergedChatMode ? { chatMode: mergedChatMode } : {}),
       ...(mergedTitle ? { title: mergedTitle } : {}),
       ...(keepIncomingMessage
         ? {

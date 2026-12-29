@@ -25,13 +25,10 @@ async function resolveWorkerRepositories(
   ticketId: string,
   requested?: readonly string[],
 ): Promise<string[]> {
-  let projectRepos = await db.repository.listByProject(projectId)
-  let enabled = projectRepos.filter(repo => repo.enabled === 1)
-  if (!enabled.length) {
-    await repositoryService.ensureDefaultWorkspace(projectId)
-    projectRepos = await db.repository.listByProject(projectId)
-    enabled = projectRepos.filter(repo => repo.enabled === 1)
-  }
+  const projectRepos = await db.repository.listByProject(projectId)
+  const enabled = projectRepos.filter(repo => repo.enabled === 1)
+  if (!enabled.length)
+    throw new Error('当前项目没有已启用的仓库，无法拉起 Worker。请通过 escalate 通知主编排询问人类是否添加或启用对应仓库。')
   const uniqueRequested = requested ? [...new Set(requested.map(id => id.trim()).filter(Boolean))] : []
   if (uniqueRequested.length) {
     const byId = new Map(projectRepos.map(repo => [repo.id, repo]))

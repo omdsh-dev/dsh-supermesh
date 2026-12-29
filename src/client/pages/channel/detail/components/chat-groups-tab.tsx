@@ -34,7 +34,7 @@ export function ChatGroupsTab({
   disabled: boolean
   form: ChatConfigFormDraft
   instructionsValid: boolean
-  rooms?: readonly { chatId: string, name: string }[]
+  rooms?: readonly { chatId: string, name: string, chatMode?: 'group' | 'topic' }[]
   projects: readonly ChatProjectOption[]
   onApplyPreset: (preset: ScenarioPresetId) => void
   onEditForm: (patch: Partial<ChatConfigFormDraft>) => void

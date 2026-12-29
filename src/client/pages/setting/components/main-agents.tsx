@@ -5,6 +5,7 @@ import type {
   GetApiSupermeshAgentModelCatalogResponse,
   GetApiSupermeshMainAgentidMemoryResponse,
   GetApiSupermeshMainAgentResponse,
+  GetApiSupermeshProjectResponse,
   PatchApiSupermeshMainAgentidBody,
 } from '@/client/apis/index.type'
 import { Button, IconPlusOutlineRegular, Input, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -16,6 +17,7 @@ import {
   getApiSupermeshAgentModelCatalog,
   getApiSupermeshMainAgent,
   getApiSupermeshMainAgentIdMemory,
+  getApiSupermeshProject,
   patchApiSupermeshMainAgentId,
   postApiSupermeshMainAgent,
   putApiSupermeshSessionOrchestrator,
@@ -26,6 +28,61 @@ import { useTranslation } from '@/client/hooks/use-translation'
 import { MainAgentMemory } from '@/client/pages/setting/components/main-agent-memory'
 
 type MainAgentItem = GetApiSupermeshMainAgentResponse[number]
+type ProjectItem = GetApiSupermeshProjectResponse[number]
+
+function VisibleProjectsSelector({
+  projects,
+  selectedIds,
+  disabled,
+  onChange,
+}: {
+  projects: readonly ProjectItem[]
+  selectedIds: readonly string[]
+  disabled: boolean
+  onChange: (next: string[]) => void
+}): ReactNode {
+  const { t } = useTranslation()
+  const selected = new Set(selectedIds)
+  const toggle = (projectId: string): void => {
+    const next = new Set(selected)
+    if (next.has(projectId))
+      next.delete(projectId)
+    else
+      next.add(projectId)
+    onChange([...next])
+  }
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-(--dsw-alias-border-l3) pt-3">
+      <div>
+        <span className="text-xs font-medium text-(--dsw-alias-label-primary)">{t('settingMainAgentVisibleProjects')}</span>
+        <p className="m-0 mt-0.5 text-[11px] leading-4 text-(--dsw-alias-label-secondary)">{t('settingMainAgentVisibleProjectsDesc')}</p>
+      </div>
+      {projects.length === 0
+        ? <p className="m-0 text-xs text-(--dsw-alias-label-tertiary)">{t('settingMainAgentVisibleProjectsEmpty')}</p>
+        : (
+            <div className="flex flex-wrap gap-2">
+              {projects.map((project) => {
+                const checked = selected.has(project.id)
+                return (
+                  <label
+                    key={project.id}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors ${checked ? 'border-(--dsw-alias-state-business-primary) bg-(--dsw-alias-card-fill) text-(--dsw-alias-label-primary)' : 'border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) text-(--dsw-alias-label-secondary)'}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={() => toggle(project.id)}
+                    />
+                    <span className="max-w-44 truncate">{project.name}</span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+    </div>
+  )
+}
 
 function MainAgentBasicFields({
   name,
@@ -78,6 +135,7 @@ function MainAgentBasicFields({
 
 function MainAgentCard({
   agent,
+  projects,
   memory,
   memoryError,
   catalogue,
@@ -87,6 +145,7 @@ function MainAgentCard({
   onSaved,
 }: {
   agent: MainAgentItem
+  projects: readonly ProjectItem[]
   memory?: GetApiSupermeshMainAgentidMemoryResponse
   memoryError?: string
   catalogue?: GetApiSupermeshAgentModelCatalogResponse
@@ -104,6 +163,7 @@ function MainAgentCard({
   const [name, setName] = useState(agent.name)
   const [description, setDescription] = useState(agent.description)
   const [persona, setPersona] = useState(agent.persona)
+  const [visibleProjectIds, setVisibleProjectIds] = useState<string[]>(agent.visibleProjectIds ?? [])
   const [receptionOverride, setReceptionOverride] = useState<ModelSelectionValue | null>(agent.modelOverrides?.reception ?? null)
   const [mainOverride, setMainOverride] = useState<ModelSelectionValue | null>(agent.modelOverrides?.orchestrator ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -114,7 +174,10 @@ function MainAgentCard({
       patchApiSupermeshMainAgentId({ id: encodeURIComponent(agent.id) }, body),
     onMutate: () => setError(null),
     onError: showError,
-    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+      client.invalidateQueries({ queryKey: keys.project }),
+    ]),
   })
 
   const deleteMutation = useMutation({
@@ -156,6 +219,7 @@ function MainAgentCard({
         name: name.trim(),
         description: description.trim(),
         persona: persona.trim(),
+        visibleProjectIds,
         modelOverrides: {
           reception: receptionOverride,
           orchestrator: mainOverride,
@@ -178,6 +242,7 @@ function MainAgentCard({
             <h4 className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{agent.name}</h4>
             {agent.isDefault && <Tag tone="info">{t('settingMainAgentDefaultTag')}</Tag>}
             <Tag tone="quiet">{t('settingMainAgentChannelsCount', { count: agent.channelIds.length })}</Tag>
+            <Tag tone="quiet">{t('settingMainAgentVisibleProjectsCount', { count: (agent.visibleProjectIds ?? []).length })}</Tag>
           </div>
           {agent.description && (
             <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{agent.description}</p>
@@ -192,6 +257,7 @@ function MainAgentCard({
               setName(agent.name)
               setDescription(agent.description)
               setPersona(agent.persona)
+              setVisibleProjectIds(agent.visibleProjectIds ?? [])
               setReceptionOverride(agent.modelOverrides?.reception ?? null)
               setMainOverride(agent.modelOverrides?.orchestrator ?? null)
               setEditing(prev => !prev)
@@ -255,6 +321,13 @@ function MainAgentCard({
             onNameChange={setName}
             onDescriptionChange={setDescription}
             onPersonaChange={setPersona}
+          />
+
+          <VisibleProjectsSelector
+            projects={projects}
+            selectedIds={visibleProjectIds}
+            disabled={patchMutation.isPending}
+            onChange={setVisibleProjectIds}
           />
 
           {catalogue && (
@@ -362,6 +435,8 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
   const client = useQueryClient()
   const id = useId()
   const agents = useQuery({ queryKey: keys.mainAgent, queryFn: () => getApiSupermeshMainAgent() })
+  const projectsQuery = useQuery({ queryKey: keys.project, queryFn: () => getApiSupermeshProject() })
+  const allProjects = projectsQuery.data ?? []
   const memories = useQueries({
     queries: (agents.data ?? []).map(agent => ({
       queryKey: keys.mainAgentMemory(agent.id),
@@ -370,14 +445,18 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
   })
   const catalog = useQuery({ queryKey: keys.agentModelCatalog, queryFn: () => getApiSupermeshAgentModelCatalog() })
   const createMutation = useMutation({
-    mutationFn: (body: { name: string, description?: string, persona?: string }) => postApiSupermeshMainAgent(body),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+    mutationFn: (body: { name: string, description?: string, persona?: string, visibleProjectIds?: string[] }) => postApiSupermeshMainAgent(body),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.mainAgent, exact: true }),
+      client.invalidateQueries({ queryKey: keys.project }),
+    ]),
   })
 
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [persona, setPersona] = useState('')
+  const [createVisibleProjectIds, setCreateVisibleProjectIds] = useState<string[]>([])
   const [createError, setCreateError] = useState<string | null>(null)
 
   const handleCreate = (): void => {
@@ -389,12 +468,14 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
         name: name.trim(),
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(persona.trim() ? { persona: persona.trim() } : {}),
+        ...(createVisibleProjectIds.length ? { visibleProjectIds: createVisibleProjectIds } : {}),
       },
       {
         onSuccess: () => {
           setName('')
           setDescription('')
           setPersona('')
+          setCreateVisibleProjectIds([])
           setCreating(false)
           onNotice()
         },
@@ -427,6 +508,12 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
             onDescriptionChange={setDescription}
             onPersonaChange={setPersona}
           />
+          <VisibleProjectsSelector
+            projects={allProjects}
+            selectedIds={createVisibleProjectIds}
+            disabled={createMutation.isPending}
+            onChange={setCreateVisibleProjectIds}
+          />
           {createError && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{createError}</p>}
           <div className="flex items-center justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" onClick={() => setCreating(false)}>{t('settingCancel')}</Button>
@@ -449,6 +536,7 @@ export function MainAgents({ onNotice }: { onNotice: () => void }): ReactNode {
             <MainAgentCard
               key={agent.id}
               agent={agent}
+              projects={allProjects}
               memory={memories[index]?.data}
               memoryError={memories[index]?.error?.message}
               catalogue={catalog.data}

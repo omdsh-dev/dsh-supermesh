@@ -89,6 +89,7 @@ export function createChatHistory(ctx: ChatRuntimeContext) {
     messageId?: string
     rootId?: string
     parentId?: string
+    platformThreadId?: string
     signal?: AbortSignal
     options?: ChatReadOptions
   }): Promise<ChannelItem[]> {
@@ -162,6 +163,7 @@ export function createChatHistory(ctx: ChatRuntimeContext) {
             messageId: params.messageId,
             rootId: params.rootId,
             parentId: params.parentId,
+            ...(params.platformThreadId ? { platformThreadId: params.platformThreadId } : {}),
             limit: 100,
           },
           credentials,
@@ -230,13 +232,16 @@ export function createChatHistory(ctx: ChatRuntimeContext) {
     const fallbackUrl = thread.url ?? `thread/${thread.id}`
     const { scope, chatId } = extractChatScopeAndId(ctx.driver.id, thread.refId)
     const rootId = scope === 'group' ? parseRootId(ctx.driver, thread.refId) : undefined
+    const latestTrigger = await db.trigger.findLatestByThread(thread.id)
+    const latestMeta = latestTrigger ? await courier.state<ChatTriggerMeta>(ctx.driver.id, 'trigger_meta', latestTrigger.id) : undefined
     const items = await collectAndRenderChatHistory({
       mode: 'thread',
       scope,
       chatId,
       thread,
       fallbackUrl,
-      rootId,
+      rootId: latestMeta?.rootId ?? rootId,
+      ...(latestMeta?.platformThreadId ? { platformThreadId: latestMeta.platformThreadId } : {}),
       signal,
       options,
     })
@@ -264,6 +269,7 @@ export function createChatHistory(ctx: ChatRuntimeContext) {
     const messageId = meta?.messageId ?? (trigger.ref && trigger.ref !== 'passive_batch' ? trigger.ref : undefined)
     const rootId = meta?.rootId ?? (scope === 'group' ? parseRootId(ctx.driver, thread.refId) : undefined)
     const parentId = meta?.parentId ?? meta?.replyToMessageId
+    const platformThreadId = meta?.platformThreadId
     const fetchHistory = ctx.driver.facets.history?.fetch
 
     if (mode === 'message') {
@@ -351,6 +357,7 @@ export function createChatHistory(ctx: ChatRuntimeContext) {
       messageId,
       rootId,
       parentId,
+      ...(platformThreadId ? { platformThreadId } : {}),
       signal,
       options,
     })

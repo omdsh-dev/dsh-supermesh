@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   deleteApiSupermeshProjectId,
+  deleteApiSupermeshRepositoryId,
   patchApiSupermeshProjectId,
   patchApiSupermeshRepositoryId,
   putApiSupermeshProjectIdSession,
@@ -82,6 +83,8 @@ export function ProjectCard({
   const ctx = useDshContext()
   const client = useQueryClient()
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false)
+  const [deleteRepoTarget, setDeleteRepoTarget] = useState<RepoItem | null>(null)
+  const [deleteRepoDirectory, setDeleteRepoDirectory] = useState(false)
   const [moveOpen, setMoveOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -110,6 +113,21 @@ export function ProjectCard({
     mutationFn: () => deleteApiSupermeshProjectId({ id: encodeURIComponent(project.id) }),
     onSettled: () => Promise.all([
       client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+      client.invalidateQueries({ queryKey: keys.mainAgent }),
+      client.invalidateQueries({ queryKey: keys.sessionRole }),
+      client.invalidateQueries({ queryKey: keys.node }),
+      client.invalidateQueries({ queryKey: keys.status }),
+    ]),
+  })
+
+  const deleteRepository = useMutation({
+    mutationFn: ({ id, deleteDirectory }: { id: string, deleteDirectory: boolean }) =>
+      deleteApiSupermeshRepositoryId({ id: encodeURIComponent(id) }, deleteDirectory ? { deleteDirectory: 'true' } : undefined),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: keys.project }),
+      client.invalidateQueries({ queryKey: keys.repository }),
+      client.invalidateQueries({ queryKey: keys.mainAgent }),
       client.invalidateQueries({ queryKey: keys.sessionRole }),
       client.invalidateQueries({ queryKey: keys.node }),
       client.invalidateQueries({ queryKey: keys.status }),
@@ -157,6 +175,18 @@ export function ProjectCard({
         : t('settingCollectionFailed', { reasons: failure.map(code => collectionReason(t, code)).join('、'), time: new Date(project.collection.collectedAt).toLocaleTimeString() }))
     : null
 
+  const monitorEffective = project.monitorEffective
+  const monitorSourceLabel = monitorEffective?.source === 'project'
+    ? t('projectMonitorSourceProject')
+    : monitorEffective?.source === 'group'
+      ? t('projectMonitorSourceGroup')
+      : t('projectMonitorSourceGlobal')
+  const monitorBadgeText = monitorEffective && !monitorEffective.enabled
+    ? t('projectMonitorOffBadge')
+    : monitorEffective && monitorEffective.login && (monitorEffective.source === 'project' || monitorEffective.source === 'group')
+      ? t('projectMonitorAccountEffective', { account: monitorEffective.login, source: monitorSourceLabel })
+      : null
+
   return (
     <li className="border-t border-(--dsw-alias-border-l3) first:border-t-0">
       {!repository && (
@@ -166,6 +196,9 @@ export function ProjectCard({
               <h3 className="m-0 truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{project.name}</h3>
               <Tag tone="quiet">{project.repositories.length}</Tag>
               {agentName && <Tag tone="outline">{agentName}</Tag>}
+              {monitorBadgeText && (
+                <Tag tone={monitorEffective?.enabled ? 'info' : 'neutral'}>{monitorBadgeText}</Tag>
+              )}
               {project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
                 <Tag tone={project.uiVideoDemo ? 'info' : 'neutral'}>
                   {t(project.uiVideoDemo ? 'projectUiVideoDemoBadgeOn' : 'projectUiVideoDemoBadgeOff')}
@@ -230,7 +263,7 @@ export function ProjectCard({
               size="sm"
               variant="ghost"
               className="text-(--dsw-alias-state-error-primary)"
-              disabled={project.repositories.length > 0 || membership.isPending}
+              disabled={membership.isPending || deleteProject.isPending}
               onClick={() => setDeleteProjectOpen(true)}
             >
               {t('commonDelete')}
@@ -283,6 +316,12 @@ export function ProjectCard({
                           ? <IconFolderCloseRegular size={14} className="shrink-0 text-(--dsw-alias-label-tertiary)" />
                           : <GitBranchIcon width={14} height={14} className="shrink-0 text-(--dsw-alias-label-tertiary)" />}
                         <span className="truncate text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{repo.name}</span>
+                        {(!repo.monitorEnabled || (repository && !project.monitorEnabled)) && (
+                          <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectMonitorOffBadge')}</Tag>
+                        )}
+                        {repository && monitorBadgeText && monitorEffective?.enabled && (
+                          <Tag tone="info" className="px-1.5! py-0! text-[10px]! leading-4!">{monitorBadgeText}</Tag>
+                        )}
                         {repository && project.uiVideoDemo !== null && project.uiVideoDemo !== undefined && (
                           <Tag tone={project.uiVideoDemo ? 'info' : 'neutral'} className="px-1.5! py-0! text-[10px]! leading-4!">
                             {t(project.uiVideoDemo ? 'projectUiVideoDemoBadgeOn' : 'projectUiVideoDemoBadgeOff')}
@@ -292,6 +331,16 @@ export function ProjectCard({
                         {badges.showSource && <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t(SOURCE_LABELS[repo.sourceKind])}</Tag>}
                         {badges.showPlain && <Tag tone="neutral" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoPlainDirectory')}</Tag>}
                         {badges.showBranch && repo.defaultBranch && <Tag tone="outline" className="px-1.5! py-0! font-mono text-[10px]! leading-4!">{repo.defaultBranch}</Tag>}
+                        {repo.monorepo && (
+                          <span title={repo.monorepo.packages.map(pkg => pkg.name ? `${pkg.path} (${pkg.name})` : pkg.path).join('\n')}>
+                            <Tag tone="info" className="px-1.5! py-0! text-[10px]! leading-4!">
+                              {t('projectRepoMonorepoBadge', {
+                                tool: repo.monorepo.tools.join('+'),
+                                count: repo.monorepo.totalPackages,
+                              })}
+                            </Tag>
+                          </span>
+                        )}
                         {badges.showLocalOnly && <Tag tone="quiet" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoLocalOnly')}</Tag>}
                         {badges.showUnavailable && <Tag tone="danger" className="px-1.5! py-0! text-[10px]! leading-4!">{t('projectRepoUnavailable')}</Tag>}
                       </div>
@@ -316,6 +365,16 @@ export function ProjectCard({
                             ? <span className="truncate font-mono text-[11px]">{repo.remoteUrl}</span>
                             : null}
                       </div>
+                      {repo.monorepo && repo.monorepo.packages.length > 0 && (
+                        <p
+                          title={repo.monorepo.packages.map(pkg => pkg.name ? `${pkg.path} (${pkg.name})` : pkg.path).join(', ')}
+                          className="m-0 mt-1 truncate font-mono text-[11px] leading-4 text-(--dsw-alias-label-tertiary)"
+                        >
+                          {t('projectRepoMonorepoPackages', {
+                            packages: `${repo.monorepo.packages.slice(0, 6).map(pkg => pkg.path).join(', ')}${repo.monorepo.totalPackages > 6 ? ` +${repo.monorepo.totalPackages - 6}` : ''}`,
+                          })}
+                        </p>
+                      )}
                       {badges.kind === 'plain' && (
                         <p className="m-0 mt-1 text-[11px] leading-4 text-(--dsw-alias-label-tertiary)">{t('projectRepoPlainHint')}</p>
                       )}
@@ -343,6 +402,19 @@ export function ProjectCard({
                           )}
                       <Button type="button" size="sm" variant="ghost" onClick={() => onEditRepository(repo)}>
                         {t('commonEdit')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="text-(--dsw-alias-state-error-primary)"
+                        disabled={deleteRepository.isPending}
+                        onClick={() => {
+                          setDeleteRepoDirectory(false)
+                          setDeleteRepoTarget(repo)
+                        }}
+                      >
+                        {t('commonDelete')}
                       </Button>
                       <Switch
                         checked={Boolean(repo.enabled && (project.isGroup || project.enabled))}
@@ -391,6 +463,54 @@ export function ProjectCard({
           </>
         )}
       />
+
+      <Modal
+        open={Boolean(deleteRepoTarget)}
+        onClose={() => !deleteRepository.isPending && setDeleteRepoTarget(null)}
+        title={t('projectRepoDeleteTitle', { name: deleteRepoTarget?.name ?? '' })}
+        description={t('projectRepoDeleteDesc')}
+        closeLabel={t('commonCancel')}
+        footer={(
+          <>
+            <Button variant="outline" disabled={deleteRepository.isPending} onClick={() => setDeleteRepoTarget(null)}>{t('commonCancel')}</Button>
+            <Button
+              variant="primary"
+              className="border-(--dsw-alias-state-error-primary) text-(--dsw-alias-state-error-primary)"
+              disabled={deleteRepository.isPending || !deleteRepoTarget}
+              onClick={() => {
+                if (!deleteRepoTarget)
+                  return
+                setError(null)
+                const canDeleteDir = deleteRepoTarget.sourceKind === 'clone' || deleteRepoTarget.sourceKind === 'init'
+                deleteRepository.mutate(
+                  { id: deleteRepoTarget.id, deleteDirectory: canDeleteDir && deleteRepoDirectory },
+                  {
+                    onSuccess: () => setDeleteRepoTarget(null),
+                    onError: (reason) => {
+                      setDeleteRepoTarget(null)
+                      setError(reason instanceof Error ? reason.message : t('projectRepoDeleteFailed'))
+                    },
+                  },
+                )
+              }}
+            >
+              {t(deleteRepository.isPending ? 'commonDeleting' : 'commonDelete')}
+            </Button>
+          </>
+        )}
+      >
+        {deleteRepoTarget && (deleteRepoTarget.sourceKind === 'clone' || deleteRepoTarget.sourceKind === 'init') && (
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-(--dsw-alias-label-primary)">
+            <input
+              type="checkbox"
+              checked={deleteRepoDirectory}
+              disabled={deleteRepository.isPending}
+              onChange={event => setDeleteRepoDirectory(event.currentTarget.checked)}
+            />
+            <span>{t('projectRepoDeleteDirectory')}</span>
+          </label>
+        )}
+      </Modal>
     </li>
   )
 }

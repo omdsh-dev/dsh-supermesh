@@ -665,6 +665,16 @@ export interface FeishuChatMemberInfo {
 
 const FEISHU_INVALID_CHAT_ID_CODE = 99992356
 
+export const FEISHU_THREAD_REPLY_UNSUPPORTED_CODE = 230071
+
+export function isFeishuReplyInThreadFallbackError(error: unknown): boolean {
+  if (!(error instanceof FeishuApiError))
+    return false
+  if (error.feishuCode === FEISHU_THREAD_REPLY_UNSUPPORTED_CODE)
+    return true
+  return /not support reply in thread|reply_in_thread|不支持.*话题.*回复/i.test(error.description)
+}
+
 export async function fetchFeishuChatInfo(
   credentials: ChatCredentials,
   chatId: string,
@@ -678,10 +688,15 @@ export async function fetchFeishuChatInfo(
     const answer = await requestJson<FeishuEnvelope & {
       data?: {
         name?: string
+        chat_mode?: string
+        group_message_type?: string
       }
     }>(credentials, 'GET', path, undefined, signal)
     const name = answer.data?.name?.trim() ?? ''
-    return name ? { chatId: trimmedId, name } : null
+    const chatMode: 'group' | 'topic' = answer.data?.chat_mode === 'topic' || answer.data?.group_message_type === 'thread'
+      ? 'topic'
+      : 'group'
+    return name ? { chatId: trimmedId, name, chatMode } : null
   }
   catch (error) {
     if (
@@ -708,7 +723,7 @@ export async function fetchFeishuChats(
     const path = `/open-apis/im/v1/chats?${params.toString()}`
     const answer = await requestJson<FeishuEnvelope & {
       data?: {
-        items?: { chat_id?: string, name?: string }[]
+        items?: { chat_id?: string, name?: string, chat_mode?: string }[]
         has_more?: boolean
         page_token?: string
       }
@@ -719,7 +734,8 @@ export async function fetchFeishuChats(
       if (!chatId || !name || seen.has(chatId))
         continue
       seen.add(chatId)
-      chats.push({ chatId, name })
+      const chatMode: 'group' | 'topic' = item.chat_mode === 'topic' ? 'topic' : 'group'
+      chats.push({ chatId, name, chatMode })
     }
     if (!answer.data?.has_more || !answer.data.page_token)
       break
@@ -878,6 +894,60 @@ export async function replyFeishuMessage(
     parentId: answer.data?.parent_id,
     threadId: answer.data?.thread_id,
     chatId: answer.data?.chat_id,
+  }
+}
+
+export async function replyFeishuMessageSafe(
+  credentials: ChatCredentials,
+  options: FeishuReplyOptions & { fallbackRootId?: string },
+  signal?: AbortSignal,
+): Promise<FeishuSendResponse> {
+  const { fallbackRootId, ...replyOpts } = options
+  const retryFlat = (targetId: string, suffix: string) => replyFeishuMessage(
+    credentials,
+    {
+      ...replyOpts,
+      messageId: targetId,
+      replyInThread: false,
+      ...(replyOpts.inboxId ? { inboxId: `${replyOpts.inboxId}:${suffix}` } : {}),
+      ...(replyOpts.uuid ? { uuid: deriveFeishuUuid(replyOpts.uuid, suffix) } : {}),
+    },
+    signal,
+  )
+
+  try {
+    return await replyFeishuMessage(credentials, replyOpts, signal)
+  }
+  catch (error) {
+    if (replyOpts.replyInThread && isFeishuReplyInThreadFallbackError(error))
+      return retryFlat(replyOpts.messageId, 'flat')
+
+    const cleanRootId = fallbackRootId?.trim()
+    if (
+      cleanRootId
+      && cleanRootId !== replyOpts.messageId
+      && error instanceof FeishuApiError
+      && (isFeishuGoneError(error) || error.feishuCode === 230037)
+    ) {
+      try {
+        return await replyFeishuMessage(
+          credentials,
+          {
+            ...replyOpts,
+            messageId: cleanRootId,
+            ...(replyOpts.inboxId ? { inboxId: `${replyOpts.inboxId}:root` } : {}),
+            ...(replyOpts.uuid ? { uuid: deriveFeishuUuid(replyOpts.uuid, 'root') } : {}),
+          },
+          signal,
+        )
+      }
+      catch (rootError) {
+        if (replyOpts.replyInThread && isFeishuReplyInThreadFallbackError(rootError))
+          return retryFlat(cleanRootId, 'root-flat')
+        throw rootError
+      }
+    }
+    throw error
   }
 }
 

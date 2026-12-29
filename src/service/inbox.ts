@@ -34,6 +34,7 @@ import { triggerRouting } from '@/service/trigger-routing'
 import { worker as workerService } from '@/service/worker'
 import { summarizeAuthorization } from '@/utils/authorization'
 import { isOpaqueIdentifier, sanitizeChatTitle } from '@/utils/display'
+import { detectMonorepo, formatMonorepoSummary } from '@/utils/monorepo'
 import { repositoryOf } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 import { isSessionContentionError, isSessionContentionMessage } from '@/utils/session-errors'
@@ -489,9 +490,13 @@ export const inbox = defineService({
     const messages = (scope.type === 'orchestrator' || scope.type === 'reception')
       ? [...enriched].sort((a, b) => orchestratorMessagePriority(a, passiveTriggerIds) - orchestratorMessagePriority(b, passiveTriggerIds) || a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq)
       : enriched
-    const enabledProjects = (scope.type === 'orchestrator' || scope.type === 'reception') && rows.some(row => isMeshGroup(row.threadId))
+    const hideProjectsForMesh = (scope.type === 'orchestrator' || scope.type === 'reception')
+      && rows.some(row => isMeshGroup(row.threadId))
+    const enabledProjects = hideProjectsForMesh
       ? []
-      : (await db.project.listVisible(true)).filter(project => identity.role === 'orchestrator' || identity.role === 'reception' || project.id === identity.projectId)
+      : (identity.role === 'orchestrator' || identity.role === 'reception')
+          ? await db.project.listVisibleForMainAgent(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, true)
+          : (await db.project.listVisible(true)).filter(project => project.id === identity.projectId)
     const allRepos = enabledProjects.length ? await db.repository.listByProjectIds(enabledProjects.map(p => p.id)) : []
     const reposByProject = new Map<string, typeof allRepos>()
     for (const repo of allRepos) {
@@ -503,16 +508,20 @@ export const inbox = defineService({
       else
         reposByProject.set(repo.projectId, [repo])
     }
-    const projects = enabledProjects.map(({ id, name }) => {
-      const repos = (reposByProject.get(id) ?? []).map(repo => ({
-        id: repo.id,
-        name: repo.name,
-        slug: repo.slug,
-        directory: repo.directory,
-        remoteUrl: repo.remoteUrl,
-        defaultBranch: repo.defaultBranch,
-        sourceKind: repo.sourceKind,
-        repository: repositoryOf(repo.remoteUrl),
+    const projects = await Promise.all(enabledProjects.map(async ({ id, name }) => {
+      const repos = await Promise.all((reposByProject.get(id) ?? []).map(async (repo) => {
+        const monorepo = await detectMonorepo(repo.directory).catch(() => null)
+        return {
+          id: repo.id,
+          name: repo.name,
+          slug: repo.slug,
+          directory: repo.directory,
+          remoteUrl: repo.remoteUrl,
+          defaultBranch: repo.defaultBranch,
+          sourceKind: repo.sourceKind,
+          repository: repositoryOf(repo.remoteUrl),
+          ...(monorepo ? { monorepo: formatMonorepoSummary(monorepo, 12) } : {}),
+        }
       }))
       const primary = repos[0]
       return {
@@ -523,7 +532,7 @@ export const inbox = defineService({
         repository: primary?.repository ?? null,
         repositories: repos,
       }
-    })
+    }))
     return { sessionId: id, role: scope.type, projects, pendingCount: pending.length, messages }
   },
   async read(id: string, ids?: string[]) {
@@ -875,7 +884,10 @@ async function maybeExecuteRepoAddAction(row: Message): Promise<RepoActionOutcom
     return undefined
   let outcome: RepoActionOutcome
   try {
-    const result = await repository.executeRepoAction(parsed)
+    const result = await repository.executeRepoAction({
+      ...parsed,
+      mainAgentId: parsed.mainAgentId ?? row.mainAgentId ?? undefined,
+    })
     outcome = {
       ok: true,
       projectId: result.project.id,

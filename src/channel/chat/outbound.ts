@@ -17,7 +17,7 @@ import {
   lookupTicketApproval,
 } from '@/channel/chat/approval'
 import { recordChatArchiveMessage, recordChatRoomMeta } from '@/channel/chat/archive'
-import { checkUserAccess, extractChatScopeAndId } from '@/channel/chat/config'
+import { evaluateChatAccess, extractChatScopeAndId } from '@/channel/chat/config'
 import { chatPlatformOf } from '@/channel/chat/registry'
 import {
   buildResultCardData,
@@ -159,6 +159,7 @@ export function createChatOutbound(
       const scope: ChatScope = targetType === 'bot' ? 'direct' : 'group'
       let rootId = scope === 'group' && refId ? parseRootId(ctx.driver, refId) : undefined
       let replyToMessageId: string | undefined
+      let platformThreadId: string | undefined
       if (thread && current.replyPurpose === 'result') {
         const latestTriggers = await db.trigger.listByThread(thread.id, 10)
         const latestHuman = latestTriggers.find(item => item.human === 1) ?? latestTriggers[0]
@@ -166,6 +167,7 @@ export function createChatOutbound(
           const meta = await courier.state<ChatTriggerMeta>(ctx.driver.id, 'trigger_meta', latestHuman.id)
           replyToMessageId = meta?.messageId ?? (latestHuman.ref && latestHuman.ref !== 'passive_batch' ? latestHuman.ref : undefined)
           rootId = meta?.rootId ?? rootId
+          platformThreadId = meta?.platformThreadId
         }
       }
       const resultCard = current.replyPurpose === 'result' && current.ticketId
@@ -186,6 +188,7 @@ export function createChatOutbound(
         rawMessage: current.message,
         ...(replyToMessageId ? { replyToMessageId } : {}),
         ...(rootId ? { rootId } : {}),
+        ...(platformThreadId ? { platformThreadId } : {}),
         ...(resultCard ? { resultCard } : {}),
         ...(visualPackage ? { visualPackage } : {}),
         target: { type: targetType, id: String(current.targetId) },
@@ -196,6 +199,14 @@ export function createChatOutbound(
       const sent = handle?.send
         ? await handle.send(request, signal)
         : await ctx.driver.send(request, credentials, signal)
+      if (sent.remoteId)
+        await ctx.ownMessageIds.add(sent.remoteId)
+      if (scope === 'group') {
+        for (const id of [sent.platformThreadId, sent.rootId, platformThreadId, rootId, sent.remoteId]) {
+          if (id)
+            await ctx.participatedThreadIds.add(id)
+        }
+      }
       if (sent.remoteId && current.replyPurpose === 'result')
         await db.inbox.setExternalMessageId(current.id, sent.remoteId)
       await courier.record(ctx.driver.id, receiptKey, `receipt:${current.id}`, { remoteId: sent.remoteId, url: sent.url, at: now() } satisfies ChatDeliveryReceipt)
@@ -330,12 +341,13 @@ export function createChatOutbound(
           && scope === 'direct'
           && approval.requesterId
           && config
-          && !checkUserAccess(
-            config,
-            approval.requesterId,
-            await chatAdministratorsFor(ctx.driver.id, approval.requesterId),
-            ctx.driver.id,
-          ).isAdmin,
+          && evaluateChatAccess(config, {
+            channelId: ctx.driver.id,
+            userId: approval.requesterId,
+            scope: 'direct',
+            chatId,
+            administrators: await chatAdministratorsFor(ctx.driver.id, approval.requesterId),
+          }).role !== 'admin',
         )
 
         const isResultCard = current.replyPurpose === 'result' && Boolean(current.ticketId)
@@ -420,6 +432,7 @@ export function createChatOutbound(
           rawMessage: isMemberDirectApproval ? text : current.message,
           ...(replyToMessageId ? { replyToMessageId } : {}),
           ...(rootId ? { rootId } : {}),
+          ...(meta?.platformThreadId ? { platformThreadId: meta.platformThreadId } : {}),
           ...(approval && !isMemberDirectApproval ? { approval } : {}),
           ...(resultCard ? { resultCard } : {}),
           ...(visualPackage && !isMemberDirectApproval ? { visualPackage } : {}),
@@ -441,7 +454,7 @@ export function createChatOutbound(
           await db.inbox.setExternalMessageId(current.id, sent.remoteId)
 
         if (scope === 'group') {
-          for (const id of [sent.platformThreadId, sent.rootId, rootId]) {
+          for (const id of [sent.platformThreadId, sent.rootId, meta?.platformThreadId, rootId]) {
             if (id)
               await ctx.participatedThreadIds.add(id)
           }
@@ -662,7 +675,13 @@ export function createChatOutbound(
     if (summary.scope === 'direct' && summary.chatId && summary.requesterId && (summary.adminNotices?.length || summary.decidedBy)) {
       const config = ctx.privateOnly ? undefined : await ctx.deps.loadConfig().catch(() => undefined)
       const requesterIsAdmin = config
-        ? checkUserAccess(config, summary.requesterId, await chatAdministratorsFor(ctx.driver.id, summary.requesterId), ctx.driver.id).isAdmin
+        ? evaluateChatAccess(config, {
+          channelId: ctx.driver.id,
+          userId: summary.requesterId,
+          scope: 'direct',
+          chatId: summary.chatId,
+          administrators: await chatAdministratorsFor(ctx.driver.id, summary.requesterId),
+        }).role === 'admin'
         : false
       if (!requesterIsAdmin) {
         const title = summary.title?.trim() || '待确认事项'

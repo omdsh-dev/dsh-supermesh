@@ -6,6 +6,7 @@ import * as inbox from '@/ai/_shared/tools/inbox'
 import * as memoryTools from '@/ai/_shared/tools/memory'
 import * as communicateTools from '@/ai/orchestrator/tools/communicate'
 import * as observerTools from '@/ai/orchestrator/tools/observer'
+import * as projectTools from '@/ai/orchestrator/tools/project'
 import * as ticketTools from '@/ai/orchestrator/tools/ticket'
 import { definePreset } from '@/ai/preset'
 import * as delegateTools from '@/ai/reception/tools/delegate'
@@ -29,6 +30,7 @@ export const reception = definePreset({
     communicateTools.ask_user,
     delegateTools.delegate_to_orchestrator,
 
+    projectTools.list_projects,
     ticketTools.list_ticket,
 
     observerTools.get_chat_observer,

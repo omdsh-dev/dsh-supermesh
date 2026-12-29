@@ -148,7 +148,8 @@ describe('多仓库管理、共享工单工作区与双模合入', () => {
     expect(existsSync(join(cloneResult.repository.directory, 'README.md'))).toBe(true)
 
     const removed = await repository.remove(localResult.repository.id)
-    expect(removed).toBe(true)
+    expect(removed.deleted).toBe(true)
+    expect(removed.directoryDeleted).toBe(false)
     expect(await repository.get(localResult.repository.id)).toBeUndefined()
     expect(existsSync(join(localDir, '.git'))).toBe(true)
     expect(await readFile(join(localDir, 'README.md'), 'utf8')).toBe('hello local\n')

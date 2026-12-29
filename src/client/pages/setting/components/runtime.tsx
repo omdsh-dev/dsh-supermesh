@@ -5,6 +5,7 @@ import type { RuntimeSettings } from '@/client/store/setting'
 import { Button, IconChevronDownOutlineRegular, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useId, useState } from 'react'
 import { StickySaveBar } from '@/client/components/sticky-save-bar'
+import { WorktreeHooksFields } from '@/client/components/worktree-hooks-editor'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { GROUPS, LIMITS, RECOMMENDED_RUNTIME_DEFAULTS, validSettings } from '@/client/store/setting'
 
@@ -160,6 +161,22 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
               maxEntries: value.memoryMaxEntries,
               maxEntryChars: value.memoryMaxEntryChars,
             },
+            worktreeHooks: {
+              start: value.worktreeStartCommand.trim()
+                ? {
+                    command: value.worktreeStartCommand.trim(),
+                    timeoutSeconds: value.worktreeStartTimeoutSeconds,
+                  }
+                : null,
+              end: value.worktreeEndCommand.trim()
+                ? {
+                    command: value.worktreeEndCommand.trim(),
+                    timeoutSeconds: value.worktreeEndTimeoutSeconds,
+                    onlyWhenChanged: value.worktreeEndOnlyWhenChanged,
+                    onFailure: value.worktreeEndOnFailure,
+                  }
+                : null,
+            },
           })
         }
       }}
@@ -229,6 +246,40 @@ export function Runtime({ value, baseline, pending, failed, onChange, onDiscard,
             </div>
             <Switch disabled={pending} checked={value.uiVideoDemo} label={t('settingUiVideoDemo')} onChange={uiVideoDemo => onChange({ uiVideoDemo })} />
           </div>
+        </div>
+
+        <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <div className="mb-3">
+            <h4 className="m-0 text-xs font-medium tracking-wide text-(--dsw-alias-label-tertiary)">{t('settingRuntimeSectionWorktreeHooks')}</h4>
+            <p className="m-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('settingWorktreeHooksDesc')}</p>
+          </div>
+          <WorktreeHooksFields
+            value={{
+              startCommand: value.worktreeStartCommand,
+              startTimeoutSeconds: Number.isFinite(value.worktreeStartTimeoutSeconds) ? String(value.worktreeStartTimeoutSeconds) : '',
+              endCommand: value.worktreeEndCommand,
+              endTimeoutSeconds: Number.isFinite(value.worktreeEndTimeoutSeconds) ? String(value.worktreeEndTimeoutSeconds) : '',
+              endOnlyWhenChanged: value.worktreeEndOnlyWhenChanged,
+              endOnFailure: value.worktreeEndOnFailure,
+            }}
+            disabled={pending}
+            onChange={(patch) => {
+              const next: Partial<RuntimeSettings> = {}
+              if (patch.startCommand !== undefined)
+                next.worktreeStartCommand = patch.startCommand
+              if (patch.startTimeoutSeconds !== undefined)
+                next.worktreeStartTimeoutSeconds = patch.startTimeoutSeconds.trim() === '' ? Number.NaN : Number(patch.startTimeoutSeconds)
+              if (patch.endCommand !== undefined)
+                next.worktreeEndCommand = patch.endCommand
+              if (patch.endTimeoutSeconds !== undefined)
+                next.worktreeEndTimeoutSeconds = patch.endTimeoutSeconds.trim() === '' ? Number.NaN : Number(patch.endTimeoutSeconds)
+              if (patch.endOnlyWhenChanged !== undefined)
+                next.worktreeEndOnlyWhenChanged = patch.endOnlyWhenChanged
+              if (patch.endOnFailure !== undefined)
+                next.worktreeEndOnFailure = patch.endOnFailure
+              onChange(next)
+            }}
+          />
         </div>
 
         <div className="border-t border-(--dsw-alias-border-l3) px-5 py-4">

@@ -11,6 +11,7 @@ import type {
   ChatChannelConfig,
   ChatChannelId,
   ChatConnectionStatus,
+  ChatGroupMode,
   ChatObserverBudgetSnapshot,
   ChatObserverCriteria,
   ChatObserverRunRecord,
@@ -132,6 +133,7 @@ export interface ChatInboundMessage {
   scope: ChatScope
   chatId: string
   chatTitle?: string
+  chatMode?: ChatGroupMode
   senderId: string
   senderName: string
   isBot?: boolean
@@ -193,6 +195,7 @@ export interface ChatOutboundRequest {
   question?: UserQuestion
   replyToMessageId?: string
   rootId?: string
+  platformThreadId?: string
   approval?: ChatApprovalSummary
   resultCard?: ChatResultCardData
   visualPackage?: DeliveryPackage | null
@@ -278,6 +281,7 @@ export interface ChatHistoryQuery {
   messageId?: string
   rootId?: string
   parentId?: string
+  platformThreadId?: string
   limit?: number
 }
 
@@ -312,6 +316,7 @@ export interface ChatBotProfile {
 export interface ChatGroupInfo {
   chatId: string
   name: string
+  chatMode?: ChatGroupMode
 }
 
 export interface ChatAuthFacet {

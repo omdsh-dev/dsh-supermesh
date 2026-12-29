@@ -6,7 +6,7 @@ import type { ChatChannelId } from '@/types/chat'
 import { extractChatScopeAndId } from '@/channel/chat/config'
 import {
   createFeishuCardEntity,
-  replyFeishuMessage,
+  replyFeishuMessageSafe,
   sendFeishuMessage,
   updateFeishuCardEntity,
   updateFeishuMessage,
@@ -152,12 +152,13 @@ async function sendInitialProgressMessage(
 
   const sendCardContent = async (content: unknown, inboxKey: string) => {
     if (replyToMessageId) {
-      return replyFeishuMessage(credentials, {
+      return replyFeishuMessageSafe(credentials, {
         messageId: replyToMessageId,
         msgType: 'interactive',
         content,
         replyInThread,
         inboxId: inboxKey,
+        ...(meta?.rootId ? { fallbackRootId: meta.rootId } : {}),
       })
     }
     return sendFeishuMessage(credentials, {

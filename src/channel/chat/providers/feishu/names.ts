@@ -1,4 +1,5 @@
 import type { ChatCredentials, ChatGroupInfo } from '@/channel/chat/types'
+import type { ChatGroupMode } from '@/types/chat'
 import { FeishuApiError, fetchFeishuChatInfo, fetchFeishuChatMembers, fetchFeishuChats, fetchFeishuUserName } from '@/channel/chat/providers/feishu/api'
 
 const NAME_TTL_MS = 24 * 60 * 60_000
@@ -10,6 +11,12 @@ const MAX_ENTRIES = 2000
 
 interface CachedName {
   name: string
+  expiresAt: number
+}
+
+interface CachedGroupEntry {
+  name: string
+  chatMode?: ChatGroupMode
   expiresAt: number
 }
 
@@ -163,9 +170,10 @@ export class FeishuNameCache {
 }
 
 export class FeishuGroupCache {
-  private readonly names = new Map<string, CachedName>()
+  private readonly names = new Map<string, CachedGroupEntry>()
+  private readonly modes = new Map<string, { chatMode: ChatGroupMode, expiresAt: number }>()
   private readonly negativeUntil = new Map<string, number>()
-  private readonly inFlightChats = new Map<string, Promise<string | undefined>>()
+  private readonly inFlightChats = new Map<string, Promise<ChatGroupInfo | undefined>>()
   private listCache: CachedGroupList | null = null
   private listNegativeUntil = 0
   private inFlightList: Promise<ChatGroupInfo[]> | null = null
@@ -184,9 +192,42 @@ export class FeishuGroupCache {
     return entry.name
   }
 
-  set(chatId: string, name: string, nowMs = Date.now()): void {
+  getMode(chatId: string, nowMs = Date.now()): ChatGroupMode | undefined {
+    const trimmed = chatId.trim()
+    if (!trimmed)
+      return undefined
+    const modeEntry = this.modes.get(trimmed)
+    if (modeEntry) {
+      if (modeEntry.expiresAt > nowMs)
+        return modeEntry.chatMode
+      this.modes.delete(trimmed)
+    }
+    const entry = this.names.get(trimmed)
+    if (entry && entry.expiresAt > nowMs)
+      return entry.chatMode
+    return undefined
+  }
+
+  setMode(chatId: string, chatMode: ChatGroupMode, nowMs = Date.now()): void {
+    const trimmedId = chatId.trim()
+    if (!trimmedId)
+      return
+    if (this.modes.size >= MAX_ENTRIES && !this.modes.has(trimmedId)) {
+      const oldest = this.modes.keys().next().value
+      if (oldest !== undefined)
+        this.modes.delete(oldest)
+    }
+    this.modes.set(trimmedId, { chatMode, expiresAt: nowMs + GROUP_NAME_TTL_MS })
+    const existing = this.names.get(trimmedId)
+    if (existing)
+      existing.chatMode = chatMode
+  }
+
+  set(chatId: string, name: string, nowMs = Date.now(), chatMode?: ChatGroupMode): void {
     const trimmedId = chatId.trim()
     const trimmedName = name.trim()
+    if (chatMode && trimmedId)
+      this.setMode(trimmedId, chatMode, nowMs)
     if (!trimmedId || !trimmedName || trimmedName === trimmedId)
       return
     this.negativeUntil.delete(trimmedId)
@@ -195,7 +236,12 @@ export class FeishuGroupCache {
       if (oldest !== undefined)
         this.names.delete(oldest)
     }
-    this.names.set(trimmedId, { name: trimmedName, expiresAt: nowMs + GROUP_NAME_TTL_MS })
+    const resolvedMode = chatMode ?? this.getMode(trimmedId, nowMs)
+    this.names.set(trimmedId, {
+      name: trimmedName,
+      ...(resolvedMode ? { chatMode: resolvedMode } : {}),
+      expiresAt: nowMs + GROUP_NAME_TTL_MS,
+    })
   }
 
   markNegative(chatId: string, ttlMs = NEGATIVE_TTL_MS, nowMs = Date.now()): void {
@@ -221,20 +267,21 @@ export class FeishuGroupCache {
     return true
   }
 
-  async resolveChatName(
+  async resolveChatInfo(
     credentials: ChatCredentials,
     chatId: string,
     signal?: AbortSignal,
     fetcher: (credentials: ChatCredentials, chatId: string, signal?: AbortSignal) => Promise<ChatGroupInfo | null> = fetchFeishuChatInfo,
-  ): Promise<string | undefined> {
+  ): Promise<ChatGroupInfo | undefined> {
     const trimmedId = chatId.trim()
     if (!trimmedId)
       return undefined
-    const cached = this.get(trimmedId)
-    if (cached)
-      return cached
+    const cachedName = this.get(trimmedId)
+    const cachedMode = this.getMode(trimmedId)
+    if (cachedName)
+      return { chatId: trimmedId, name: cachedName, ...(cachedMode ? { chatMode: cachedMode } : {}) }
     if (this.isNegativelyCached(trimmedId))
-      return undefined
+      return cachedMode ? { chatId: trimmedId, name: '', chatMode: cachedMode } : undefined
 
     let pending = this.inFlightChats.get(trimmedId)
     if (!pending) {
@@ -243,11 +290,17 @@ export class FeishuGroupCache {
           const info = await fetcher(credentials, trimmedId, signal)
           const nowMs = Date.now()
           if (info?.name?.trim()) {
-            this.set(trimmedId, info.name, nowMs)
-            return info.name.trim()
+            this.set(trimmedId, info.name, nowMs, info.chatMode)
+            return {
+              chatId: trimmedId,
+              name: info.name.trim(),
+              ...(info.chatMode ? { chatMode: info.chatMode } : {}),
+            }
           }
+          if (info?.chatMode)
+            this.setMode(trimmedId, info.chatMode, nowMs)
           this.markNegative(trimmedId, NEGATIVE_TTL_MS, nowMs)
-          return undefined
+          return info?.chatMode ? { chatId: trimmedId, name: '', chatMode: info.chatMode } : undefined
         }
         catch (error) {
           const isPermanent = error instanceof FeishuApiError
@@ -262,6 +315,16 @@ export class FeishuGroupCache {
     }
 
     return pending
+  }
+
+  async resolveChatName(
+    credentials: ChatCredentials,
+    chatId: string,
+    signal?: AbortSignal,
+    fetcher: (credentials: ChatCredentials, chatId: string, signal?: AbortSignal) => Promise<ChatGroupInfo | null> = fetchFeishuChatInfo,
+  ): Promise<string | undefined> {
+    const info = await this.resolveChatInfo(credentials, chatId, signal, fetcher)
+    return info?.name?.trim() || undefined
   }
 
   async listChats(
@@ -281,7 +344,7 @@ export class FeishuGroupCache {
           const items = await fetcher(credentials, signal)
           const syncedAt = Date.now()
           for (const item of items)
-            this.set(item.chatId, item.name, syncedAt)
+            this.set(item.chatId, item.name, syncedAt, item.chatMode)
           this.listCache = { items: [...items], expiresAt: syncedAt + GROUP_LIST_TTL_MS }
           this.listNegativeUntil = 0
           return items
@@ -345,6 +408,22 @@ function groupCacheFor(credentials: ChatCredentials): FeishuGroupCache {
     groupCachesByApp.set(key, cache)
   }
   return cache
+}
+
+export function resolveFeishuChatInfo(
+  credentials: ChatCredentials,
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<ChatGroupInfo | undefined> {
+  return groupCacheFor(credentials).resolveChatInfo(credentials, chatId, signal)
+}
+
+export function rememberFeishuChatMode(
+  credentials: ChatCredentials,
+  chatId: string,
+  chatMode: ChatGroupMode,
+): void {
+  groupCacheFor(credentials).setMode(chatId, chatMode)
 }
 
 export function resolveFeishuChatName(

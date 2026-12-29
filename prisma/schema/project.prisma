@@ -2,6 +2,9 @@ model Project {
   id                    String   @id
   name                  String
   enabled               Boolean  @default(true)
+  monitorEnabled        Boolean  @default(true)
+  monitorAccountId      String?
+  worktreeHooks         String?
   isDefault             Boolean  @default(false)
   isGroup               Boolean  @default(false)
   uiVideoDemo           Boolean?
@@ -10,13 +13,14 @@ model Project {
   createdAt             String
   updatedAt             String
 
-  defaultMainAgent MainAgent?   @relation(fields: [defaultMainAgentId], references: [id], onDelete: SetNull)
-  repositories     Repository[] @relation("CurrentProject")
-  memberships      ProjectRepository[]
-  standaloneRepo   Repository?  @relation("StandaloneProject")
-  threads          Thread[]
-  tickets          Ticket[]
-  inbox            Inbox[]
+  defaultMainAgent  MainAgent?          @relation(fields: [defaultMainAgentId], references: [id], onDelete: SetNull)
+  visibleMainAgents MainAgentProject[]
+  repositories      Repository[]        @relation("CurrentProject")
+  memberships       ProjectRepository[]
+  standaloneRepo    Repository?         @relation("StandaloneProject")
+  threads           Thread[]
+  tickets           Ticket[]
+  inbox             Inbox[]
 
   @@index([defaultMainAgentId])
   @@map("project")

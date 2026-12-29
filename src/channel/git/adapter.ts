@@ -25,8 +25,10 @@ import { POLL_INTERVAL_MIN } from '@/channel/_shared/poll'
 import { array, record, text, timestamp } from '@/channel/_shared/primitives'
 import { closeThread, recordThread } from '@/channel/_shared/thread'
 import { createGitBinding } from '@/channel/git/binding'
+import { runWithGitMonitorAccount } from '@/channel/git/github/runner'
 import { db } from '@/database'
 import { courier } from '@/service/courier'
+import { git } from '@/service/git'
 import { project as projects } from '@/service/project'
 
 const SERVER_POLL_TTL_MS = 5 * 60_000
@@ -205,18 +207,20 @@ export class GitChannel implements GitChannelInstance {
   }
 
   async scopesOf(project: ProjectRow): Promise<string[]> {
+    if (!project.monitorEnabled)
+      return []
     const site = await this.site()
     let repos: readonly RepositoryRow[]
     if (this.provider.requiresAvailableProject) {
       const current = 'available' in project && 'repositories' in project
         ? project as Awaited<ReturnType<typeof projects.list>>[number]
         : (await projects.list()).find(row => row.id === project.id)
-      if (!current || !current.available)
+      if (!current || !current.available || !current.monitorEnabled)
         return []
-      repos = current.repositories.filter(repo => repo.enabled && repo.available)
+      repos = current.repositories.filter(repo => repo.enabled && repo.monitorEnabled && repo.available)
     }
     else {
-      repos = await db.repository.listEnabledByProject(project.id)
+      repos = (await db.repository.listEnabledByProject(project.id)).filter(repo => repo.monitorEnabled)
     }
     const primary = await this.primaryIds(project.id)
     const scopes = new Set<string>()
@@ -415,11 +419,19 @@ export class GitChannel implements GitChannelInstance {
     return courier.harvest(this.ports.collector, signal)
   }
 
-  collect(projectId: string, branch?: string, signal?: AbortSignal): Promise<CollectOutcome> {
+  async collect(projectId: string, branch?: string, signal?: AbortSignal): Promise<CollectOutcome> {
+    if (this.id === 'github') {
+      const resolved = await git.resolveProjectMonitorAccount(projectId)
+      return runWithGitMonitorAccount(resolved.accountId, () => courier.collect(this.ports.collector, projectId, branch, signal))
+    }
     return courier.collect(this.ports.collector, projectId, branch, signal)
   }
 
-  collectProject(context: CollectContext, signal?: AbortSignal): Promise<void> {
+  async collectProject(context: CollectContext, signal?: AbortSignal): Promise<void> {
+    if (this.id === 'github') {
+      const resolved = await git.resolveProjectMonitorAccount(context.projectId)
+      return runWithGitMonitorAccount(resolved.accountId, () => this.provider.collectProject(this, context, this.ports, signal))
+    }
     return this.provider.collectProject(this, context, this.ports, signal)
   }
 

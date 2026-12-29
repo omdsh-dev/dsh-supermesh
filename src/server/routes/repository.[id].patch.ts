@@ -2,7 +2,7 @@ import type { RepositoryRow, UpdateRepositoryInput } from '@/service/repository.
 import { defineHandler, getRouterParam, HTTPError, readBody } from 'h3'
 import { repository } from '@/service/repository'
 
-const ALLOWED_KEYS = new Set(['name', 'enabled', 'projectId', 'addProjectId', 'removeProjectId', 'defaultBranch'])
+const ALLOWED_KEYS = new Set(['name', 'enabled', 'monitorEnabled', 'projectId', 'addProjectId', 'removeProjectId', 'defaultBranch'])
 
 export default defineHandler(async (event): Promise<RepositoryRow> => {
   const id = getRouterParam(event, 'id', { decode: true })
@@ -16,6 +16,7 @@ export default defineHandler(async (event): Promise<RepositoryRow> => {
     || Object.keys(body).some(key => !ALLOWED_KEYS.has(key))
     || (body.name !== undefined && typeof body.name !== 'string')
     || (body.enabled !== undefined && typeof body.enabled !== 'boolean')
+    || (body.monitorEnabled !== undefined && typeof body.monitorEnabled !== 'boolean')
     || (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || !body.projectId.trim()))
     || [body.addProjectId, body.removeProjectId].some(value => value !== undefined && (typeof value !== 'string' || !value.trim()))
     || [body.projectId, body.addProjectId, body.removeProjectId].filter(value => value !== undefined).length > 1

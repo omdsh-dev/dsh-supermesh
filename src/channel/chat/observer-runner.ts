@@ -27,6 +27,7 @@ import {
 import {
   clearPassiveBuffer,
   evaluateBufferReadiness,
+  extractChatIdFromBufferKey,
   formatPassiveBatchText,
   listBufferedChats,
   readPassiveBuffer,
@@ -120,7 +121,8 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       return null
 
     const lastMsg = state.messages.at(-1)!
-    const refId = formatGroupRef(ctx.driver, state.chatId, state.anchorRootId)
+    const anchorRootId = state.anchorRootId ?? state.topicKey
+    const refId = formatGroupRef(ctx.driver, state.chatId, anchorRootId)
     const canonicalThreadId = `${ctx.driver.id}:${refId}`
     const existingThread = await db.thread.findByRef(ctx.driver.id, refId)
     const createdAt = normalizeIsoTimestamp(lastMsg.createdAt)
@@ -163,9 +165,11 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
 
     const meta: ChatTriggerMeta = {
       messageId: lastMsg.messageId,
-      ...(state.anchorRootId ? { rootId: state.anchorRootId } : {}),
+      ...(anchorRootId ? { rootId: anchorRootId } : {}),
+      ...(state.platformThreadId ? { platformThreadId: state.platformThreadId } : {}),
       chatId: state.chatId,
       scope: 'group',
+      ...(state.topicKey ? { chatMode: 'topic' } : {}),
       senderId: lastMsg.senderId,
       batchMessageIds: state.messages.map(item => item.messageId),
       batchMessages: state.messages,
@@ -199,28 +203,30 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
         ...(item.attachments?.length ? { attachments: item.attachments } : {}),
       })),
     )
-    const latest = await readPassiveBuffer(ctx.driver.id, state.chatId)
+    const bufferKey = state.bufferKey ?? state.chatId
+    const latest = await readPassiveBuffer(ctx.driver.id, bufferKey)
     if (latest) {
       const remaining = removeSnapshotMessages(latest, consumedIds)
       if (remaining.messages.length === 0)
-        await clearPassiveBuffer(ctx.driver.id, state.chatId)
+        await clearPassiveBuffer(ctx.driver.id, bufferKey)
       else
-        await writePassiveBuffer(ctx.driver.id, state.chatId, remaining)
+        await writePassiveBuffer(ctx.driver.id, bufferKey, remaining)
     }
-    await advanceObserverWatermark(ctx.driver.id, state.chatId, state.messages)
+    await advanceObserverWatermark(ctx.driver.id, bufferKey, state.messages)
     return emitPassiveTrigger(state, policy)
   }
 
   function runSingleFlightObserver(
-    chatId: string,
+    bufferKey: string,
     initialNowMs: number,
     signal?: AbortSignal,
     options?: { manual?: boolean },
   ): Promise<SingleFlightStepResult> {
-    const existing = ctx.inFlightObserver.get(chatId)
+    const existing = ctx.inFlightObserver.get(bufferKey)
     if (existing)
       return existing
 
+    const chatId = extractChatIdFromBufferKey(bufferKey)
     const manual = Boolean(options?.manual)
     const maxSteps = manual ? 1 : MAX_CHAINED_OBSERVER_STEPS
 
@@ -233,7 +239,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
         if (signal?.aborted)
           break
 
-        const prepared = await ctx.serializeChatFlush(chatId, async () => {
+        const prepared = await ctx.serializeChatFlush(bufferKey, async () => {
           const config = await ctx.deps.loadConfig()
           if (!manual && !isGroupListened(config, chatId))
             return null
@@ -243,18 +249,18 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
           if (!manual && (!policy.passiveGroupEnabled || !policy.observer.enabled))
             return null
 
-          const rawBuffer = await readPassiveBuffer(ctx.driver.id, chatId)
+          const rawBuffer = await readPassiveBuffer(ctx.driver.id, bufferKey)
           if (!rawBuffer || rawBuffer.messages.length === 0)
             return null
 
-          const watermark = await readObserverWatermark(ctx.driver.id, chatId)
+          const watermark = await readObserverWatermark(ctx.driver.id, bufferKey)
           const filteredBuffer = trimBufferAfterWatermark(rawBuffer, watermark)
           if (filteredBuffer.messages.length !== rawBuffer.messages.length) {
             if (filteredBuffer.messages.length === 0) {
-              await clearPassiveBuffer(ctx.driver.id, chatId)
+              await clearPassiveBuffer(ctx.driver.id, bufferKey)
               return null
             }
-            await writePassiveBuffer(ctx.driver.id, chatId, filteredBuffer)
+            await writePassiveBuffer(ctx.driver.id, bufferKey, filteredBuffer)
           }
 
           const effectiveNowMs = Math.max(initialNowMs, filteredBuffer.lastAtMs)
@@ -332,7 +338,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
             watermark,
             effectiveNowMs,
             triggerReason,
-            epochAtStart: ctx.directTriggerEpoch.get(chatId) ?? 0,
+            epochAtStart: ctx.directTriggerEpoch.get(bufferKey) ?? 0,
           }
         })
 
@@ -352,7 +358,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
         const startedWallMs = Date.now()
         const startedAt = new Date(startedWallMs).toISOString()
 
-        ctx.inFlightObserverMeta.set(chatId, {
+        ctx.inFlightObserverMeta.set(bufferKey, {
           startedAt,
           messageCount: snapshot.messages.length,
           triggerReason,
@@ -375,7 +381,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
           )
         }
         catch (error) {
-          ctx.inFlightObserverMeta.delete(chatId)
+          ctx.inFlightObserverMeta.delete(bufferKey)
           const finishedWallMs = Date.now()
           const errorMessage = error instanceof Error ? error.message : String(error)
           await db.sourceState.set(
@@ -406,7 +412,7 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
           break
         }
         finally {
-          ctx.inFlightObserverMeta.delete(chatId)
+          ctx.inFlightObserverMeta.delete(bufferKey)
         }
 
         const finishedWallMs = Date.now()
@@ -433,24 +439,24 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
           reason: decision.reason,
         }
 
-        const settled = await ctx.serializeChatFlush(chatId, async () => {
-          const latestBuffer = await readPassiveBuffer(ctx.driver.id, chatId)
+        const settled = await ctx.serializeChatFlush(bufferKey, async () => {
+          const latestBuffer = await readPassiveBuffer(ctx.driver.id, bufferKey)
           let remainingReady = false
           if (latestBuffer) {
             const remaining = removeSnapshotMessages(latestBuffer, consumedIds)
             if (remaining.messages.length === 0) {
-              await clearPassiveBuffer(ctx.driver.id, chatId)
+              await clearPassiveBuffer(ctx.driver.id, bufferKey)
             }
             else {
-              await writePassiveBuffer(ctx.driver.id, chatId, remaining)
+              await writePassiveBuffer(ctx.driver.id, bufferKey, remaining)
               const nextNowMs = Math.max(effectiveNowMs, remaining.lastAtMs)
               remainingReady = evaluateBufferReadiness(remaining, policy, nextNowMs).ready
             }
           }
 
-          await advanceObserverWatermark(ctx.driver.id, chatId, snapshot.messages)
+          await advanceObserverWatermark(ctx.driver.id, bufferKey, snapshot.messages)
 
-          if ((ctx.directTriggerEpoch.get(chatId) ?? 0) !== epochAtStart) {
+          if ((ctx.directTriggerEpoch.get(bufferKey) ?? 0) !== epochAtStart) {
             await recordObserverSkip(chatId, 'superseded_by_direct_mention')
             const run: ChatObserverRunRecord = {
               ...baseRun,
@@ -548,24 +554,24 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
 
       return { triggered, lastSuppressionReason, ...(lastRun ? { lastRun } : {}) }
     })().finally(() => {
-      ctx.inFlightObserverMeta.delete(chatId)
-      if (ctx.inFlightObserver.get(chatId) === task)
-        ctx.inFlightObserver.delete(chatId)
+      ctx.inFlightObserverMeta.delete(bufferKey)
+      if (ctx.inFlightObserver.get(bufferKey) === task)
+        ctx.inFlightObserver.delete(bufferKey)
     })
 
-    ctx.inFlightObserver.set(chatId, task)
+    ctx.inFlightObserver.set(bufferKey, task)
     return task
   }
 
-  function scheduleKeywordFlush(chatId: string, delayMs: number): void {
-    ctx.clearKeywordTimer(chatId)
+  function scheduleKeywordFlush(bufferKey: string, delayMs: number): void {
+    ctx.clearKeywordTimer(bufferKey)
     const timer = setTimeout(() => {
-      ctx.keywordCoalesceTimers.delete(chatId)
-      if (!ctx.inFlightObserver.has(chatId))
-        void runSingleFlightObserver(chatId, Date.now()).catch(() => undefined)
+      ctx.keywordCoalesceTimers.delete(bufferKey)
+      if (!ctx.inFlightObserver.has(bufferKey))
+        void runSingleFlightObserver(bufferKey, Date.now()).catch(() => undefined)
     }, Math.max(0, delayMs))
     timer.unref?.()
-    ctx.keywordCoalesceTimers.set(chatId, timer)
+    ctx.keywordCoalesceTimers.set(bufferKey, timer)
   }
 
   async function tickPassiveFlush(nowMs = Date.now()): Promise<string[]> {
@@ -586,18 +592,19 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       if (!evaluateBufferReadiness(state, policy, nowMs).ready)
         continue
 
+      const bufferKey = state.bufferKey ?? state.chatId
       const useObserver = policy.observer.enabled && Boolean(ctx.deps.evaluateObserver)
       if (useObserver) {
-        if (ctx.inFlightObserver.has(state.chatId))
+        if (ctx.inFlightObserver.has(bufferKey))
           continue
-        const result = await runSingleFlightObserver(state.chatId, nowMs)
+        const result = await runSingleFlightObserver(bufferKey, nowMs)
         for (const item of result.triggered)
           triggered.push(item.triggerId)
         continue
       }
 
-      const outcome = await ctx.serializeChatFlush(state.chatId, async () => {
-        const freshState = await readPassiveBuffer(ctx.driver.id, state.chatId)
+      const outcome = await ctx.serializeChatFlush(bufferKey, async () => {
+        const freshState = await readPassiveBuffer(ctx.driver.id, bufferKey)
         if (!freshState || !evaluateBufferReadiness(freshState, policy, nowMs).ready)
           return null
         const snapshot: PassiveGroupBufferState = { ...freshState, messages: [...freshState.messages] }
@@ -628,10 +635,20 @@ export function createChatObserverRunner(ctx: ChatRuntimeContext) {
       throw new TypeError('invalid_chat_id')
     if (!ctx.deps.evaluateObserver)
       return { status: 'error', reason: 'observer_unavailable' }
-    const currentBuffer = await readPassiveBuffer(ctx.driver.id, trimmed)
+    let targetKey = trimmed
+    let currentBuffer = await readPassiveBuffer(ctx.driver.id, trimmed)
+    if (!currentBuffer || currentBuffer.messages.length === 0) {
+      const topicBuffers = (await listBufferedChats(ctx.driver.id))
+        .filter(buf => buf.chatId === trimmed && buf.messages.length > 0)
+        .sort((a, b) => b.lastAtMs - a.lastAtMs)
+      if (topicBuffers.length > 0) {
+        currentBuffer = topicBuffers[0]
+        targetKey = currentBuffer!.bufferKey ?? trimmed
+      }
+    }
     if (!currentBuffer || currentBuffer.messages.length === 0)
       return { status: 'empty_buffer', reason: 'no_buffered_messages' }
-    const result = await runSingleFlightObserver(trimmed, Date.now(), signal, { manual: true })
+    const result = await runSingleFlightObserver(targetKey, Date.now(), signal, { manual: true })
     const latestTrigger = result.triggered.at(-1)
     if (latestTrigger) {
       return {

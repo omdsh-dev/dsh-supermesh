@@ -9,7 +9,7 @@ import { StickySaveBar } from '@/client/components/sticky-save-bar'
 import { useTranslation } from '@/client/hooks/use-translation'
 import { isValidAdministrator } from '@/client/pages/setting/components/administrators-input'
 import { AdministratorsSetting } from '@/client/pages/setting/components/administrators-setting'
-import { administratorSignature, INFERRED_MODES, isValidPublicBaseUrl } from '@/client/store/setting'
+import { administratorSignature, INFERRED_MODES, isValidPublicBaseUrl, isValidReposBaseDir } from '@/client/store/setting'
 
 const INFERRED_COPY = {
   off: { label: 'settingInferredOff', description: 'settingInferredOffDesc' },
@@ -17,9 +17,10 @@ const INFERRED_COPY = {
   auto: { label: 'settingInferredAuto', description: 'settingInferredAutoDesc' },
 } as const
 
-export function General({ value, baseline, pending, failed, onChange, onDiscard, onSave }: {
+export function General({ value, baseline, defaultReposBaseDir, pending, failed, onChange, onDiscard, onSave }: {
   value: RuntimeSettings
   baseline: RuntimeSettings
+  defaultReposBaseDir?: string
   pending: boolean
   failed: boolean
   onChange: (patch: Partial<RuntimeSettings>) => void
@@ -32,10 +33,12 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
   const names = value.administrators.map(name => name.trim()).filter(Boolean)
   const adminsValid = names.length <= 100 && names.every(isValidAdministrator)
   const publicUrlValid = isValidPublicBaseUrl(value.publicBaseUrl)
-  const valid = adminsValid && publicUrlValid
+  const reposBaseDirValid = isValidReposBaseDir(value.reposBaseDir)
+  const valid = adminsValid && publicUrlValid && reposBaseDirValid
   const dirty = administratorSignature(value.administrators) !== administratorSignature(baseline.administrators)
     || value.inferred !== baseline.inferred
     || value.publicBaseUrl.trim() !== baseline.publicBaseUrl.trim()
+    || value.reposBaseDir.trim() !== baseline.reposBaseDir.trim()
     || value.autoArchiveWorkers !== baseline.autoArchiveWorkers
 
   const inferredItems: MenuEntry[] = INFERRED_MODES.map(mode => ({
@@ -56,10 +59,12 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
         event.preventDefault()
         if (dirty && valid && !pending) {
           const trimmedBase = value.publicBaseUrl.trim()
+          const trimmedReposBaseDir = value.reposBaseDir.trim()
           void onSave({
             administrators: names,
             inferred: value.inferred,
             publicBaseUrl: trimmedBase || null,
+            reposBaseDir: trimmedReposBaseDir || null,
             autoArchiveWorkers: value.autoArchiveWorkers,
           })
         }
@@ -108,6 +113,32 @@ export function General({ value, baseline, pending, failed, onChange, onDiscard,
           {!publicUrlValid && (
             <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
               {t('settingPublicBaseUrlInvalid')}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 border-t border-(--dsw-alias-border-l3) px-5 py-4">
+          <div className="min-w-0">
+            <label htmlFor={`${id}-repos-base-dir`} className="block text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">
+              {t('settingReposBaseDir')}
+            </label>
+            <p id={`${id}-repos-base-dir-help`} className="m-0 mt-0.5 text-xs leading-5 text-(--dsw-alias-label-secondary)">
+              {t('settingReposBaseDirHelp', { defaultDir: defaultReposBaseDir || '~/.dsh/.supermesh/repos' })}
+            </p>
+          </div>
+          <Input
+            id={`${id}-repos-base-dir`}
+            type="text"
+            value={value.reposBaseDir}
+            disabled={pending}
+            placeholder={defaultReposBaseDir || t('settingReposBaseDirPlaceholder')}
+            aria-invalid={!reposBaseDirValid}
+            aria-describedby={`${id}-repos-base-dir-help`}
+            onChange={event => onChange({ reposBaseDir: event.currentTarget.value })}
+            className="max-w-lg font-mono !text-xs"
+          />
+          {!reposBaseDirValid && (
+            <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
+              {t('settingReposBaseDirInvalid')}
             </p>
           )}
         </div>

@@ -105,7 +105,7 @@ function slugifyId(name: string): string {
   return ascii ? `${ascii}-${suffix}` : `agent-${suffix}`
 }
 
-function toView(row: Selectable<DB['main_agent']>, channelIds: string[]): MainAgentView {
+function toView(row: Selectable<DB['main_agent']>, channelIds: string[], visibleProjectIds: string[]): MainAgentView {
   return {
     id: row.id,
     name: row.name,
@@ -117,6 +117,7 @@ function toView(row: Selectable<DB['main_agent']>, channelIds: string[]): MainAg
     receptionSessionId: row.receptionSessionId,
     modelOverrides: parseModelOverrides(row.modelOverrides),
     channelIds,
+    visibleProjectIds,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -158,7 +159,11 @@ export const mainAgent = defineService({
 
   async list(): Promise<MainAgentView[]> {
     await mainAgent.ensureDefault()
-    const [rows, channels] = await Promise.all([db.mainAgent.listAll(), db.channel.listAll()])
+    const [rows, channels, projectBindings] = await Promise.all([
+      db.mainAgent.listAll(),
+      db.channel.listAll(),
+      db.mainAgent.listAllVisibleProjectBindings(),
+    ])
     const channelsByAgent = new Map<string, string[]>()
     for (const ch of channels) {
       if (!ch.mainAgentId)
@@ -167,7 +172,13 @@ export const mainAgent = defineService({
       list.push(ch.id)
       channelsByAgent.set(ch.mainAgentId, list)
     }
-    return rows.map(row => toView(row, channelsByAgent.get(row.id) ?? []))
+    const projectsByAgent = new Map<string, string[]>()
+    for (const binding of projectBindings) {
+      const list = projectsByAgent.get(binding.mainAgentId) ?? []
+      list.push(binding.projectId)
+      projectsByAgent.set(binding.mainAgentId, list)
+    }
+    return rows.map(row => toView(row, channelsByAgent.get(row.id) ?? [], projectsByAgent.get(row.id) ?? []))
   },
 
   async find(id?: string | null): Promise<MainAgentView | null> {
@@ -177,8 +188,11 @@ export const mainAgent = defineService({
     const row = await db.mainAgent.findById(targetId)
     if (!row)
       return null
-    const channels = await db.channel.listByMainAgent(row.id)
-    return toView(row, channels.map(item => item.id))
+    const [channels, visibleProjectIds] = await Promise.all([
+      db.channel.listByMainAgent(row.id),
+      db.mainAgent.listVisibleProjectIds(row.id),
+    ])
+    return toView(row, channels.map(item => item.id), visibleProjectIds)
   },
 
   async create(input: CreateMainAgentInput): Promise<MainAgentView> {
@@ -202,7 +216,10 @@ export const mainAgent = defineService({
       enabled: input.enabled === false ? 0 : 1,
       modelOverrides,
     })
-    return toView(created, [])
+    let visibleProjectIds: string[] = []
+    if (input.visibleProjectIds?.length)
+      visibleProjectIds = await mainAgent.setVisibleProjects(created.id, input.visibleProjectIds)
+    return toView(created, [], visibleProjectIds)
   },
 
   async update(id: string, input: UpdateMainAgentInput): Promise<MainAgentView> {
@@ -232,8 +249,52 @@ export const mainAgent = defineService({
       patch.modelOverrides = serializeModelOverrides(merged)
     }
     const updated = await db.mainAgent.save(id, patch)
-    const channels = await db.channel.listByMainAgent(id)
-    return toView(updated ?? existing, channels.map(item => item.id))
+    if (input.visibleProjectIds !== undefined)
+      await mainAgent.setVisibleProjects(id, input.visibleProjectIds)
+    const [channels, visibleProjectIds] = await Promise.all([
+      db.channel.listByMainAgent(id),
+      db.mainAgent.listVisibleProjectIds(id),
+    ])
+    return toView(updated ?? existing, channels.map(item => item.id), visibleProjectIds)
+  },
+
+  async listVisibleProjectIds(mainAgentId?: string | null): Promise<string[]> {
+    const targetId = (mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+    if (targetId === DEFAULT_MAIN_AGENT_ID)
+      await mainAgent.ensureDefault()
+    return db.mainAgent.listVisibleProjectIds(targetId)
+  },
+
+  async isProjectVisible(mainAgentId: string | null | undefined, projectId: string): Promise<boolean> {
+    const targetId = (mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+    if (targetId === DEFAULT_MAIN_AGENT_ID)
+      await mainAgent.ensureDefault()
+    return db.mainAgent.isProjectVisible(targetId, projectId)
+  },
+
+  async grantProject(mainAgentId: string | null | undefined, projectId: string): Promise<void> {
+    const targetId = (mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID
+    if (targetId === DEFAULT_MAIN_AGENT_ID)
+      await mainAgent.ensureDefault()
+    const [agent, proj] = await Promise.all([db.mainAgent.findById(targetId), db.project.findById(projectId)])
+    if (!agent || !proj || proj.isDefault)
+      return
+    await db.mainAgent.grantProject(agent.id, proj.id)
+  },
+
+  async setVisibleProjects(mainAgentId: string, projectIds: readonly string[]): Promise<string[]> {
+    if (mainAgentId === DEFAULT_MAIN_AGENT_ID)
+      await mainAgent.ensureDefault()
+    const existing = await db.mainAgent.findById(mainAgentId)
+    if (!existing)
+      throw new Error('main_agent_not_found')
+    const validIds: string[] = []
+    for (const rawId of new Set(projectIds.map(item => item.trim()).filter(Boolean))) {
+      const proj = await db.project.findById(rawId)
+      if (proj && !proj.isDefault)
+        validIds.push(proj.id)
+    }
+    return db.mainAgent.setVisibleProjects(mainAgentId, validIds)
   },
 
   async remove(id: string): Promise<boolean> {

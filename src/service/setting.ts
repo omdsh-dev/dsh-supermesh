@@ -1,8 +1,17 @@
 import type { MemoryLimits } from '@/service/memory.types'
 import type { RoleModel, RoleModels } from '@/service/role-model.types'
 import type { Settings, SettingsPatch } from '@/service/setting.types'
+import { resolve } from 'node:path'
+import { isForbiddenReposBaseDir } from '@/config/paths'
 import { DEFAULT_MEMORY_LIMITS, MEMORY_LIMIT_BOUNDS } from '@/service/memory.types'
 import { storage } from '@/storage'
+import {
+  DEFAULT_WORKTREE_HOOKS,
+  isValidWorktreeHooksPatch,
+  normalizeWorktreeEndHookRule,
+  normalizeWorktreeHookRule,
+  normalizeWorktreeHooksConfig,
+} from '@/types/worktree-hooks'
 import { defineService } from '@/utils/service'
 
 export const DEFAULT_OFF_EFFORT_MODEL: RoleModel = {
@@ -23,6 +32,7 @@ const defaults: Settings = {
   memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
   workerPreset: null,
   publicBaseUrl: null,
+  reposBaseDir: null,
   administrators: [],
   inferred: 'observe',
   maxWorkers: 10,
@@ -36,6 +46,7 @@ const defaults: Settings = {
   deliveryMaxAttempts: 3,
   deliveryRetryCeilingSeconds: 60,
   collectIntervalSeconds: 120,
+  worktreeHooks: { ...DEFAULT_WORKTREE_HOOKS },
   updatedAt: '',
 }
 const limits = {
@@ -71,6 +82,7 @@ export const setting = defineService({
         defaultModel: null,
         models: cloneDefaultModels(),
         memoryLimits: { ...DEFAULT_MEMORY_LIMITS },
+        worktreeHooks: { ...DEFAULT_WORKTREE_HOOKS },
       }
     }
     if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -86,9 +98,11 @@ export const setting = defineService({
       defaultModel: normalizeDefaultModel(patch.defaultModel),
       workerPreset: normalizeWorkerPreset(patch.workerPreset),
       publicBaseUrl,
+      reposBaseDir: normalizeReposBaseDir(patch.reposBaseDir),
       administrators: normalizeAdministrators((patch.administrators ?? []) as string[]),
       models: normalizeModels(patch.models),
       memoryLimits: normalizeMemoryLimits(patch.memoryLimits, DEFAULT_MEMORY_LIMITS),
+      worktreeHooks: normalizeWorktreeHooksConfig(patch.worktreeHooks),
       ...(updatedAt === undefined ? {} : { updatedAt }),
     } as Settings
   },
@@ -101,15 +115,19 @@ export const setting = defineService({
       defaultModel: rawDefaultModel,
       workerPreset: rawWorkerPreset,
       publicBaseUrl: rawPublicBaseUrl,
+      reposBaseDir: rawReposBaseDir,
       administrators: rawAdmins,
+      worktreeHooks: rawWorktreeHooks,
       ...rest
     } = patch
     const snapshotDefaultModel = rawDefaultModel === undefined ? undefined : normalizeDefaultModel(rawDefaultModel)
     const snapshotWorkerPreset = rawWorkerPreset === undefined ? undefined : normalizeWorkerPreset(rawWorkerPreset)
     const snapshotPublicBaseUrl = rawPublicBaseUrl === undefined ? undefined : normalizePublicBaseUrl(rawPublicBaseUrl)
+    const snapshotReposBaseDir = rawReposBaseDir === undefined ? undefined : normalizeReposBaseDir(rawReposBaseDir)
     const snapshotAdmins = rawAdmins === undefined ? undefined : normalizeAdministrators(rawAdmins)
     const snapshotModels = rawModels === undefined ? undefined : { ...rawModels }
     const snapshotMemoryLimits = rawMemoryLimits === undefined ? undefined : { ...rawMemoryLimits }
+    const snapshotWorktreeHooks = rawWorktreeHooks === undefined ? undefined : { ...rawWorktreeHooks }
     const operation = writing.then(async (): Promise<Settings> => {
       const current = await setting.load()
       const next: Settings = {
@@ -118,9 +136,20 @@ export const setting = defineService({
         defaultModel: snapshotDefaultModel === undefined ? current.defaultModel : snapshotDefaultModel,
         workerPreset: snapshotWorkerPreset === undefined ? current.workerPreset : snapshotWorkerPreset,
         publicBaseUrl: snapshotPublicBaseUrl === undefined ? current.publicBaseUrl : snapshotPublicBaseUrl,
+        reposBaseDir: snapshotReposBaseDir === undefined ? current.reposBaseDir : snapshotReposBaseDir,
         administrators: snapshotAdmins === undefined ? current.administrators : snapshotAdmins,
         models: snapshotModels === undefined ? current.models : normalizeModels(snapshotModels, current.models),
         memoryLimits: snapshotMemoryLimits === undefined ? current.memoryLimits : normalizeMemoryLimits(snapshotMemoryLimits, current.memoryLimits),
+        worktreeHooks: snapshotWorktreeHooks === undefined
+          ? current.worktreeHooks
+          : {
+              start: Object.hasOwn(snapshotWorktreeHooks, 'start')
+                ? normalizeWorktreeHookRule(snapshotWorktreeHooks.start)
+                : current.worktreeHooks.start,
+              end: Object.hasOwn(snapshotWorktreeHooks, 'end')
+                ? normalizeWorktreeEndHookRule(snapshotWorktreeHooks.end)
+                : current.worktreeHooks.end,
+            },
         updatedAt: new Date().toISOString(),
       }
       await storage.setItem('setting.json', next)
@@ -155,6 +184,10 @@ function valid(value: unknown, allowEmpty = false): value is SettingsPatch {
       return entry === null || (typeof entry === 'string' && entry.trim().length > 0)
     if (key === 'publicBaseUrl')
       return validPublicBaseUrl(entry)
+    if (key === 'reposBaseDir')
+      return validReposBaseDir(entry)
+    if (key === 'worktreeHooks')
+      return isValidWorktreeHooksPatch(entry)
     if (!Object.hasOwn(limits, key))
       return false
     const [min, max] = limits[key as keyof typeof limits]
@@ -303,6 +336,26 @@ function normalizePublicBaseUrl(value: unknown): string | null {
     return null
   const trimmed = value.trim().replace(/\/+$/, '')
   return trimmed.length > 0 ? trimmed : null
+}
+
+function validReposBaseDir(value: unknown): value is string | null {
+  if (value === null)
+    return true
+  if (typeof value !== 'string')
+    return false
+  const trimmed = value.trim()
+  if (!trimmed)
+    return true
+  return !isForbiddenReposBaseDir(trimmed)
+}
+
+function normalizeReposBaseDir(value: unknown): string | null {
+  if (typeof value !== 'string')
+    return null
+  const trimmed = value.trim()
+  if (!trimmed || isForbiddenReposBaseDir(trimmed))
+    return null
+  return resolve(trimmed)
 }
 
 function normalizeWorkerPreset(value: unknown): string | null {

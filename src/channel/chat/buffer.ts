@@ -6,9 +6,30 @@ import { db } from '@/database'
 import { formatActorDisplay, middleEllipsis, sanitizeChatText, sanitizeChatTitle } from '@/utils/display'
 
 const BUFFER_KEY_PREFIX = 'passive_buffer:'
+const TOPIC_BUFFER_SEPARATOR = '::topic:'
 const DEFAULT_MAX_BUFFER_SIZE = 200
 const DEFAULT_KEYWORD_COALESCE_SECONDS = 3
 const KEYWORD_MAX_WAIT_MS = 8_000
+
+export function passiveBufferKeyForMessage(message: {
+  chatId: string
+  chatMode?: 'group' | 'topic'
+  platformThreadId?: string
+  rootId?: string
+  messageId: string
+}): { bufferKey: string, topicKey?: string } {
+  if (message.chatMode === 'topic' || message.platformThreadId) {
+    const topicKey = (message.rootId || message.messageId).trim()
+    if (topicKey)
+      return { bufferKey: `${message.chatId}${TOPIC_BUFFER_SEPARATOR}${topicKey}`, topicKey }
+  }
+  return { bufferKey: message.chatId }
+}
+
+export function extractChatIdFromBufferKey(bufferKey: string): string {
+  const sepIndex = bufferKey.indexOf(TOPIC_BUFFER_SEPARATOR)
+  return sepIndex >= 0 ? bufferKey.slice(0, sepIndex) : bufferKey
+}
 
 export interface BufferedChatMessage {
   messageId: string
@@ -18,12 +39,16 @@ export interface BufferedChatMessage {
   createdAt: string
   rootId?: string
   replyToMessageId?: string
+  platformThreadId?: string
   imagePaths?: string[]
   attachments?: ChatAttachmentRecord[]
 }
 
 export interface PassiveGroupBufferState {
   chatId: string
+  bufferKey?: string
+  topicKey?: string
+  platformThreadId?: string
   chatTitle?: string
   firstAtMs: number
   lastAtMs: number
@@ -75,13 +100,18 @@ export function appendBufferedMessage(
   const msgMs = parseAtMs(message.createdAt)
 
   if (!state || state.messages.length === 0) {
+    const anchorRootId = message.rootId ?? state?.topicKey
+    const platformThreadId = message.platformThreadId ?? state?.platformThreadId
     return {
       chatId: state?.chatId ?? '',
+      ...(state?.bufferKey ? { bufferKey: state.bufferKey } : {}),
+      ...(state?.topicKey ? { topicKey: state.topicKey } : {}),
+      ...(platformThreadId ? { platformThreadId } : {}),
       ...(options?.chatTitle || state?.chatTitle ? { chatTitle: options?.chatTitle ?? state?.chatTitle } : {}),
       firstAtMs: msgMs,
       lastAtMs: msgMs,
       anchorMessageId: message.messageId,
-      ...(message.rootId ? { anchorRootId: message.rootId } : {}),
+      ...(anchorRootId ? { anchorRootId } : {}),
       messages: [message],
     }
   }
@@ -95,13 +125,17 @@ export function appendBufferedMessage(
 
   const nextMessages = [...state.messages, message]
   const trimmed = nextMessages.length > maxSize ? nextMessages.slice(nextMessages.length - maxSize) : nextMessages
+  const platformThreadId = message.platformThreadId ?? state.platformThreadId
   return {
     chatId: state.chatId,
+    ...(state.bufferKey ? { bufferKey: state.bufferKey } : {}),
+    ...(state.topicKey ? { topicKey: state.topicKey } : {}),
+    ...(platformThreadId ? { platformThreadId } : {}),
     ...(options?.chatTitle || state.chatTitle ? { chatTitle: options?.chatTitle ?? state.chatTitle } : {}),
     firstAtMs: state.firstAtMs,
     lastAtMs: Math.max(state.lastAtMs, msgMs),
     anchorMessageId: message.messageId,
-    anchorRootId: message.rootId ?? state.anchorRootId,
+    anchorRootId: message.rootId ?? state.anchorRootId ?? state.topicKey,
     ...(state.keywordMatchedAtMs !== undefined ? { keywordMatchedAtMs: state.keywordMatchedAtMs } : {}),
     ...(state.matchedKeywords?.length ? { matchedKeywords: [...state.matchedKeywords] } : {}),
     messages: trimmed,
@@ -180,6 +214,9 @@ export function removeSnapshotMessages(
   if (remaining.length === 0) {
     return {
       chatId: state.chatId,
+      ...(state.bufferKey ? { bufferKey: state.bufferKey } : {}),
+      ...(state.topicKey ? { topicKey: state.topicKey } : {}),
+      ...(state.platformThreadId ? { platformThreadId: state.platformThreadId } : {}),
       ...(state.chatTitle ? { chatTitle: state.chatTitle } : {}),
       firstAtMs: 0,
       lastAtMs: 0,
@@ -190,7 +227,8 @@ export function removeSnapshotMessages(
 
   let firstAtMs = Number.POSITIVE_INFINITY
   let lastAtMs = Number.NEGATIVE_INFINITY
-  let anchorRootId: string | undefined
+  let anchorRootId: string | undefined = state.topicKey
+  let platformThreadId: string | undefined = state.platformThreadId
   for (const item of remaining) {
     const ms = parseAtMs(item.createdAt)
     if (ms < firstAtMs)
@@ -199,10 +237,15 @@ export function removeSnapshotMessages(
       lastAtMs = ms
     if (item.rootId)
       anchorRootId = item.rootId
+    if (item.platformThreadId)
+      platformThreadId = item.platformThreadId
   }
   const lastMsg = remaining.at(-1)!
   return {
     chatId: state.chatId,
+    ...(state.bufferKey ? { bufferKey: state.bufferKey } : {}),
+    ...(state.topicKey ? { topicKey: state.topicKey } : {}),
+    ...(platformThreadId ? { platformThreadId } : {}),
     ...(state.chatTitle ? { chatTitle: state.chatTitle } : {}),
     firstAtMs,
     lastAtMs,
@@ -240,7 +283,7 @@ export function formatPassiveBatchText(state: PassiveGroupBufferState): string {
   return [header, ...lines].join('\n')
 }
 
-function parseStoredBuffer(raw: string, fallbackChatId: string): PassiveGroupBufferState | undefined {
+function parseStoredBuffer(raw: string, fallbackKey: string): PassiveGroupBufferState | undefined {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
@@ -248,13 +291,21 @@ function parseStoredBuffer(raw: string, fallbackChatId: string): PassiveGroupBuf
     const obj = parsed as Record<string, unknown>
     if (!Array.isArray(obj.messages) || typeof obj.firstAtMs !== 'number' || typeof obj.anchorMessageId !== 'string')
       return undefined
+    const bufferKey = typeof obj.bufferKey === 'string' && obj.bufferKey ? obj.bufferKey : fallbackKey
+    const chatId = typeof obj.chatId === 'string' && obj.chatId ? obj.chatId : extractChatIdFromBufferKey(bufferKey)
+    const sepIdx = bufferKey.indexOf(TOPIC_BUFFER_SEPARATOR)
+    const derivedTopicKey = sepIdx >= 0 ? bufferKey.slice(sepIdx + TOPIC_BUFFER_SEPARATOR.length) : undefined
+    const topicKey = typeof obj.topicKey === 'string' && obj.topicKey ? obj.topicKey : derivedTopicKey
     return {
-      chatId: typeof obj.chatId === 'string' && obj.chatId ? obj.chatId : fallbackChatId,
+      chatId,
+      ...(bufferKey !== chatId ? { bufferKey } : {}),
+      ...(topicKey ? { topicKey } : {}),
+      ...(typeof obj.platformThreadId === 'string' && obj.platformThreadId ? { platformThreadId: obj.platformThreadId } : {}),
       ...(typeof obj.chatTitle === 'string' && obj.chatTitle ? { chatTitle: obj.chatTitle } : {}),
       firstAtMs: obj.firstAtMs,
       lastAtMs: typeof obj.lastAtMs === 'number' ? obj.lastAtMs : obj.firstAtMs,
       anchorMessageId: obj.anchorMessageId,
-      ...(typeof obj.anchorRootId === 'string' && obj.anchorRootId ? { anchorRootId: obj.anchorRootId } : {}),
+      ...(typeof obj.anchorRootId === 'string' && obj.anchorRootId ? { anchorRootId: obj.anchorRootId } : (topicKey ? { anchorRootId: topicKey } : {})),
       ...(typeof obj.keywordMatchedAtMs === 'number' && Number.isFinite(obj.keywordMatchedAtMs) ? { keywordMatchedAtMs: obj.keywordMatchedAtMs } : {}),
       ...(Array.isArray(obj.matchedKeywords) && obj.matchedKeywords.length > 0
         ? { matchedKeywords: obj.matchedKeywords.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) }
@@ -269,25 +320,30 @@ function parseStoredBuffer(raw: string, fallbackChatId: string): PassiveGroupBuf
 
 export async function readPassiveBuffer(
   channelId: ChatChannelId,
-  chatId: string,
+  bufferKey: string,
 ): Promise<PassiveGroupBufferState | undefined> {
-  const row = await db.sourceState.find(channelId, `${BUFFER_KEY_PREFIX}${chatId}`)
+  const row = await db.sourceState.find(channelId, `${BUFFER_KEY_PREFIX}${bufferKey}`)
   if (!row)
     return undefined
-  return parseStoredBuffer(row.value, chatId)
+  return parseStoredBuffer(row.value, bufferKey)
 }
 
 export async function writePassiveBuffer(
   channelId: ChatChannelId,
-  chatId: string,
+  bufferKey: string,
   state: PassiveGroupBufferState,
 ): Promise<void> {
-  const normalized: PassiveGroupBufferState = { ...state, chatId }
-  await db.sourceState.set(channelId, `${BUFFER_KEY_PREFIX}${chatId}`, JSON.stringify(normalized), now())
+  const chatId = state.chatId || extractChatIdFromBufferKey(bufferKey)
+  const normalized: PassiveGroupBufferState = {
+    ...state,
+    chatId,
+    ...(bufferKey !== chatId ? { bufferKey } : {}),
+  }
+  await db.sourceState.set(channelId, `${BUFFER_KEY_PREFIX}${bufferKey}`, JSON.stringify(normalized), now())
 }
 
-export async function clearPassiveBuffer(channelId: ChatChannelId, chatId: string): Promise<void> {
-  await db.sourceState.remove(channelId, `${BUFFER_KEY_PREFIX}${chatId}`)
+export async function clearPassiveBuffer(channelId: ChatChannelId, bufferKey: string): Promise<void> {
+  await db.sourceState.remove(channelId, `${BUFFER_KEY_PREFIX}${bufferKey}`)
 }
 
 export async function listBufferedChats(channelId: ChatChannelId): Promise<PassiveGroupBufferState[]> {
@@ -296,8 +352,8 @@ export async function listBufferedChats(channelId: ChatChannelId): Promise<Passi
   for (const row of rows) {
     if (!row.name.startsWith(BUFFER_KEY_PREFIX))
       continue
-    const chatId = row.name.slice(BUFFER_KEY_PREFIX.length)
-    const parsed = parseStoredBuffer(row.value, chatId)
+    const bufferKey = row.name.slice(BUFFER_KEY_PREFIX.length)
+    const parsed = parseStoredBuffer(row.value, bufferKey)
     if (parsed && parsed.messages.length > 0)
       result.push(parsed)
   }

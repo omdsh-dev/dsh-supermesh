@@ -15,6 +15,7 @@ import type {
 } from '@/channel/chat/types'
 import type {
   ChatActorRole,
+  ChatGroupMode,
   ChatObserverRunRecord,
   ChatObserverUrgency,
   ChatScope,
@@ -53,8 +54,10 @@ export interface ChatTriggerMeta {
   rootId?: string
   parentId?: string
   replyToMessageId?: string
+  platformThreadId?: string
   chatId: string
   scope: ChatScope
+  chatMode?: ChatGroupMode
   senderId?: string
   senderRole?: ChatActorRole
   batchMessageIds?: string[]

@@ -1,16 +1,20 @@
 import { homedir } from 'node:os'
-import { join, parse, resolve, sep } from 'node:path'
+import { isAbsolute, join, parse, resolve, sep } from 'node:path'
 import process from 'node:process'
 
 export const DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
 
-export const DSH_PLUGIN_HOME = `${DSH_HOME}/.supermesh`
+export const DSH_PLUGIN_HOME = process.env.SUPERMESH_HOME?.trim()
+  ? resolve(process.env.SUPERMESH_HOME.trim())
+  : `${DSH_HOME}/.supermesh`
 
 export const DSH_WORKSPACE_HOME = join(DSH_PLUGIN_HOME, 'workspace')
 
 export const DSH_TICKET_WORKSPACES_HOME = join(DSH_PLUGIN_HOME, 'workspaces')
 
-export const DSH_MANAGED_REPOS_HOME = join(DSH_PLUGIN_HOME, 'repos')
+export const DSH_MANAGED_REPOS_HOME = process.env.SUPERMESH_REPOS_HOME?.trim()
+  ? resolve(process.env.SUPERMESH_REPOS_HOME.trim())
+  : join(DSH_PLUGIN_HOME, 'repos')
 
 export const DSH_LEGACY_REPOS_HOME = join(DSH_PLUGIN_HOME, 'repositories')
 
@@ -35,15 +39,46 @@ export function ticketArtifactsDir(ticketId: string): string {
   return join(DSH_ARTIFACTS_HOME, assertSafePathSegment(ticketId, 'ticket_id'))
 }
 
-export function managedRepoDir(projectId: string, repoSlug: string): string {
+export function managedRepoDir(projectId: string, repoSlug: string, customBaseDir?: string | null): string {
+  const baseDir = customBaseDir?.trim() ? resolve(customBaseDir.trim()) : DSH_MANAGED_REPOS_HOME
   return join(
-    DSH_MANAGED_REPOS_HOME,
+    baseDir,
     assertSafePathSegment(projectId, 'project_id'),
     assertSafePathSegment(repoSlug, 'repo_slug'),
   )
 }
 
-export function isForbiddenRepoPath(candidatePath: string): boolean {
+export function isForbiddenReposBaseDir(candidatePath: string): boolean {
+  const trimmed = candidatePath.trim()
+  if (!trimmed || !isAbsolute(trimmed))
+    return true
+  const resolved = resolve(trimmed)
+  const root = parse(resolved).root
+  if (resolved === root)
+    return true
+  const home = resolve(homedir())
+  const dshHome = resolve(DSH_HOME)
+  const pluginHome = resolve(DSH_PLUGIN_HOME)
+  const workspaceHome = resolve(DSH_WORKSPACE_HOME)
+  const ticketWorkspacesHome = resolve(DSH_TICKET_WORKSPACES_HOME)
+  const managedReposHome = resolve(DSH_MANAGED_REPOS_HOME)
+  const legacyReposHome = resolve(DSH_LEGACY_REPOS_HOME)
+  const artifactsHome = resolve(DSH_ARTIFACTS_HOME)
+  const forbiddenExact = new Set([home, dshHome, pluginHome, workspaceHome, ticketWorkspacesHome, artifactsHome])
+  if (forbiddenExact.has(resolved))
+    return true
+  const insideDshHome = resolved.startsWith(`${dshHome}${sep}`)
+  const insidePluginHome = resolved.startsWith(`${pluginHome}${sep}`)
+  const allowedInternal = resolved === managedReposHome
+    || resolved.startsWith(`${managedReposHome}${sep}`)
+    || resolved === legacyReposHome
+    || resolved.startsWith(`${legacyReposHome}${sep}`)
+  if ((insideDshHome || insidePluginHome) && !allowedInternal)
+    return true
+  return false
+}
+
+export function isForbiddenRepoPath(candidatePath: string, customReposBaseDir?: string | null): boolean {
   const trimmed = candidatePath.trim()
   if (!trimmed)
     return true
@@ -59,13 +94,26 @@ export function isForbiddenRepoPath(candidatePath: string): boolean {
   const managedReposHome = resolve(DSH_MANAGED_REPOS_HOME)
   const legacyReposHome = resolve(DSH_LEGACY_REPOS_HOME)
   const artifactsHome = resolve(DSH_ARTIFACTS_HOME)
-  const forbiddenExact = new Set([home, dshHome, pluginHome, workspaceHome, ticketWorkspacesHome, managedReposHome, legacyReposHome, artifactsHome])
+  const customBase = customReposBaseDir?.trim() ? resolve(customReposBaseDir.trim()) : null
+  const forbiddenExact = new Set([
+    home,
+    dshHome,
+    pluginHome,
+    workspaceHome,
+    ticketWorkspacesHome,
+    managedReposHome,
+    legacyReposHome,
+    artifactsHome,
+    ...(customBase ? [customBase] : []),
+  ])
   if (forbiddenExact.has(resolved))
     return true
   const insideDshHome = resolved.startsWith(`${dshHome}${sep}`)
+  const insidePluginHome = resolved.startsWith(`${pluginHome}${sep}`)
   const insideManagedRepos = resolved.startsWith(`${managedReposHome}${sep}`)
   const insideLegacyRepos = resolved.startsWith(`${legacyReposHome}${sep}`)
-  if (insideDshHome && !insideManagedRepos && !insideLegacyRepos)
+  const insideCustomRepos = Boolean(customBase && resolved.startsWith(`${customBase}${sep}`))
+  if ((insideDshHome || insidePluginHome) && !insideManagedRepos && !insideLegacyRepos && !insideCustomRepos)
     return true
   return false
 }
