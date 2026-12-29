@@ -582,6 +582,16 @@ export async function postApiSupermeshChannelIdAuthentication(paths: Types.PostA
   return response.json() as Promise<Types.PostApiSupermeshChannelidAuthenticationResponse>;
 }
 
+/** @method delete */
+export async function deleteApiSupermeshChannelIdAuthentication(paths: Types.DeleteApiSupermeshChannelidAuthenticationPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/authentication`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshChannelidAuthenticationResponse>;
+}
+
 /** @method get */
 export async function getApiSupermeshChannelIdAuthenticationAuthenticationId(paths: Types.GetApiSupermeshChannelidAuthenticationauthenticationIdPath, config?: RequestInit) {
   const response = await fetch(`/api/supermesh/channel/${paths.id}/authentication/${paths.authenticationId}`, {
@@ -589,6 +599,35 @@ export async function getApiSupermeshChannelIdAuthenticationAuthenticationId(pat
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
   return response.json() as Promise<Types.GetApiSupermeshChannelidAuthenticationauthenticationIdResponse>;
+}
+
+/** @method post */
+export async function postApiSupermeshChannelIdAccountImportHost(paths: Types.PostApiSupermeshChannelidAccountImportHostPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/account/import-host`, {
+    method: "POST",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.PostApiSupermeshChannelidAccountImportHostResponse>;
+}
+
+/** @method delete */
+export async function deleteApiSupermeshChannelIdAccountAccountId(paths: Types.DeleteApiSupermeshChannelidAccountaccountIdPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/account/${paths.accountId}`, {
+    method: "DELETE",
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.DeleteApiSupermeshChannelidAccountaccountIdResponse>;
+}
+
+/** @method get */
+export async function getApiSupermeshChannelIdDiagnostics(paths: Types.GetApiSupermeshChannelidDiagnosticsPath, config?: RequestInit) {
+  const response = await fetch(`/api/supermesh/channel/${paths.id}/diagnostics`, {
+    ...config,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200) || response.statusText}`);
+  return response.json() as Promise<Types.GetApiSupermeshChannelidDiagnosticsResponse>;
 }
 
 /** @method get */
