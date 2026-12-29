@@ -51,6 +51,7 @@ const workerHints = hintStore[Symbol.for('dsh-supermesh.worker-session-hints')] 
 const persistedMetaCache = new Map<string, { header: SessionHeader, preset: string | null, expiresAt: number }>()
 const PERSISTED_META_TTL_MS = 15_000
 const creatingSessions = new Map<string, Promise<unknown>>()
+const pendingSessionBindings = new Map<string, { role: Role, mainAgentId?: string, projectId?: string }>()
 const activatingSessions = new Map<string, Promise<Agent>>()
 const contentionLogAt = new Map<string, number>()
 const CONTENTION_LOG_INTERVAL_MS = 15_000
@@ -129,6 +130,18 @@ export const session = defineService({
           await orchestratorId(() => storage.setItem('orchestrator.id', agent.session.id))
         return role
       }
+      const pending = pendingSessionBindings.get(agent.session.id)
+      if (pending) {
+        if (pending.role !== role || !pending.mainAgentId)
+          throw new Error('session_binding_conflict')
+        const current = role === 'orchestrator'
+          ? await session.findOrchestrator(pending.mainAgentId)
+          : await session.findReception(pending.mainAgentId)
+        if (current && current !== agent.session.id)
+          throw new Error(role === 'orchestrator' ? 'ambiguous_orchestrator_session' : 'ambiguous_reception_session')
+        await bindWorkspace(agent.session.id, agent.session.header.cwd)
+        return role
+      }
       const defaultRow = await mainAgent.ensureDefault()
       const current = role === 'orchestrator'
         ? await session.findOrchestrator(defaultRow.id)
@@ -155,11 +168,13 @@ export const session = defineService({
     stopped = false
     persistedMetaCache.clear()
     creatingSessions.clear()
+    pendingSessionBindings.clear()
     activatingSessions.clear()
     contentionLogAt.clear()
     return async () => {
       stopped = true
       persistedMetaCache.clear()
+      pendingSessionBindings.clear()
       controller.abort(new Error('session_stopped'))
       await Promise.allSettled([singlet.drain()])
     }
@@ -225,6 +240,13 @@ export const session = defineService({
       }
       return preset === 'orchestrator' ? { role: 'orchestrator', mainAgentId: boundMain.agent.id } : null
     }
+    const pending = pendingSessionBindings.get(id)
+    if (pending) {
+      if (pending.role === 'manager' && pending.projectId)
+        return preset === 'manager' ? { role: 'manager', projectId: pending.projectId } : null
+      if ((pending.role === 'orchestrator' || pending.role === 'reception') && pending.mainAgentId)
+        return preset === pending.role ? { role: pending.role, mainAgentId: pending.mainAgentId } : null
+    }
     return preset === 'orchestrator' && await orchestratorId(() => storage.getItem<string>('orchestrator.id')) === id
       ? { role: 'orchestrator', mainAgentId: DEFAULT_MAIN_AGENT_ID }
       : null
@@ -279,7 +301,7 @@ export const session = defineService({
     return { id: workspace.id, path }
   },
   create: singlet(
-    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : (options.mainAgentId ?? DEFAULT_MAIN_AGENT_ID)}`,
+    (role, options) => `session:create:${role}:${role === 'worker' ? options.sessionId : role === 'manager' ? options.projectId : ((options.mainAgentId ?? '').trim() || DEFAULT_MAIN_AGENT_ID)}`,
     async (role: Role, options: { sessionId?: string, mainAgentId?: string, projectId?: string, ticketId?: string, directory?: string, title?: string, prompt?: string }): Promise<string> => {
       if (stopped)
         throw new Error('runtime_stopping')
@@ -328,48 +350,60 @@ export const session = defineService({
       let created: { sessionId: SessionId }
       let workerDirectory: string | undefined
       let workerTicketTitle: string | undefined
-      if (role === 'worker') {
-        const worker = await db.worker.findById(requestedId)
-        const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
-        if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
-          throw new Error('worker_binding_required')
-        workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title
-        workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || undefined
-        const workspace = await workerWorkspace(ticket.id, project.id)
-        created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
-          sessionId: SessionId(requestedId),
-          workspaceId: workspace.id,
-          ...(workerPreset ? { agentPreset: workerPreset } : {}),
-        }))
+      const pendingBinding = (role === 'orchestrator' || role === 'reception') && mainAgentRow
+        ? { role, mainAgentId: mainAgentRow.id }
+        : (role === 'manager' && project ? { role, projectId: project.id } : null)
+      if (pendingBinding)
+        pendingSessionBindings.set(requestedId, pendingBinding)
+      let id: SessionId
+      try {
+        if (role === 'worker') {
+          const worker = await db.worker.findById(requestedId)
+          const ticket = worker ? await db.ticket.findById(worker.ticketId) : undefined
+          if (!worker || !ticket || worker.ticketId !== options.ticketId || worker.status === 'ended' || !project || ticket.projectId !== project.id)
+            throw new Error('worker_binding_required')
+          workerTicketTitle = options.title?.trim() || worker.title?.trim() || ticket.title
+          workerDirectory = options.directory?.trim() || ticket.workspaceDir?.trim() || worker.workspaceDir?.trim() || undefined
+          const workspace = await workerWorkspace(ticket.id, project.id)
+          created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
+            sessionId: SessionId(requestedId),
+            workspaceId: workspace.id,
+            ...(workerPreset ? { agentPreset: workerPreset } : {}),
+          }))
+        }
+        else {
+          const workspaceId = (await session.workspace()).id
+          created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
+            sessionId: SessionId(requestedId),
+            workspaceId,
+            agentPreset: role,
+          }))
+        }
+        id = created.sessionId
+        if (id !== requestedId) {
+          await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
+          throw new Error('session_identity_conflict')
+        }
+        if (workerDirectory && ctx.workingDirectory && await realpathNormalize(workerDirectory).catch(() => undefined)) {
+          const agent = ctx.agents.get(SessionId(id))
+          if (!agent)
+            throw new Error('worker_agent_missing')
+          await ctx.workingDirectory.set(agent, workerDirectory)
+        }
+        if (role === 'orchestrator' && mainAgentRow) {
+          await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id)
+          if (mainAgentRow.isDefault)
+            await orchestratorId(() => storage.setItem('orchestrator.id', id))
+        }
+        if (role === 'reception' && mainAgentRow)
+          await db.mainAgent.setReceptionSession(mainAgentRow.id, id)
+        if (project && role === 'manager')
+          await db.project.setManager(project.id, id, new Date().toISOString())
       }
-      else {
-        const workspaceId = (await session.workspace()).id
-        created = await trackSessionCreation(requestedId, () => ctx.sessionController.create({
-          sessionId: SessionId(requestedId),
-          workspaceId,
-          agentPreset: role,
-        }))
+      finally {
+        if (pendingBinding)
+          pendingSessionBindings.delete(requestedId)
       }
-      const id = created.sessionId
-      if (id !== requestedId) {
-        await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }).catch(() => undefined)
-        throw new Error('session_identity_conflict')
-      }
-      if (workerDirectory && ctx.workingDirectory && await realpathNormalize(workerDirectory).catch(() => undefined)) {
-        const agent = ctx.agents.get(SessionId(id))
-        if (!agent)
-          throw new Error('worker_agent_missing')
-        await ctx.workingDirectory.set(agent, workerDirectory)
-      }
-      if (role === 'orchestrator' && mainAgentRow) {
-        await db.mainAgent.setOrchestratorSession(mainAgentRow.id, id)
-        if (mainAgentRow.isDefault)
-          await orchestratorId(() => storage.setItem('orchestrator.id', id))
-      }
-      if (role === 'reception' && mainAgentRow)
-        await db.mainAgent.setReceptionSession(mainAgentRow.id, id)
-      if (project && role === 'manager')
-        await db.project.setManager(project.id, id, new Date().toISOString())
       if (role === 'worker') {
         workers.add(id)
         const agent = ctx.agents.get(SessionId(id))

@@ -156,10 +156,12 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
   const monorepoRepos = !input.dispatched && input.repositories?.length
     ? input.repositories.filter(repo => Boolean(repo.monorepo))
     : []
+  const hasGitSubmodules = monorepoRepos.some(repo => repo.monorepo?.tools.includes('git-submodules'))
   const monorepoLines = monorepoRepos.length
     ? [
         'Monorepo 工作区结构（请聚焦任务涉及的子包改动并优先运行对应子包的检查/测试，避免无关修改其他子包）：',
         ...monorepoRepos.map(repo => `- ${repo.slug}: ${formatMonorepoSummary(repo.monorepo!, 20)}`),
+        ...(hasGitSubmodules ? ['提示：仓库包含 Git 子模块（.gitmodules）；若目标子模块目录为空，请先执行 `git submodule update --init --recursive` 初始化后再查看与修改。'] : []),
       ].join('\n')
     : ''
   const modeLine = !input.dispatched && input.ticket.deliveryMode === 'task'

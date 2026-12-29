@@ -107,6 +107,50 @@ describe('lightweight monorepo detection and prompt formatting', () => {
     ])
   })
 
+  it('detects Git submodule monorepos from .gitmodules even before submodules are initialized', async () => {
+    const root = await makeTempDir('supermesh-mono-submodules-')
+    await writeFile(join(root, '.gitmodules'), [
+      '[submodule "modules/alpha"]',
+      '\tpath = modules/alpha',
+      '\turl = https://example.invalid/acme/alpha.git',
+      '[submodule "beta-service"]',
+      '\tpath = services/beta',
+      '\turl = https://example.invalid/acme/beta.git',
+    ].join('\n'))
+    await mkdir(join(root, 'modules/alpha'), { recursive: true })
+    await mkdir(join(root, 'services/beta'), { recursive: true })
+    await writeFile(join(root, 'services/beta/package.json'), JSON.stringify({ name: '@acme/beta' }))
+
+    const info = await detectMonorepo(root, { fresh: true })
+    expect(info?.tool).toBe('git-submodules')
+    expect(info?.tools).toEqual(['git-submodules'])
+    expect(info?.totalPackages).toBe(2)
+    expect(info?.packages).toEqual([
+      { path: 'modules/alpha', name: null },
+      { path: 'services/beta', name: '@acme/beta' },
+    ])
+  })
+
+  it('detects Python uv workspaces from pyproject.toml', async () => {
+    const root = await makeTempDir('supermesh-mono-uv-')
+    await writeFile(join(root, 'pyproject.toml'), [
+      '[project]',
+      'name = "workspace-root"',
+      '',
+      '[tool.uv.workspace]',
+      'members = ["packages/*"]',
+      'exclude = ["packages/legacy"]',
+    ].join('\n'))
+    await mkdir(join(root, 'packages/core'), { recursive: true })
+    await writeFile(join(root, 'packages/core/pyproject.toml'), '[project]\nname = "acme-core"\n')
+    await mkdir(join(root, 'packages/legacy'), { recursive: true })
+    await writeFile(join(root, 'packages/legacy/pyproject.toml'), '[project]\nname = "acme-legacy"\n')
+
+    const info = await detectMonorepo(root, { fresh: true })
+    expect(info?.tool).toBe('uv')
+    expect(info?.packages).toEqual([{ path: 'packages/core', name: 'acme-core' }])
+  })
+
   it('returns null for ordinary single-package repositories', async () => {
     const root = await makeTempDir('supermesh-single-')
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'single-app' }))

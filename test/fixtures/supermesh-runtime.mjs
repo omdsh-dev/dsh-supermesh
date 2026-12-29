@@ -280,7 +280,7 @@ async function start({ pluginStartup = ['pluginStartup', 'workerSkillAccess', 'w
       }
     }
     const { skill } = await import('@/service/skill.ts')
-    const activeRoles = caseName === 'chiefOrchestratorRouting' ? [...roles, 'reception'] : roles
+    const activeRoles = caseName === 'chiefOrchestratorRouting' || caseName === 'multiMainAgentSessions' ? [...roles, 'reception'] : roles
     for (const id of ['standard', 'ptc', ...activeRoles]) {
       const plugins = skillCases.has(caseName) && id === 'manager'
         ? [{ id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: { customSkillDirs: skill.roots('manager') } }]
@@ -6537,6 +6537,38 @@ const cases = {
       assert.deepEqual(await selectionOf(id), nextModel, '切换后的模型选择必须持久化到会话日志')
     assert.deepEqual(await selectionOf(archived.id), oldModel)
     assert.deepEqual((await session.activate(ended.id)).model.current(), nextModel, '重启后恢复已结束的 Worker 会话仍使用保存时的模型')
+  },
+  async multiMainAgentSessions() {
+    const { mainAgent } = await import('@/service/main-agent.ts')
+    const defaultAgent = await mainAgent.ensureDefault()
+    const [defaultOrch, defaultRecep] = await Promise.all([
+      session.create('orchestrator', { mainAgentId: defaultAgent.id }),
+      session.create('reception', { mainAgentId: defaultAgent.id }),
+    ])
+    const agentA = await mainAgent.create({ name: 'Agent Alpha' })
+    const agentB = await mainAgent.create({ name: 'Agent Beta' })
+
+    const [aRecep, bRecep, aOrch, bOrch] = await Promise.all([
+      session.create('reception', { mainAgentId: agentA.id }),
+      session.create('reception', { mainAgentId: agentB.id }),
+      session.create('orchestrator', { mainAgentId: agentA.id }),
+      session.create('orchestrator', { mainAgentId: agentB.id }),
+    ])
+
+    const allIds = new Set([defaultOrch, defaultRecep, aRecep, bRecep, aOrch, bOrch])
+    assert.equal(allIds.size, 6, '每个主代理的 reception 与 orchestrator 必须拥有独立会话 ID')
+
+    assert.deepEqual(await session.resolve(defaultRecep), { role: 'reception', mainAgentId: defaultAgent.id })
+    assert.deepEqual(await session.resolve(aRecep), { role: 'reception', mainAgentId: agentA.id })
+    assert.deepEqual(await session.resolve(bRecep), { role: 'reception', mainAgentId: agentB.id })
+    assert.deepEqual(await session.resolve(aOrch), { role: 'orchestrator', mainAgentId: agentA.id })
+    assert.deepEqual(await session.resolve(bOrch), { role: 'orchestrator', mainAgentId: agentB.id })
+
+    assert.equal(await session.findReception(agentA.id), aRecep)
+    assert.equal(await session.findReception(agentB.id), bRecep)
+    assert.equal(await session.findOrchestrator(agentA.id), aOrch)
+    assert.equal(await session.findOrchestrator(agentB.id), bOrch)
+    assert.equal(await session.findReception(defaultAgent.id), defaultRecep)
   },
 }
 

@@ -180,6 +180,7 @@ describe('supermesh services composed with the installed official runtime', () =
     ['managerLinkTicket', 'manager link_ticket records depends and relates in the declared direction'],
     ['delegateManagerWorkflow', 'the orchestrator delegates repo-level workflows directly to the manager via dispatch_ticket without creating a ticket while keeping admission boundaries and session reuse'],
     ['authorizationRecheck', 'dispatch_ticket snapshots and rechecks authorization, admin removal blocks redispatch, and reconfirmation restores it'],
+    ['multiMainAgentSessions', 'multiple non-default main agents create concurrent reception and orchestrator sessions without ambiguous session collisions'],
   ])('%s: %s', async (name) => {
     const output = await runCase(name)
     expect(output).toContain(`SUPERMESH_RUNTIME_PASS ${name} DSH=`)

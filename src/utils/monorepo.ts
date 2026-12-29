@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join, posix, resolve } from 'node:path'
 
-export type MonorepoTool = 'pnpm' | 'npm' | 'yarn' | 'turbo' | 'nx' | 'lerna' | 'cargo' | 'go'
+export type MonorepoTool = 'pnpm' | 'npm' | 'yarn' | 'turbo' | 'nx' | 'lerna' | 'cargo' | 'go' | 'uv' | 'git-submodules'
 
 export interface MonorepoPackageInfo {
   path: string
@@ -177,6 +177,95 @@ export function parseGoWork(content: string): string[] {
   return dirs
 }
 
+export function parseUvWorkspaceToml(content: string): { isWorkspace: boolean, members: string[], exclude: string[] } {
+  const sectionRe = /^\s*\[([^\]]+)\]\s*$/
+  const lines = content.split(/\r?\n/)
+  let inWorkspace = false
+  const workspaceLines: string[] = []
+  for (const line of lines) {
+    const match = sectionRe.exec(line)
+    if (match) {
+      inWorkspace = match[1]!.trim() === 'tool.uv.workspace'
+      continue
+    }
+    if (inWorkspace)
+      workspaceLines.push(line)
+  }
+  if (workspaceLines.length === 0)
+    return { isWorkspace: false, members: [], exclude: [] }
+
+  const block = workspaceLines
+    .map(line => line.replace(/#.*$/, ''))
+    .join('\n')
+  const extractArray = (key: string): string[] => {
+    const re = new RegExp(`\\b${key}\\s*=\\s*\\[([\\s\\S]*?)\\]`)
+    const match = re.exec(block)
+    if (!match)
+      return []
+    const items: string[] = []
+    const stringRe = /"([^"]+)"|'([^']+)'/g
+    for (let m = stringRe.exec(match[1]!); m !== null; m = stringRe.exec(match[1]!)) {
+      const value = (m[1] ?? m[2] ?? '').trim()
+      if (value)
+        items.push(value)
+    }
+    return items
+  }
+  return {
+    isWorkspace: true,
+    members: extractArray('members'),
+    exclude: extractArray('exclude'),
+  }
+}
+
+export function parseGitmodules(content: string): { path: string, name: string | null }[] {
+  const entries: { path: string, name: string | null }[] = []
+  const lines = content.split(/\r?\n/)
+  let currentName: string | null = null
+  let currentPath: string | null = null
+
+  const flush = () => {
+    if (!currentPath)
+      return
+    const cleaned = currentPath
+      .trim()
+      .replaceAll('\\', '/')
+      .replace(/^\.\/+/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+    if (!cleaned || cleaned === '.' || cleaned.split('/').includes('..'))
+      return
+    const normalizedName = currentName && currentName !== cleaned ? currentName : null
+    entries.push({ path: cleaned, name: normalizedName })
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith(';'))
+      continue
+    const headerMatch = /^\[submodule\s+"([^"]+)"\]\s*$/.exec(trimmed)
+    if (headerMatch) {
+      flush()
+      currentName = headerMatch[1]!.trim() || null
+      currentPath = null
+      continue
+    }
+    if (trimmed.startsWith('[')) {
+      flush()
+      currentName = null
+      currentPath = null
+      continue
+    }
+    if (currentName !== null) {
+      const pathMatch = /^path\s*=\s*(\S.*)$/.exec(trimmed)
+      if (pathMatch)
+        currentPath = unquote(pathMatch[1]!)
+    }
+  }
+  flush()
+  return entries
+}
+
 function normalizePattern(raw: string): { negated: boolean, segments: string[] } | null {
   let text = raw.trim().replaceAll('\\', '/')
   if (!text)
@@ -274,7 +363,7 @@ async function expandPositivePattern(root: string, segments: readonly string[], 
   return results
 }
 
-async function inspectPackageDir(root: string, relPath: string, kind: 'js' | 'cargo' | 'go' | 'any'): Promise<MonorepoPackageInfo | null> {
+async function inspectPackageDir(root: string, relPath: string, kind: 'js' | 'cargo' | 'go' | 'python' | 'any'): Promise<MonorepoPackageInfo | null> {
   const dir = join(root, ...relPath.split('/'))
 
   if (kind === 'js' || kind === 'any') {
@@ -318,6 +407,14 @@ async function inspectPackageDir(root: string, relPath: string, kind: 'js' | 'ca
     }
   }
 
+  if (kind === 'python' || kind === 'any') {
+    const pyprojectText = await readTextIfExists(join(dir, 'pyproject.toml'))
+    if (pyprojectText !== null) {
+      const nameMatch = /^\s*name\s*=\s*["']([^"']+)["']/m.exec(pyprojectText)
+      return { path: relPath, name: nameMatch?.[1]?.trim() || null }
+    }
+  }
+
   return null
 }
 
@@ -326,7 +423,7 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
   if (!(await isDirectory(root)))
     return null
 
-  const [pnpmYaml, pkgJsonRaw, lernaJsonRaw, turboJsonRaw, nxJsonRaw, cargoTomlRaw, goWorkRaw, yarnLockExists] = await Promise.all([
+  const [pnpmYaml, pkgJsonRaw, lernaJsonRaw, turboJsonRaw, nxJsonRaw, cargoTomlRaw, goWorkRaw, pyprojectTomlRaw, gitmodulesRaw, yarnLockExists] = await Promise.all([
     readTextIfExists(join(root, 'pnpm-workspace.yaml')),
     readTextIfExists(join(root, 'package.json')),
     readTextIfExists(join(root, 'lerna.json')),
@@ -334,6 +431,8 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
     readTextIfExists(join(root, 'nx.json')),
     readTextIfExists(join(root, 'Cargo.toml')),
     readTextIfExists(join(root, 'go.work')),
+    readTextIfExists(join(root, 'pyproject.toml')),
+    readTextIfExists(join(root, '.gitmodules')),
     readTextIfExists(join(root, 'yarn.lock')).then(v => v !== null),
   ])
 
@@ -342,6 +441,9 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
   const cargoPatterns: string[] = []
   const cargoExcludes: string[] = []
   const goDirs: string[] = []
+  const uvPatterns: string[] = []
+  const uvExcludes: string[] = []
+  const submodules: { path: string, name: string | null }[] = []
   let hasWorkspaceDeclaration = false
 
   if (pnpmYaml !== null) {
@@ -430,6 +532,27 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
     }
   }
 
+  if (pyprojectTomlRaw !== null) {
+    const uv = parseUvWorkspaceToml(pyprojectTomlRaw)
+    if (uv.isWorkspace) {
+      hasWorkspaceDeclaration = true
+      if (!tools.includes('uv'))
+        tools.push('uv')
+      uvPatterns.push(...uv.members)
+      uvExcludes.push(...uv.exclude)
+    }
+  }
+
+  if (gitmodulesRaw !== null) {
+    const parsedSubmodules = parseGitmodules(gitmodulesRaw)
+    if (parsedSubmodules.length > 0) {
+      hasWorkspaceDeclaration = true
+      if (!tools.includes('git-submodules'))
+        tools.push('git-submodules')
+      submodules.push(...parsedSubmodules)
+    }
+  }
+
   if (!hasWorkspaceDeclaration || tools.length === 0)
     return null
 
@@ -439,7 +562,7 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
   const resolvePatterns = async (
     rawPatterns: readonly string[],
     rawExcludes: readonly string[],
-    kind: 'js' | 'cargo' | 'go',
+    kind: 'js' | 'cargo' | 'go' | 'python',
   ): Promise<void> => {
     const parsed = rawPatterns.map(normalizePattern).filter((item): item is NonNullable<typeof item> => Boolean(item))
     const positives = parsed.filter(item => !item.negated)
@@ -468,10 +591,28 @@ async function detectMonorepoUncached(directory: string, maxPackages: number): P
     }
   }
 
+  const resolveSubmodules = async (): Promise<void> => {
+    const inspected = await Promise.all(
+      submodules.slice(0, candidateCap).map(async (entry): Promise<MonorepoPackageInfo> => {
+        const detected = await inspectPackageDir(root, entry.path, 'any')
+        return {
+          path: entry.path,
+          name: detected?.name ?? entry.name,
+        }
+      }),
+    )
+    for (const pkg of inspected) {
+      if (!resolvedByPath.has(pkg.path))
+        resolvedByPath.set(pkg.path, pkg)
+    }
+  }
+
   await Promise.all([
     jsPatterns.length > 0 ? resolvePatterns(jsPatterns, [], 'js') : Promise.resolve(),
     cargoPatterns.length > 0 ? resolvePatterns(cargoPatterns, cargoExcludes, 'cargo') : Promise.resolve(),
     goDirs.length > 0 ? resolvePatterns(goDirs, [], 'go') : Promise.resolve(),
+    uvPatterns.length > 0 ? resolvePatterns(uvPatterns, uvExcludes, 'python') : Promise.resolve(),
+    submodules.length > 0 ? resolveSubmodules() : Promise.resolve(),
   ])
 
   const allPackages = [...resolvedByPath.values()].sort((a, b) => a.path.localeCompare(b.path))
