@@ -12,6 +12,8 @@ import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, ticketRepoWorktreeDir,
 import { db } from '@/database'
 import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
+import { git as gitService } from '@/service/git'
+import { shell } from '@/service/shell'
 import { worktreeBranch } from '@/utils/branch'
 import { parseCloneRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
@@ -147,7 +149,7 @@ export const worktree = defineService({
       const normalizedTarget = join(realParent, target.slice(dirname(target).length).replace(/^[/\\]+/, ''))
       const temporary = await mkdtemp(join(realParent, '.supermesh-clone-'))
       try {
-        await git(temporary, ['clone', '--', cloneSource, temporary], signal, 120_000)
+        await git(temporary, ['clone', '--', cloneSource, temporary], signal, 120_000, cloneSource)
         const facts = await worktree.peek(temporary)
         if (!facts)
           throw new Error('repository_clone_failed')
@@ -187,11 +189,12 @@ export const worktree = defineService({
     }
     const hasCommit = await git(root, ['rev-parse', '--verify', 'HEAD'], signal).then(() => true, () => false)
     if (!hasCommit) {
+      const identity = await resolveCommitIdentityForRepo(root, null)
       await git(root, [
         '-c',
-        'user.name=SuperMesh',
+        `user.name=${identity.name}`,
         '-c',
-        'user.email=supermesh@local',
+        `user.email=${identity.email}`,
         'commit',
         '--allow-empty',
         '-m',
@@ -397,7 +400,6 @@ async function prepareSingleRepoWorktree(
   const desiredBranch = preferredBranch?.trim() || repo.branch?.trim() || worktreeBranch(title, ticketId)
   if (!isSafeWorktreeName(desiredBranch))
     throw new Error('invalid_worktree_name')
-  const baseRef = await resolveBaseRef(root, baseBranch)
 
   return serializeRepo(root, async () => {
     controller.signal.throwIfAborted()
@@ -407,6 +409,8 @@ async function prepareSingleRepoWorktree(
       if (reused)
         return reused
     }
+    await fetchBaseBranch(root, baseBranch, controller.signal)
+    const baseRef = await resolveBaseRef(root, baseBranch, { preferRemote: true })
     const ctx = serverContext()
     const official = ctx?.worktrees as Partial<Context['worktrees']> | undefined
     if (agent && official && typeof official.create === 'function' && typeof official.restore === 'function' && typeof official.enter === 'function')
@@ -579,7 +583,7 @@ async function createManualWorktree(
     await git(root, ['worktree', 'prune']).catch(() => undefined)
     const args = branchExists
       ? ['worktree', 'add', targetPath, branchName]
-      : ['worktree', 'add', '-b', branchName, targetPath, baseRef]
+      : ['worktree', 'add', '--no-track', '-b', branchName, targetPath, baseRef]
     for (let attempt = 1; attempt <= TRANSIENT_MAX_ATTEMPTS; attempt++) {
       controller.signal.throwIfAborted()
       try {
@@ -588,7 +592,7 @@ async function createManualWorktree(
           repositoryId: repo.repositoryId,
           worktreePath: await realpath(targetPath),
           branch: branchName,
-          baseBranch: baseRef === 'HEAD' ? baseBranch : baseRef,
+          baseBranch,
         }
       }
       catch (error) {
@@ -801,11 +805,41 @@ async function existingAncestor(candidate: string): Promise<string | undefined> 
   }
 }
 
-async function resolveBaseRef(root: string, baseBranch: string): Promise<string> {
-  if (await refExists(root, baseBranch))
-    return baseBranch
+async function resolveCommitIdentityForRepo(cwd: string, remoteUrl: string | null): Promise<{ name: string, email: string }> {
+  const fromChannel = await gitService.resolveCommitIdentity(remoteUrl).catch(() => null)
+  if (fromChannel)
+    return fromChannel
+  const [localName, localEmail] = await Promise.all([
+    git(cwd, ['config', '--get', 'user.name']).catch(() => ''),
+    git(cwd, ['config', '--get', 'user.email']).catch(() => ''),
+  ])
+  if (localName.trim() && localEmail.trim())
+    return { name: localName.trim(), email: localEmail.trim() }
+  return { name: 'SuperMesh', email: 'supermesh@local' }
+}
+
+async function fetchBaseBranch(root: string, baseBranch: string, signal?: AbortSignal): Promise<void> {
+  const originUrl = await git(root, ['config', '--get', 'remote.origin.url'], signal).catch(() => '')
+  if (!originUrl.trim())
+    return
+  await git(root, ['fetch', '--no-tags', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], signal, 20_000, originUrl.trim()).catch(() => undefined)
+}
+
+async function resolveBaseRef(root: string, baseBranch: string, options?: { preferRemote?: boolean }): Promise<string> {
+  const hasLocal = await refExists(root, baseBranch)
   const remoteRef = `refs/remotes/origin/${baseBranch}`
-  if (await git(root, ['show-ref', '--verify', '--quiet', remoteRef]).then(() => true, () => false))
+  const hasRemote = await git(root, ['show-ref', '--verify', '--quiet', remoteRef]).then(() => true, () => false)
+  if (options?.preferRemote !== false && hasRemote) {
+    if (!hasLocal)
+      return `origin/${baseBranch}`
+    // Prefer origin/<base> when local <base> is equal to or behind origin, avoiding stale worktrees.
+    const localBehindOrEqual = await git(root, ['merge-base', '--is-ancestor', `refs/heads/${baseBranch}`, remoteRef]).then(() => true, () => false)
+    if (localBehindOrEqual)
+      return `origin/${baseBranch}`
+  }
+  if (hasLocal)
+    return baseBranch
+  if (hasRemote)
     return `origin/${baseBranch}`
   const hasHead = await git(root, ['rev-parse', '--verify', 'HEAD']).then(() => true, () => false)
   if (!hasHead)
@@ -1001,22 +1035,17 @@ async function existingClonedRepository(
   }
 }
 
-async function git(cwd: string, args: string[], signal?: AbortSignal, timeout = 15000): Promise<string> {
+async function git(cwd: string, args: string[], signal?: AbortSignal, timeout = 15000, remoteUrl?: string | null): Promise<string> {
   const operationSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
   operationSignal.throwIfAborted()
+  const env = await shell.internalGitEnvironment(remoteUrl)
   return (await execute('git', args, {
     cwd,
     signal: operationSignal,
     timeout,
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
-    env: {
-      ...process.env,
-      LC_ALL: 'C',
-      GIT_TERMINAL_PROMPT: '0',
-      GCM_INTERACTIVE: 'never',
-      GIT_SSH_COMMAND: 'ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15',
-    },
+    env,
   })).stdout.trim()
 }
 

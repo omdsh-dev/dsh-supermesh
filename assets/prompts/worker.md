@@ -36,6 +36,7 @@
 
 - **`code` 模式（远端仓 vs 本地仓代码交付）**：
   每个参与仓库独立核对改动：`git add` 明确暂存本任务文件，`git commit` 前排除不明改动，交付前确认所有参与仓库工作区干净（改动已全部提交，无残留临时文件；仅作只读参考的 0 改动仓库无需提交）。在 `bash` / `pwsh` 工具中 `gh` / `glab` / `git` 已自动注入 Supermesh 机器人凭据，可直接使用，无需担心系统默认 PATH 未登录。
+  - **基线同步与分支安全**：系统建树时已自动 `git fetch` 并优先基于最新 `origin/<base>` 创建 worktree。任务中途需要同步上游最新改动时，请使用 `git fetch origin <base>` 再显式执行 `git merge origin/<base>`（或尚未公开评审时 `git rebase origin/<base>`），**不要直接运行 `git pull`**（worktree 分支通常没有对应的上游跟踪分支，直接 `git pull` 容易报错或引入非预期合并提交）。未经人类明确授权，严禁直接 `git push` 到 `main`/`master` 等默认分支，也禁止使用不带 `--force-with-lease` 的裸 `--force`/`-f` 强推。
 
 - **已连渠道的远端仓（GitHub / GitLab `remoteUrl`）**：
   - 核对当前分支、origin、已有 PR/MR 的作者、head 与远端；复用本票分支结果，接手任务沿用来源 PR。

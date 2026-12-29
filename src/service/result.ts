@@ -18,10 +18,12 @@ import { access } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { channelProxyEnvironment } from '@/channel/_shared/proxy'
 import { finalizeFeishuProgressCard, reopenFeishuProgressCard } from '@/channel/chat/progress-card'
 import { refreshResultCard } from '@/channel/chat/result-card'
 import { db } from '@/database'
 import { deliverable } from '@/service/deliverable'
+import { git as gitService } from '@/service/git'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { shell } from '@/service/shell'
@@ -29,6 +31,7 @@ import { timeline } from '@/service/timeline'
 import { worker } from '@/service/worker'
 import { worktree } from '@/service/worktree'
 import { formatPullArtifactTitle, parseThreadTarget } from '@/utils/display'
+import { formatMergeCommitMessage } from '@/utils/git-merge'
 import { defineService } from '@/utils/service'
 import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
@@ -51,24 +54,53 @@ function serializeMerge<T>(repoDirectory: string, work: () => Promise<T>): Promi
   return run
 }
 
-async function git(cwd: string, args: string[], timeout = 30_000): Promise<string> {
+async function git(cwd: string, args: string[], timeout = 30_000, remoteUrl?: string | null): Promise<string> {
+  const env = await shell.internalGitEnvironment(remoteUrl)
   const { stdout } = await execute('git', args, {
     cwd,
     timeout,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
-    env: {
-      ...process.env,
-      LC_ALL: 'C',
-      GIT_TERMINAL_PROMPT: '0',
-      GCM_INTERACTIVE: 'never',
-    },
+    env,
   })
   return stdout
 }
 
-async function gitTrim(cwd: string, args: string[], timeout = 30_000): Promise<string> {
-  return (await git(cwd, args, timeout)).trim()
+async function gitTrim(cwd: string, args: string[], timeout = 30_000, remoteUrl?: string | null): Promise<string> {
+  return (await git(cwd, args, timeout, remoteUrl)).trim()
+}
+
+async function resolveMergeCommitIdentity(cwd: string, remoteUrl: string | null): Promise<{ name: string, email: string }> {
+  const fromChannel = await gitService.resolveCommitIdentity(remoteUrl).catch(() => null)
+  if (fromChannel)
+    return fromChannel
+  const [localName, localEmail] = await Promise.all([
+    gitTrim(cwd, ['config', '--get', 'user.name']).catch(() => ''),
+    gitTrim(cwd, ['config', '--get', 'user.email']).catch(() => ''),
+  ])
+  if (localName && localEmail)
+    return { name: localName, email: localEmail }
+  return { name: 'SuperMesh', email: 'supermesh@local' }
+}
+
+async function syncLocalBaseFastForward(repoDirectory: string, baseBranch: string | null, remoteUrl: string | null): Promise<void> {
+  await serializeMerge(repoDirectory, async () => {
+    const targetBranch = baseBranch?.trim() || await worktree.detectDefaultBranch(repoDirectory).catch(() => '')
+    if (!targetBranch)
+      return
+    const originUrl = remoteUrl?.trim() || await gitTrim(repoDirectory, ['config', '--get', 'remote.origin.url']).catch(() => '')
+    if (!originUrl)
+      return
+    await git(repoDirectory, ['fetch', '--no-tags', 'origin', `+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`], 30_000, originUrl).catch(() => undefined)
+    const dirty = await gitTrim(repoDirectory, ['status', '--porcelain', '--untracked-files=no']).catch(() => 'dirty')
+    if (dirty)
+      return
+    const current = await gitTrim(repoDirectory, ['branch', '--show-current']).catch(() => '')
+    if (current === targetBranch)
+      await git(repoDirectory, ['merge', '--ff-only', `origin/${targetBranch}`], 30_000, originUrl).catch(() => undefined)
+    else
+      await git(repoDirectory, ['fetch', '--no-tags', 'origin', `${targetBranch}:${targetBranch}`], 30_000, originUrl).catch(() => undefined)
+  })
 }
 
 async function exists(path: string | null | undefined): Promise<boolean> {
@@ -133,10 +165,16 @@ function splitPatchByFile(rawPatch: string): Map<string, string> {
 
 async function resolveBaseRef(cwd: string, baseBranch: string | null): Promise<string | null> {
   if (baseBranch) {
-    if (await gitTrim(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${baseBranch}`]).then(() => true, () => false))
-      return baseBranch
-    if (await gitTrim(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${baseBranch}`]).then(() => true, () => false))
+    const hasLocal = await gitTrim(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${baseBranch}`]).then(() => true, () => false)
+    const hasRemote = await gitTrim(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${baseBranch}`]).then(() => true, () => false)
+    if (hasLocal && hasRemote) {
+      const localBehindOrEqual = await git(cwd, ['merge-base', '--is-ancestor', `refs/heads/${baseBranch}`, `refs/remotes/origin/${baseBranch}`]).then(() => true, () => false)
+      return localBehindOrEqual ? `origin/${baseBranch}` : baseBranch
+    }
+    if (hasRemote)
       return `origin/${baseBranch}`
+    if (hasLocal)
+      return baseBranch
     if (await gitTrim(cwd, ['rev-parse', '--verify', '--quiet', baseBranch]).then(() => true, () => false))
       return baseBranch
   }
@@ -338,19 +376,56 @@ async function mergePullRequest(repo: TicketRepositoryWithRepo, strategy: 'merge
     const gh = await shell.hostDefaultCli('gh')
     if (!gh)
       throw new Error('gh_cli_not_found')
-    await execute(gh, ['pr', 'merge', repo.prUrl, strategy === 'squash' ? '--squash' : '--merge'], {
+    const [connection, mergeRole] = await Promise.all([
+      gitService.connection('github').catch(() => ({ host: null, token: undefined, enabled: false })),
+      gitService.resolveCredentialForRole('github', 'merge').catch(() => ({ mode: 'host_default' as const, token: undefined })),
+    ])
+    const hostEnv = await channelProxyEnvironment(new URL(repo.prUrl), shell.hostDefaultCommandEnvironment())
+    let env: NodeJS.ProcessEnv = hostEnv
+    if (mergeRole.mode !== 'host_default') {
+      if (!connection.enabled || !mergeRole.token)
+        throw new Error('github_merge_credential_unavailable')
+      env = { ...hostEnv, GH_TOKEN: mergeRole.token }
+    }
+    else {
+      const hostLoggedIn = await execute(gh, ['auth', 'token', '--hostname', 'github.com'], {
+        cwd: repo.directory,
+        timeout: 5_000,
+        windowsHide: true,
+        env: hostEnv,
+      }).then(res => Boolean(res.stdout.trim()), () => false)
+      if (!hostLoggedIn && connection.enabled) {
+        const botToken = await gitService.resolveCredential('github').catch(() => undefined)
+        if (botToken?.trim())
+          env = { ...hostEnv, GH_TOKEN: botToken.trim() }
+      }
+    }
+    const baseArgs = ['pr', 'merge', repo.prUrl, strategy === 'squash' ? '--squash' : '--merge']
+    await execute(gh, baseArgs, {
       cwd: repo.directory,
       timeout: 60_000,
       windowsHide: true,
-      env: shell.hostDefaultCommandEnvironment(),
+      env,
     })
-    await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
+    const baseBranch = repo.baseBranch ?? repo.defaultBranch
+    const prRepoMatch = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(repo.prUrl)?.[1]?.toLowerCase()
+    const originRepoMatch = repo.remoteUrl ? /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/i.exec(repo.remoteUrl)?.[1]?.toLowerCase() : undefined
+    if (prRepoMatch && originRepoMatch === prRepoMatch && repo.branch?.trim() && repo.branch.trim() !== baseBranch?.trim()) {
+      const encodedBranch = repo.branch.trim().split('/').map(encodeURIComponent).join('/')
+      await execute(gh, ['api', '-X', 'DELETE', `repos/${prRepoMatch}/git/refs/heads/${encodedBranch}`], {
+        cwd: repo.directory,
+        timeout: 15_000,
+        windowsHide: true,
+        env,
+      }).catch(() => undefined)
+    }
+    await syncLocalBaseFastForward(repo.directory, baseBranch, repo.remoteUrl)
     return
   }
   const mrNumber = /\/merge_requests\/(\d+)/.exec(repo.prUrl)?.[1]
   if (!mrNumber)
     throw new Error('unsupported_pull_request_url')
-  const args = ['mr', 'merge', mrNumber, '--yes']
+  const args = ['mr', 'merge', mrNumber, '--yes', '--remove-source-branch']
   if (strategy === 'squash')
     args.push('--squash')
   await execute('glab', args, {
@@ -359,7 +434,7 @@ async function mergePullRequest(repo: TicketRepositoryWithRepo, strategy: 'merge
     windowsHide: true,
     env: shell.botCommandEnvironment(),
   })
-  await git(repo.directory, ['fetch', 'origin']).catch(() => undefined)
+  await syncLocalBaseFastForward(repo.directory, repo.baseBranch ?? repo.defaultBranch, repo.remoteUrl)
 }
 
 async function finishTicketIfAllSettled(ticketId: string, now: string): Promise<boolean> {
@@ -603,10 +678,22 @@ export const result = defineService({
       }
       const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await worktree.detectDefaultBranch(repo.directory)
       const currentMainBranch = await gitTrim(repo.directory, ['branch', '--show-current']).catch(() => '')
+      const identity = await resolveMergeCommitIdentity(repo.directory, repo.remoteUrl)
+      const commitMessage = formatMergeCommitMessage({
+        ticketId: ticket.id,
+        title: ticket.title,
+        summary: ticket.resultSummary,
+        branch,
+        method: method === 'squash' ? 'squash' : 'merge',
+      })
       let preMergeHead = ''
       try {
         if (currentMainBranch !== baseBranch)
           await git(repo.directory, ['checkout', baseBranch])
+        if (repo.remoteUrl) {
+          await git(repo.directory, ['fetch', '--no-tags', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`], 30_000, repo.remoteUrl).catch(() => undefined)
+          await git(repo.directory, ['merge', '--ff-only', `origin/${baseBranch}`], 30_000, repo.remoteUrl).catch(() => undefined)
+        }
         preMergeHead = await gitTrim(repo.directory, ['rev-parse', 'HEAD']).catch(() => '')
         if (method === 'squash') {
           await git(repo.directory, ['merge', '--squash', branch])
@@ -614,23 +701,25 @@ export const result = defineService({
           if (hasStaged) {
             await git(repo.directory, [
               '-c',
-              'user.name=SuperMesh',
+              `user.name=${identity.name}`,
               '-c',
-              'user.email=supermesh@local',
+              `user.email=${identity.email}`,
               'commit',
               '-m',
-              `${ticket.id}: ${ticket.title}`,
+              commitMessage,
             ])
           }
         }
         else {
           await git(repo.directory, [
             '-c',
-            'user.name=SuperMesh',
+            `user.name=${identity.name}`,
             '-c',
-            'user.email=supermesh@local',
+            `user.email=${identity.email}`,
             'merge',
             '--no-edit',
+            '-m',
+            commitMessage,
             branch,
           ])
         }
@@ -662,11 +751,12 @@ export const result = defineService({
 
       if (repo.sourceKind === 'clone' && repo.remoteUrl) {
         try {
+          const pushEnv = await shell.internalGitEnvironment(repo.remoteUrl)
           await execute('git', ['push', 'origin', baseBranch], {
             cwd: repo.directory,
             timeout: 60_000,
             windowsHide: true,
-            env: shell.botCommandEnvironment(),
+            env: pushEnv,
           })
         }
         catch (error) {
@@ -778,7 +868,7 @@ export const result = defineService({
         ? [
             `[合并冲突需解决 · ${ticket.id}]`,
             repoHint,
-            `请先在对应仓库目录中拉取/合并最新目标基础分支，彻底解决合并冲突并验证通过、提交干净改动后再次调用 report(ready)。`,
+            `请先在对应仓库目录中执行 \`git fetch origin <base>\`，再按仓库规范执行 \`git merge origin/<base>\`（或尚未评审时 \`git rebase origin/<base>\`）合入最新目标基础分支，避免直接使用 \`git pull\`；彻底解决合并冲突并验证通过、提交干净改动后再次调用 report(ready)。`,
             `人类补充说明：${feedback}`,
           ]
         : [
