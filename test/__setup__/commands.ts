@@ -234,29 +234,42 @@ export const supermeshRequest: BrowserCommand<[string, string, unknown?], { stat
   }, { path, method, body })
 }
 
-async function dismissPreviewNotice(page: Page): Promise<void> {
+async function dismissPreviewNotice(page: Page): Promise<boolean> {
   const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
   if (await preview.count()) {
     await preview.getByRole('button', { name: /^(?:继续|Continue)$/u }).click().catch(() => undefined)
     await preview.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined)
+    return true
   }
+  return false
 }
 
 async function ensurePanel(page: Page): Promise<void> {
-  await dismissPreviewNotice(page)
   const ticketsTab = page.getByRole('tab', { name: /^(?:工单|Tickets)$/u })
-  if (await ticketsTab.count())
-    return
-  const button = page.getByRole('button', { name: 'Supermesh', exact: true })
-  if (await button.count())
-    await button.click()
   const preview = page.getByRole('dialog', { name: /^(?:预览版说明|Preview notice)$/iu })
-  await Promise.race([
-    preview.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined),
-    ticketsTab.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined),
-  ])
-  await dismissPreviewNotice(page)
-  await preview.waitFor({ state: 'visible', timeout: 1_500 }).catch(() => undefined)
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    await dismissPreviewNotice(page)
+    if (await ticketsTab.count()) {
+      await page.waitForTimeout(200)
+      if (!(await dismissPreviewNotice(page)))
+        return
+      continue
+    }
+    const button = page.getByRole('button', { name: 'Supermesh', exact: true })
+    if (await button.count()) {
+      const clicked = await button.click({ timeout: 2_000 }).then(() => true, () => false)
+      if (clicked) {
+        await Promise.race([
+          preview.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined),
+          ticketsTab.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined),
+        ])
+        await dismissPreviewNotice(page)
+        continue
+      }
+    }
+    await page.waitForTimeout(200)
+  }
   await dismissPreviewNotice(page)
 }
 
@@ -357,7 +370,14 @@ export const uiClickButton: BrowserCommand<[string, { inDialog?: boolean }?], st
   const scope = options?.inDialog ? page.getByRole('dialog').last() : page
   const button = scope.getByRole('button', { name: new RegExp(pattern, 'u') }).first()
   const text = (await button.textContent())?.trim() ?? ''
-  await button.click()
+  try {
+    await button.click({ timeout: options?.inDialog ? 15_000 : 5_000 })
+  }
+  catch (error) {
+    if (options?.inDialog || !(await dismissPreviewNotice(page)))
+      throw error
+    await button.click()
+  }
   return text
 }
 
