@@ -35,7 +35,7 @@ const defaults: Settings = {
   uiVideoDemo: false,
   deliveryMaxAttempts: 3,
   deliveryRetryCeilingSeconds: 60,
-  collectIntervalSeconds: 60,
+  collectIntervalSeconds: 120,
   updatedAt: '',
 }
 const limits = {
