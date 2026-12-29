@@ -31,6 +31,7 @@ import { references } from '@/service/references'
 import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
+import { shell } from '@/service/shell'
 import { ticketMedia } from '@/service/ticket-media'
 import { timeline } from '@/service/timeline'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
@@ -363,6 +364,7 @@ async function dispatchRetry(worker: Selectable<DB['worker']>, ticket: Selectabl
   try {
     const agent = await session.activate(worker.id)
     const direct = worker.directCheckout === 1
+    shell.markDirectCheckout(worker.id, direct)
     let attached = await db.ticketRepository.listWithRepositoryByTicket(ticket.id)
     if (!attached.length) {
       let projectRepos = await db.repository.listEnabledByProject(project.id)
@@ -756,6 +758,7 @@ export const worker = defineService({
               throw new Error('worker_stopped')
           }
           const agent = await session.activate(workerRow.id)
+          shell.markDirectCheckout(workerRow.id, direct)
           if (direct) {
             targetDir = directDirectory
             await db.ticket.setWorkspaceDir(ticket.id, targetDir, prepAt)
