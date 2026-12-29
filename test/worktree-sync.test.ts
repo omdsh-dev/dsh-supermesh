@@ -11,7 +11,7 @@ let directory: string
 let stop: () => Promise<void>
 
 async function runGit(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execute('git', args, {
+  const { stdout } = await execute('git', ['-c', 'core.autocrlf=false', ...args], {
     cwd,
     timeout: 15_000,
     env: {
@@ -56,7 +56,7 @@ describe('worktree 建树自动基线同步', () => {
     await runGit(peer, ['push', '-u', 'origin', 'main'])
 
     await runGit(directory, ['clone', bare, local])
-    expect(await readFile(join(local, 'version.txt'), 'utf8')).toBe('v1\n')
+    expect((await readFile(join(local, 'version.txt'), 'utf8')).trim()).toBe('v1')
 
     await writeFile(join(peer, 'version.txt'), 'v2-from-origin\n')
     await runGit(peer, ['add', 'version.txt'])
@@ -73,7 +73,7 @@ describe('worktree 建树自动基线同步', () => {
     const entry = prepared.entries[0]!
     expect(entry.baseBranch).toBe('main')
     expect(entry.branch).toBe('dsh/auto-fetch-test')
-    expect(await readFile(join(entry.worktreePath, 'version.txt'), 'utf8')).toBe('v2-from-origin\n')
+    expect((await readFile(join(entry.worktreePath, 'version.txt'), 'utf8')).trim()).toBe('v2-from-origin')
     const trackedUpstream = await runGit(entry.worktreePath, ['config', '--get', `branch.${entry.branch}.merge`]).catch(() => '')
     expect(trackedUpstream).toBe('')
   }, 30_000)
@@ -103,6 +103,6 @@ describe('worktree 建树自动基线同步', () => {
       defaultBranch: 'main',
     }], { branch: 'dsh/keep-local-ahead', title: 'keep local ahead' })
 
-    expect(await readFile(join(prepared.entries[0]!.worktreePath, 'note.txt'), 'utf8')).toBe('local-ahead-commit\n')
+    expect((await readFile(join(prepared.entries[0]!.worktreePath, 'note.txt'), 'utf8')).trim()).toBe('local-ahead-commit')
   }, 30_000)
 })
