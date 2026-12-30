@@ -16,6 +16,7 @@ export interface MainAgentView {
   receptionSessionId: string | null
   modelOverrides: MainAgentModelOverrides
   channelIds: string[]
+  visibleProjectIds: string[]
   createdAt: string
   updatedAt: string
 }
@@ -27,6 +28,7 @@ export interface CreateMainAgentInput {
   persona?: string
   enabled?: boolean
   modelOverrides?: MainAgentModelOverrides
+  visibleProjectIds?: string[]
 }
 
 export interface UpdateMainAgentInput {
@@ -35,6 +37,7 @@ export interface UpdateMainAgentInput {
   persona?: string
   enabled?: boolean
   modelOverrides?: MainAgentModelOverrides
+  visibleProjectIds?: string[]
 }
 
 export interface GitMainAgentClassificationInput {

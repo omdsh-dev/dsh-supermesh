@@ -104,6 +104,14 @@ export interface ResolvedGitRoleCredential {
   accountId?: string
 }
 
+export interface ProjectMonitorAccountResolution {
+  accountId: string | null
+  login: string | null
+  source: 'project' | 'group' | 'global' | 'none'
+  sourceProjectId?: string
+  sourceProjectName?: string
+}
+
 const channels = new Map<GitPlatformId, GitChannelInstance>()
 const lastCollectedAt = new Map<GitPlatformId, number>()
 const authentications = new Map<string, Authentication>()
@@ -457,8 +465,12 @@ export const git = defineService({
     const instance = getOrCreateChannel(id)
     const last = lastCollectedAt.get(id) ?? 0
     if (id === 'github') {
-      if (githubRateLimit.backoffRemainingMs() > 0)
-        return null
+      if (githubRateLimit.backoffRemainingMs() > 0) {
+        const allProjects = await db.project.listEnabled()
+        const hasProjectOverride = allProjects.some(proj => Boolean(proj.monitorEnabled && proj.monitorAccountId?.trim()))
+        if (!hasProjectOverride)
+          return null
+      }
       const status = githubRateLimit.status(configuredIntervalSeconds)
       if (!pollDue(last, Math.max(status.effectiveIntervalSeconds, instance.pollIntervalSeconds())))
         return null
@@ -532,7 +544,11 @@ export const git = defineService({
     }
     return (await resolveGitCredential(requireProvider(id))).stored?.value
   },
-  async resolveCredentialForRole(id: GitPlatformId, role: 'bot' | 'monitor' | 'merge'): Promise<ResolvedGitRoleCredential> {
+  async resolveCredentialForRole(
+    id: GitPlatformId,
+    role: 'bot' | 'monitor' | 'merge',
+    overrideAccountId?: string | null,
+  ): Promise<ResolvedGitRoleCredential> {
     if (id !== 'github') {
       const token = await git.resolveCredential(id)
       return { token, mode: 'bot' }
@@ -546,8 +562,9 @@ export const git = defineService({
     if (role === 'bot')
       return resolveBot()
     if (role === 'monitor') {
-      if (pool.monitorAccountId) {
-        const monitorAccount = pool.accounts.find(acc => acc.id === pool.monitorAccountId)
+      const preferredId = overrideAccountId?.trim() || pool.monitorAccountId
+      if (preferredId) {
+        const monitorAccount = pool.accounts.find(acc => acc.id === preferredId)
         if (monitorAccount) {
           const token = await resolvePoolAccountToken(monitorAccount)
           if (token)
@@ -567,6 +584,53 @@ export const git = defineService({
       }
     }
     return resolveBot()
+  },
+  async resolveProjectMonitorAccount(projectId: string): Promise<ProjectMonitorAccountResolution> {
+    const [pool, proj] = await Promise.all([loadGitHubPool(), db.project.findById(projectId)])
+    const accountById = new Map(pool.accounts.map(acc => [acc.id, acc]))
+    if (proj?.monitorAccountId?.trim()) {
+      const own = accountById.get(proj.monitorAccountId.trim())
+      if (own) {
+        return {
+          accountId: own.id,
+          login: own.login,
+          source: 'project',
+          sourceProjectId: proj.id,
+          sourceProjectName: proj.name,
+        }
+      }
+    }
+    if (proj && !proj.isGroup) {
+      const repos = await db.repository.listByProject(proj.id)
+      for (const repo of repos) {
+        const groupIds = await db.repository.listGroupIds(repo.id)
+        for (const groupId of groupIds) {
+          const group = await db.project.findById(groupId)
+          if (!group || !group.enabled || !group.monitorEnabled || !group.monitorAccountId?.trim())
+            continue
+          const inherited = accountById.get(group.monitorAccountId.trim())
+          if (inherited) {
+            return {
+              accountId: inherited.id,
+              login: inherited.login,
+              source: 'group',
+              sourceProjectId: group.id,
+              sourceProjectName: group.name,
+            }
+          }
+        }
+      }
+    }
+    const globalAccount = (pool.monitorAccountId ? accountById.get(pool.monitorAccountId) : undefined)
+      ?? (pool.botAccountId ? accountById.get(pool.botAccountId) : undefined)
+    if (globalAccount) {
+      return {
+        accountId: globalAccount.id,
+        login: globalAccount.login,
+        source: 'global',
+      }
+    }
+    return { accountId: null, login: null, source: 'none' }
   },
   async resolveCommitIdentity(remoteUrl: string | null): Promise<{ name: string, email: string } | null> {
     try {

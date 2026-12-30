@@ -11,6 +11,7 @@ import {
   isPrivateChatChannel,
   normalizeChatConfig,
   readChatKnownMembers,
+  resolveEffectiveMemberPermission,
 } from '@/channel/chat'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
@@ -32,7 +33,11 @@ export interface ChatTriggerAuthority {
   account?: string
 }
 
-export async function isChannelAdministrator(channelId: string, name: string | null | undefined): Promise<boolean> {
+export async function isChannelAdministrator(
+  channelId: string,
+  name: string | null | undefined,
+  options?: { scope?: ChatScope, chatId?: string },
+): Promise<boolean> {
   if (await administrator.isAdministrator(channelId, name))
     return true
   const raw = name?.trim()
@@ -44,10 +49,20 @@ export async function isChannelAdministrator(channelId: string, name: string | n
     administrator.identities(channelId),
     readChatKnownMembers(channelId).catch(() => []),
   ])
+  const deniedIds = new Set((config?.access.denyUsers ?? []).map(item => item.trim().toLowerCase()).filter(Boolean))
+  if (deniedIds.has(target))
+    return false
   const adminAccounts = new Set(adminIdentities.map(item => item.trim().toLowerCase()).filter(Boolean))
   const adminUserIds = new Set<string>(adminAccounts)
+  for (const allowUser of config?.access.allowUsers ?? []) {
+    const normalized = allowUser.trim().toLowerCase()
+    if (normalized)
+      adminUserIds.add(normalized)
+  }
   for (const binding of config?.access.bindings ?? []) {
-    if (!adminAccounts.has(binding.account.trim().toLowerCase()))
+    const account = binding.account.trim().toLowerCase()
+    const isAdminAccount = adminAccounts.has(account) || adminUserIds.has(account)
+    if (!isAdminAccount)
       continue
     for (const userId of binding.userIds) {
       const normalized = userId.trim().toLowerCase()
@@ -57,10 +72,20 @@ export async function isChannelAdministrator(channelId: string, name: string | n
   }
   if (adminUserIds.has(target))
     return true
-  return members.some(member =>
-    member.senderName.trim().toLowerCase() === target
-    && adminUserIds.has(member.senderId.trim().toLowerCase()),
-  )
+  const matchedMember = members.find(member => member.senderName.trim().toLowerCase() === target)
+  if (matchedMember) {
+    const memberId = matchedMember.senderId.trim().toLowerCase()
+    if (deniedIds.has(memberId))
+      return false
+    if (adminUserIds.has(memberId))
+      return true
+  }
+  if (config && options?.scope) {
+    const effectivePerm = resolveEffectiveMemberPermission(config, options.scope, options.chatId)
+    if (effectivePerm === 'admin')
+      return true
+  }
+  return false
 }
 
 async function ownAccount(trigger: TriggerRow): Promise<boolean> {

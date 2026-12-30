@@ -28,7 +28,7 @@ import {
   fetchFeishuMessages,
   formatFeishuTextOrPost,
   isFeishuGoneError,
-  replyFeishuMessage,
+  replyFeishuMessageSafe,
   resolveFeishuBaseUrl,
   sendFeishuMessage,
   updateFeishuMessage,
@@ -54,7 +54,7 @@ import {
   prepareFeishuVisualMedia,
   rememberFeishuAskImages,
 } from '@/channel/chat/providers/feishu/deliverables'
-import { getFeishuNameCache, listFeishuChatsCached, resolveFeishuChatName, resolveFeishuMemberNameCached } from '@/channel/chat/providers/feishu/names'
+import { getFeishuNameCache, listFeishuChatsCached, rememberFeishuChatMode, resolveFeishuChatInfo, resolveFeishuMemberNameCached } from '@/channel/chat/providers/feishu/names'
 import {
   normalizeFeishuHistoryItem,
   normalizeFeishuMessage,
@@ -518,7 +518,7 @@ async function sendOutboundRequest(
     inboxKey: string,
   ) => {
     if (replyTargetId) {
-      return replyFeishuMessage(
+      return replyFeishuMessageSafe(
         credentials,
         {
           messageId: replyTargetId,
@@ -526,6 +526,7 @@ async function sendOutboundRequest(
           content: targetContent,
           replyInThread,
           inboxId: inboxKey,
+          ...(request.rootId ? { fallbackRootId: request.rootId } : {}),
         },
         signal,
       )
@@ -662,7 +663,9 @@ async function fetchFeishuHistory(
 
   if (query.mode === 'thread') {
     const limit = Math.max(1, Math.min(query.limit ?? 50, 50))
-    let omtThreadId = query.rootId?.startsWith('omt_') ? query.rootId : undefined
+    let omtThreadId = query.platformThreadId?.startsWith('omt_')
+      ? query.platformThreadId
+      : (query.rootId?.startsWith('omt_') ? query.rootId : undefined)
     const anchorMessageId = query.messageId ?? (query.rootId && !query.rootId.startsWith('omt_') ? query.rootId : undefined)
 
     if (!omtThreadId && anchorMessageId) {
@@ -708,6 +711,22 @@ async function fetchFeishuHistory(
 
   const halfWindow = Math.max(1, Math.min(25, Math.ceil((query.limit ?? 11) / 2)))
   const anchor = query.messageId ? await fetchFeishuMessage(credentials, query.messageId, signal) : null
+  const aroundThreadId = query.platformThreadId?.startsWith('omt_')
+    ? query.platformThreadId
+    : (anchor?.thread_id?.startsWith('omt_') ? anchor.thread_id : undefined)
+  if (aroundThreadId) {
+    const threadItems = await fetchFeishuMessages(
+      credentials,
+      aroundThreadId,
+      { containerType: 'thread', limit: Math.max(1, Math.min(query.limit ?? 30, 50)), sortType: 'ByCreateTimeAsc' },
+      signal,
+    )
+    const mappedThread = threadItems
+      .map(item => normalizeFeishuHistoryItem(item))
+      .filter((item): item is ChatHistoryItem => item !== null)
+    if (mappedThread.length > 0)
+      return sortHistoryChronologically(mappedThread)
+  }
   const anchorTimeNum = anchor?.create_time ? Number(anchor.create_time) : Number.NaN
 
   if (Number.isFinite(anchorTimeNum) && anchorTimeNum > 0) {
@@ -898,8 +917,8 @@ export const feishuDriver: ChatDriver = {
         credentials: ChatCredentials,
         signal?: AbortSignal,
       ) {
-        const name = await resolveFeishuChatName(credentials, chatId, signal)
-        return name ? { chatId: chatId.trim(), name } : null
+        const info = await resolveFeishuChatInfo(credentials, chatId, signal)
+        return info?.name ? info : null
       },
       async listGroups(
         credentials: ChatCredentials,
@@ -997,10 +1016,16 @@ export const feishuDriver: ChatDriver = {
         else if (normalized.senderName && normalized.senderId.startsWith('ou_')) {
           nameCache.set(normalized.senderId, normalized.senderName)
         }
-        if (normalized.scope === 'group' && !normalized.chatTitle) {
-          const resolvedChatTitle = await resolveFeishuChatName(credentials, normalized.chatId, signal).catch(() => undefined)
-          if (resolvedChatTitle)
-            normalized.chatTitle = resolvedChatTitle
+        if (normalized.scope === 'group') {
+          if (normalized.chatMode)
+            rememberFeishuChatMode(credentials, normalized.chatId, normalized.chatMode)
+          if (!normalized.chatTitle || !normalized.chatMode) {
+            const resolvedChat = await resolveFeishuChatInfo(credentials, normalized.chatId, signal).catch(() => undefined)
+            if (resolvedChat?.name && !normalized.chatTitle)
+              normalized.chatTitle = resolvedChat.name
+            if (resolvedChat?.chatMode && !normalized.chatMode)
+              normalized.chatMode = resolvedChat.chatMode
+          }
         }
         if (normalized.text === '[合并转发]' && normalized.messageId) {
           const items = await fetchFeishuMessageItems(credentials, normalized.messageId, signal).catch(() => [])

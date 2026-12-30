@@ -23,7 +23,7 @@ import { getChatDriver } from '@/channel/chat/registry'
 export const DEFAULT_KEYWORD_COALESCE_SECONDS = 3
 export const DEFAULT_INBOUND_DEBOUNCE_SECONDS = 1.8
 export const MAX_KEYWORD_COALESCE_SECONDS = 15
-export const MAX_INBOUND_DEBOUNCE_SECONDS = 5
+export const MAX_INBOUND_DEBOUNCE_SECONDS = 10
 
 export interface ChatScenarioPresetSpec {
   directEnabled: boolean
@@ -98,6 +98,7 @@ export const CHAT_MEMBER_PERMISSION_LABELS: Record<ChatGroupMemberPermission, st
   chat_only: '仅聊天',
   readonly: '只读查询',
   propose: '只读 + 提议待批',
+  admin: '等同管理员',
 }
 
 export const CHAT_SCENARIO_PRESET_LABELS: Record<ChatGroupScenarioPreset, string> = {
@@ -483,7 +484,7 @@ function normalizeObserverConfig(value: unknown): ChatObserverConfig {
 }
 
 export function normalizeMemberPermission(value: unknown): ChatMemberPermission | undefined {
-  if (value === 'disabled' || value === 'chat_only' || value === 'readonly' || value === 'propose')
+  if (value === 'disabled' || value === 'chat_only' || value === 'readonly' || value === 'propose' || value === 'admin')
     return value
   return undefined
 }
@@ -855,7 +856,7 @@ export function evaluateChatAccess(
     return {
       allowed: true,
       denied: false,
-      role: 'member',
+      role: effectivePermission === 'admin' ? 'admin' : 'member',
       permission: effectivePermission,
       ...caps,
       ...(base.account ? { account: base.account } : {}),
@@ -889,7 +890,18 @@ export function isApprovalAllowed(
   userId: string,
   administrators: readonly string[] = [],
   channelId?: MessagingChannelId,
+  scope?: ChatScope,
+  chatId?: string,
 ): boolean {
+  if (scope) {
+    return evaluateChatAccess(config, {
+      channelId,
+      userId,
+      scope,
+      chatId,
+      administrators,
+    }).role === 'admin'
+  }
   return checkUserAccess(config, userId, administrators, channelId).isAdmin
 }
 

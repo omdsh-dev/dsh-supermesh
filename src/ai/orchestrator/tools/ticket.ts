@@ -19,12 +19,12 @@ import {
   resolveEffectiveTicketPolicy,
 } from '@/channel/chat'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { isChannelAdministrator, latestTriggerStrength, resolveChatTriggerAuthority } from '@/service/admission'
 import { authorization, authorizationDenialMessage } from '@/service/authorization'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
-import { repository as repositoryService } from '@/service/repository'
 import { session } from '@/service/session'
 import { setting } from '@/service/setting'
 import { ticketIssues } from '@/service/ticket-issues'
@@ -36,13 +36,10 @@ type DispatchWorkflow = typeof WORKFLOW_VALUES[number]
 const DELIVERY_MODES = ['code', 'task'] as const
 
 async function resolveProjectRepositories(projectId: string, requested?: readonly string[]): Promise<{ ids: string[], slugs: string[] }> {
-  let repos = await db.repository.listByProject(projectId)
-  let enabled = repos.filter(repo => repo.enabled === 1)
-  if (!enabled.length) {
-    await repositoryService.ensureDefaultWorkspace(projectId)
-    repos = await db.repository.listByProject(projectId)
-    enabled = repos.filter(repo => repo.enabled === 1)
-  }
+  const repos = await db.repository.listByProject(projectId)
+  const enabled = repos.filter(repo => repo.enabled === 1)
+  if (!enabled.length)
+    throw new Error('目标项目当前没有已启用的仓库。请勿静默初始化空仓，先询问人类是否通过 request_add_repository 接入或启用对应仓库。')
   const uniqueRequested = requested ? [...new Set(requested.map(id => id.trim()).filter(Boolean))] : []
   if (uniqueRequested.length) {
     const byId = new Map(repos.map(repo => [repo.id, repo]))
@@ -168,7 +165,7 @@ export const dispatch_ticket = defineTool({
         throw new Error('路由项目工作流必须提供 message 或 description')
 
       const project = await db.project.findById(refs.resolve('p', args.projectId.trim()))
-      if (!project || project.isDefault)
+      if (!project || project.isDefault || !(await db.mainAgent.isProjectVisible(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, project.id)))
         throw new Error('项目不存在')
       if (!project.enabled)
         throw new Error('项目未启用，不能路由工作流')
@@ -315,7 +312,7 @@ export const dispatch_ticket = defineTool({
       triggerId: args.triggerId?.trim() || undefined,
     })
     const project = await db.project.findById(projectId)
-    if (!project || project.isDefault)
+    if (!project || project.isDefault || !(await db.mainAgent.isProjectVisible(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, project.id)))
       throw new Error('项目不存在')
     if (!project.enabled)
       throw new Error('项目未启用，不能派单')

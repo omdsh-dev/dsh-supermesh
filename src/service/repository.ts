@@ -5,21 +5,26 @@ import type {
   CloneRemoteRepositoryInput,
   InitLocalRepositoryInput,
   ProjectRow,
+  RemoveRepositoryOptions,
+  RemoveRepositoryResult,
   RepoActionPayload,
   RepositoryMutationResult,
   RepositoryRow,
   UpdateRepositoryInput,
 } from '@/service/repository.types'
 import { randomUUID } from 'node:crypto'
+import { rm } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_TICKET_WORKSPACES_HOME, isForbiddenRepoPath, managedRepoDir } from '@/config/paths'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { normalizeRepositorySlug } from '@/database/models/repository'
 import { server } from '@/server'
+import { setting } from '@/service/setting'
 import { worktree } from '@/service/worktree'
-import { parseCloneRemote, tryParseGitRemote } from '@/utils/repository'
+import { normalizeGitRemoteKey, parseCloneRemote, tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 import { workspaceDirectory } from '@/utils/workspace'
 
@@ -43,7 +48,20 @@ async function gitlabChannelHost(): Promise<string | undefined> {
   return (await db.channel.findById('gitlab'))?.host ?? undefined
 }
 
-async function resolveOrCreateProject(input: { projectId?: string, projectName?: string }, fallbackName: string): Promise<ProjectRow> {
+async function grantProjectToMainAgent(projectId: string, mainAgentId?: string | null): Promise<void> {
+  const targetId = mainAgentId?.trim() || DEFAULT_MAIN_AGENT_ID
+  if (targetId === DEFAULT_MAIN_AGENT_ID)
+    await db.mainAgent.ensureDefault()
+  const agent = await db.mainAgent.findById(targetId)
+  if (!agent)
+    return
+  await db.mainAgent.grantProject(agent.id, projectId)
+}
+
+async function resolveOrCreateProject(
+  input: { projectId?: string, projectName?: string, mainAgentId?: string | null },
+  fallbackName: string,
+): Promise<ProjectRow> {
   const explicitId = input.projectId?.trim()
   if (explicitId) {
     const existing = await db.project.findById(explicitId)
@@ -51,11 +69,19 @@ async function resolveOrCreateProject(input: { projectId?: string, projectName?:
       throw new Error('project_not_found')
     if (!existing.isGroup)
       throw new Error('project_not_group')
+    if (input.mainAgentId?.trim())
+      await grantProjectToMainAgent(existing.id, input.mainAgentId)
     return existing
   }
   const name = validateDisplayName(input.projectName, fallbackName)
   const id = `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
-  return db.project.createProject({ id, name })
+  const created = await db.project.createProject({
+    id,
+    name,
+    ...(input.mainAgentId?.trim() ? { defaultMainAgentId: input.mainAgentId.trim() } : {}),
+  })
+  await grantProjectToMainAgent(created.id, input.mainAgentId)
+  return created
 }
 
 async function allocateSlug(projectId: string, desired: string): Promise<string> {
@@ -103,12 +129,43 @@ function normalizeRemoteUrl(raw: string | null | undefined, gitlabHost?: string)
 }
 
 async function findRepositoryByNormalizedRemote(remoteUrl: string, gitlabHost?: string): Promise<RepositoryRow | undefined> {
-  const target = remoteUrl.toLowerCase()
+  const targetKey = normalizeGitRemoteKey(remoteUrl, gitlabHost)
+  if (!targetKey)
+    return undefined
   const all = await db.repository.listAll()
   return all.find((repo) => {
-    const normalized = normalizeRemoteUrl(repo.remoteUrl, gitlabHost)
-    return Boolean(normalized && normalized.toLowerCase() === target)
+    const key = normalizeGitRemoteKey(repo.remoteUrl, gitlabHost)
+    return Boolean(key && key === targetKey)
   })
+}
+
+async function reuseExistingRepositoryForScope(
+  existing: RepositoryRow,
+  input: { projectId?: string, mainAgentId?: string | null },
+): Promise<RepositoryMutationResult> {
+  let repo = existing
+  const targetGroupId = input.projectId?.trim()
+  if (targetGroupId) {
+    const targetGroup = await db.project.findById(targetGroupId)
+    if (!targetGroup)
+      throw new Error('project_not_found')
+    if (!targetGroup.isGroup)
+      throw new Error('project_not_group')
+    const moved = await db.repository.move(repo.id, targetGroup.id, { enabled: 1 })
+    repo = moved ?? repo
+    if (input.mainAgentId?.trim())
+      await grantProjectToMainAgent(targetGroup.id, input.mainAgentId)
+    return { project: targetGroup, repository: repo, reused: true }
+  }
+  if (!repo.enabled)
+    repo = (await db.repository.save(repo.id, { enabled: 1 })) ?? repo
+  const ownerId = repo.standaloneProjectId ?? repo.projectId
+  const owner = await db.project.findById(ownerId) ?? await db.project.findById(repo.projectId)
+  if (!owner)
+    throw new Error('project_not_found')
+  if (input.mainAgentId?.trim())
+    await grantProjectToMainAgent(owner.id, input.mainAgentId)
+  return { project: owner, repository: repo, reused: true }
 }
 
 async function persistCreatedRepository(input: {
@@ -216,7 +273,8 @@ export const repository = defineService({
   },
   async addLocal(input: AddLocalRepositoryInput): Promise<RepositoryMutationResult> {
     const rawDir = input.directory?.trim()
-    if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir))
+    const reposBaseDir = (await setting.load()).reposBaseDir
+    if (!rawDir || !isAbsolute(rawDir) || isForbiddenRepoPath(rawDir, reposBaseDir))
       throw new Error('forbidden_repository_path')
     if (isInside(DSH_TICKET_WORKSPACES_HOME, rawDir))
       throw new Error('forbidden_repository_path')
@@ -229,11 +287,15 @@ export const repository = defineService({
 
     const existing = await db.repository.findByDirectory(facts.directory)
     if (existing) {
+      if (input.reuseExisting)
+        return reuseExistingRepositoryForScope(existing, input)
       if (input.projectId && existing.projectId !== input.projectId)
         throw new Error('repository_already_registered')
       const owner = await db.project.findById(existing.projectId)
       if (!owner)
         throw new Error('project_not_found')
+      if (input.mainAgentId?.trim())
+        await grantProjectToMainAgent(owner.id, input.mainAgentId)
       if (!facts.isGit)
         return { project: owner, repository: existing }
       const remoteUrl = existing.remoteUrl?.trim() || normalizeRemoteUrl(facts.remoteUrl, gitlabHost)
@@ -249,10 +311,13 @@ export const repository = defineService({
     }
 
     const remoteUrl = facts.isGit ? normalizeRemoteUrl(facts.remoteUrl, gitlabHost) : null
-    if (!input.projectId?.trim() && remoteUrl) {
+    if (remoteUrl) {
       const duplicate = await findRepositoryByNormalizedRemote(remoteUrl, gitlabHost)
-      if (duplicate)
+      if (duplicate) {
+        if (input.reuseExisting)
+          return reuseExistingRepositoryForScope(duplicate, input)
         throw new Error('repository_remote_already_registered')
+      }
     }
     const repoName = validateDisplayName(input.name, basename(facts.directory))
     const project = await resolveOrCreateProject(input, repoName)
@@ -277,11 +342,14 @@ export const repository = defineService({
       throw new Error('invalid_repository_remote')
     const gitlabHost = await gitlabChannelHost()
     const isFileUrl = /^file:\/\//i.test(rawUrl)
-    const normalizedInputRemote = isFileUrl ? null : normalizeRemoteUrl(rawUrl, gitlabHost)
+    const normalizedInputRemote = normalizeRemoteUrl(rawUrl, gitlabHost)
     if (normalizedInputRemote) {
       const duplicate = await findRepositoryByNormalizedRemote(normalizedInputRemote, gitlabHost)
-      if (duplicate)
+      if (duplicate) {
+        if (input.reuseExisting)
+          return reuseExistingRepositoryForScope(duplicate, input)
         throw new Error('repository_remote_already_registered')
+      }
     }
     const parsed = isFileUrl ? null : parseCloneRemote(rawUrl, gitlabHost)
     const fallbackName = parsed?.name ?? basename(rawUrl.replace(/\.git$/i, ''))
@@ -289,15 +357,16 @@ export const repository = defineService({
     const project = await resolveOrCreateProject(input, repoName)
     const slug = await allocateSlug(project.id, input.slug || repoName)
 
+    const reposBaseDir = (await setting.load()).reposBaseDir
     let targetDir: string
     if (input.directory?.trim()) {
       const candidate = resolve(input.directory.trim())
-      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate))
+      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate, reposBaseDir))
         throw new Error('forbidden_repository_path')
       targetDir = candidate
     }
     else {
-      targetDir = managedRepoDir(project.id, slug)
+      targetDir = managedRepoDir(project.id, slug, reposBaseDir)
     }
 
     const cloned = await worktree.clone(rawUrl, targetDir, gitlabHost, signal)
@@ -326,15 +395,16 @@ export const repository = defineService({
     const project = await resolveOrCreateProject(input, repoName)
     const slug = await allocateSlug(project.id, input.slug || repoName)
 
+    const reposBaseDir = (await setting.load()).reposBaseDir
     let targetDir: string
     if (input.directory?.trim()) {
       const candidate = resolve(input.directory.trim())
-      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate))
+      if (!isAbsolute(candidate) || isForbiddenRepoPath(candidate, reposBaseDir))
         throw new Error('forbidden_repository_path')
       targetDir = candidate
     }
     else {
-      targetDir = managedRepoDir(project.id, slug)
+      targetDir = managedRepoDir(project.id, slug, reposBaseDir)
     }
 
     const initialized = await worktree.init(targetDir, input.defaultBranch?.trim() || 'main', signal)
@@ -356,6 +426,7 @@ export const repository = defineService({
     const changes = {
       ...(patch.name !== undefined ? { name: validateDisplayName(patch.name, current.name) } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
+      ...(patch.monitorEnabled !== undefined ? { monitorEnabled: patch.monitorEnabled ? 1 : 0 } : {}),
       ...(patch.defaultBranch !== undefined ? { defaultBranch: patch.defaultBranch?.trim() || null } : {}),
     }
     const target = patch.addProjectId ?? patch.projectId
@@ -392,7 +463,8 @@ export const repository = defineService({
         return restored ?? existingWorkspace
       }
       const slug = await allocateSlug(projectId, 'workspace')
-      const targetDir = managedRepoDir(projectId, slug)
+      const reposBaseDir = (await setting.load()).reposBaseDir
+      const targetDir = managedRepoDir(projectId, slug, reposBaseDir)
       const initialized = await worktree.init(targetDir, 'main', signal)
       return persistCreatedRepository({
         projectId,
@@ -411,8 +483,34 @@ export const repository = defineService({
     ensuringDefaultWorkspace.set(projectId, task)
     return task
   },
-  async remove(id: string): Promise<boolean> {
-    return db.repository.remove(id)
+  async remove(id: string, options?: RemoveRepositoryOptions): Promise<RemoveRepositoryResult> {
+    const outcome = await db.repository.removeWithStandaloneCleanup(id)
+    if (!outcome.deleted || !outcome.repository)
+      return { deleted: false, deletedProjectId: null, directoryDeleted: false }
+
+    for (const wt of outcome.worktrees)
+      await worktree.removeRepoWorktree(outcome.repository.directory, wt.worktreePath, { deleteBranch: wt.branch }).catch(() => undefined)
+
+    let directoryDeleted = false
+    const reposBaseDir = (await setting.load()).reposBaseDir
+    const canDeleteDirectory = Boolean(
+      options?.deleteDirectory
+      && (outcome.repository.sourceKind === 'clone' || outcome.repository.sourceKind === 'init')
+      && !isForbiddenRepoPath(outcome.repository.directory, reposBaseDir),
+    )
+    if (canDeleteDirectory) {
+      try {
+        await rm(outcome.repository.directory, { recursive: true, force: true })
+        directoryDeleted = true
+      }
+      catch {}
+    }
+
+    return {
+      deleted: true,
+      deletedProjectId: outcome.deletedProjectId,
+      directoryDeleted,
+    }
   },
   async executeRepoAction(payload: RepoActionPayload): Promise<RepositoryMutationResult> {
     if (payload.sourceKind === 'local') {
@@ -425,6 +523,8 @@ export const repository = defineService({
         name: payload.name,
         slug: payload.slug,
         defaultBranch: payload.defaultBranch,
+        mainAgentId: payload.mainAgentId,
+        reuseExisting: true,
       })
     }
     if (payload.sourceKind === 'clone') {
@@ -438,6 +538,8 @@ export const repository = defineService({
         slug: payload.slug,
         directory: payload.directory,
         defaultBranch: payload.defaultBranch,
+        mainAgentId: payload.mainAgentId,
+        reuseExisting: true,
       })
     }
     if (payload.sourceKind === 'init') {
@@ -451,6 +553,7 @@ export const repository = defineService({
         slug: payload.slug,
         directory: payload.directory,
         defaultBranch: payload.defaultBranch,
+        mainAgentId: payload.mainAgentId,
       })
     }
     throw new Error('invalid_repository_source_kind')

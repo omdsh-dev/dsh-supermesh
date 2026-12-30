@@ -1,6 +1,7 @@
 import { defineHandler } from 'h3'
 import { project } from '@/service/project'
 import { session } from '@/service/session'
+import { parseProjectWorktreeHooks } from '@/types/worktree-hooks'
 
 export default defineHandler(async () => {
   const projects = await project.list()
@@ -18,6 +19,12 @@ export default defineHandler(async () => {
     }
     return {
       ...item,
+      monitorEnabled: Boolean(item.monitorEnabled),
+      worktreeHooks: parseProjectWorktreeHooks(item.worktreeHooks),
+      repositories: item.repositories.map(repo => ({
+        ...repo,
+        monitorEnabled: Boolean(repo.monitorEnabled),
+      })),
       uiVideoDemo: item.uiVideoDemo === null ? null : Boolean(item.uiVideoDemo),
       session: { sessionId, status },
     }

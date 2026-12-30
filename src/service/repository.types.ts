@@ -11,6 +11,8 @@ export interface AddLocalRepositoryInput {
   name?: string
   slug?: string
   defaultBranch?: string
+  mainAgentId?: string | null
+  reuseExisting?: boolean
 }
 
 export interface CloneRemoteRepositoryInput {
@@ -21,6 +23,8 @@ export interface CloneRemoteRepositoryInput {
   slug?: string
   directory?: string
   defaultBranch?: string
+  mainAgentId?: string | null
+  reuseExisting?: boolean
 }
 
 export interface InitLocalRepositoryInput {
@@ -30,20 +34,33 @@ export interface InitLocalRepositoryInput {
   slug?: string
   directory?: string
   defaultBranch?: string
+  mainAgentId?: string | null
 }
 
 export interface UpdateRepositoryInput {
   name?: string
   enabled?: boolean
+  monitorEnabled?: boolean
   projectId?: string | null
   addProjectId?: string
   removeProjectId?: string
   defaultBranch?: string | null
 }
 
+export interface RemoveRepositoryOptions {
+  deleteDirectory?: boolean
+}
+
+export interface RemoveRepositoryResult {
+  deleted: boolean
+  deletedProjectId: string | null
+  directoryDeleted: boolean
+}
+
 export interface RepositoryMutationResult {
   project: ProjectRow
   repository: RepositoryRow
+  reused?: boolean
 }
 
 export interface RepoActionPayload {
@@ -55,6 +72,7 @@ export interface RepoActionPayload {
   name?: string
   slug?: string
   defaultBranch?: string
+  mainAgentId?: string | null
 }
 
 export interface RepoActionOutcome {

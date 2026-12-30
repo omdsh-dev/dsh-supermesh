@@ -4,7 +4,7 @@ import type {
   ChatHistoryItem,
   ChatInboundMessage,
 } from '@/channel/chat/types'
-import type { ChatScope } from '@/types/chat'
+import type { ChatGroupMode, ChatScope } from '@/types/chat'
 
 const MENTION_PLACEHOLDER_RE = /@_user_\d+/g
 const MENTION_ALL_RE = /@_all\b/g
@@ -439,9 +439,13 @@ export function normalizeFeishuMessage(
     return null
 
   const parentId = typeof message.parent_id === 'string' && message.parent_id.trim() ? message.parent_id.trim() : undefined
-  const rootId = typeof message.root_id === 'string' && message.root_id.trim() ? message.root_id.trim() : undefined
+  const rawRootId = typeof message.root_id === 'string' && message.root_id.trim() ? message.root_id.trim() : undefined
   const platformThreadId = typeof message.thread_id === 'string' && message.thread_id.trim() ? message.thread_id.trim() : undefined
+  const rootId = rawRootId ?? (platformThreadId && parentId ? parentId : undefined)
   const replyToMessageId = parentId ?? rootId
+  const chatMode: ChatGroupMode | undefined = scope === 'group'
+    ? (chatType === 'topic_group' || (Boolean(platformThreadId) && !rawRootId && !parentId) ? 'topic' : undefined)
+    : undefined
 
   const directMention = mentions.some(m => isBotMention(m, ctx))
   const mentionedOthers = mentions.some(m => !isBotMention(m, ctx) && !isAllMention(m))
@@ -464,6 +468,7 @@ export function normalizeFeishuMessage(
     messageId,
     scope,
     chatId,
+    ...(chatMode ? { chatMode } : {}),
     senderId,
     senderName,
     ...(isBot ? { isBot: true } : {}),

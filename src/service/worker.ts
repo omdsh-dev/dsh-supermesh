@@ -5,12 +5,10 @@ import type { Selectable } from 'kysely'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { DB, WorkerPriority } from '@/database/types'
 import type { TransientFailure } from '@/utils/worker-retry'
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { access, realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { promisify } from 'node:util'
 import { joinAssistantStreamText } from '@deepseek-ai/dsh-llm'
 import { getServerContext } from 'dsh-h3/utils'
 import { isBotChannelId } from '@/channel/bot'
@@ -36,13 +34,12 @@ import { ticketMedia } from '@/service/ticket-media'
 import { timeline } from '@/service/timeline'
 import { formatWorkerDispatchPrompt } from '@/service/worker.prompt'
 import { worktree } from '@/service/worktree'
+import { detectMonorepo } from '@/utils/monorepo'
 import { defineService } from '@/utils/service'
 import { isSessionContentionError, isSessionContentionMessage, sessionErrorMessage } from '@/utils/session-errors'
 import { summarizeTicketPullRequests, workerAwaitingReport } from '@/utils/ticket-state'
 import { decideTransientRetry, formatFailureDiagnostic, MAX_TRANSIENT_RETRIES } from '@/utils/worker-retry'
 import { canStartWorker, countWorkerSlots, normalizeWorkerPriority } from '@/utils/worker-slots'
-
-const execGit = promisify(execFile)
 
 const eventQueues = new Map<string, Promise<void>>()
 let recoveryId = randomUUID()
@@ -71,25 +68,8 @@ async function allPullRequestsSettled(ticketId: string): Promise<boolean> {
 }
 
 async function repoHasLocalChanges(repo: { directory: string, worktreePath: string | null, branch: string | null, baseBranch: string | null, defaultBranch: string | null }): Promise<boolean> {
-  const cwd = repo.worktreePath && await access(repo.worktreePath).then(() => true, () => false)
-    ? repo.worktreePath
-    : repo.directory
-  if (!(await access(cwd).then(() => true, () => false)))
-    return false
-  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-  const statusOut = await execGit('git', ['status', '--porcelain=v1'], { cwd, timeout: 15_000, windowsHide: true, env })
-    .then(res => res.stdout.trim(), () => '')
-  if (statusOut.length > 0)
-    return true
-  const baseBranch = repo.baseBranch || repo.defaultBranch || await worktree.detectDefaultBranch(cwd).catch(() => null)
-  if (!baseBranch)
-    return true
-  const compareTarget = repo.worktreePath ? 'HEAD' : (repo.branch || 'HEAD')
-  const aheadRaw = await execGit('git', ['rev-list', '--count', `${baseBranch}..${compareTarget}`], { cwd, timeout: 15_000, windowsHide: true, env })
-    .then(res => res.stdout.trim(), () => null)
-  if (aheadRaw === null)
-    return true
-  return (Number.parseInt(aheadRaw, 10) || 0) > 0
+  const state = await worktree.inspectChangeState(repo)
+  return state.hasChanges
 }
 
 function samePath(left: string, right: string): boolean {
@@ -188,7 +168,7 @@ const dispatchNoticeId = (ticketId: string): string => `supermesh:dispatch:${tic
 
 const archiveEndedWorkers = singlet(
   (ticketId: string) => `worker:archive:${ticketId}`,
-  async (ticketId: string): Promise<void> => {
+  async (ticketId: string, options?: { closeReason?: import('@/types/worktree-hooks').WorktreeCloseReason }): Promise<void> => {
     const ticket = await db.ticket.findById(ticketId)
     if (!ticket)
       return
@@ -211,7 +191,9 @@ const archiveEndedWorkers = singlet(
     }
     if (finished) {
       const repos = await db.ticketRepository.listWithRepositoryByTicket(ticketId)
-      await worktree.cleanupTicketWorkspace(ticketId, repos).catch(() => undefined)
+      const closeReason = options?.closeReason ?? (ticket.status === 'cancelled' ? 'cancelled' : 'gc')
+      const forceDirty = closeReason === 'dismissed'
+      await worktree.cleanupTicketWorkspace(ticketId, repos, { closeReason, forceDirty }).catch(() => undefined)
       const now = new Date().toISOString()
       for (const repo of repos) {
         if (repo.worktreePath && !(await access(repo.worktreePath).then(() => true, () => false)))
@@ -240,6 +222,8 @@ async function sweepClosedWorkers(): Promise<void> {
     if (!archived.has(ended.id))
       tickets.add(ended.ticketId)
   }
+  for (const row of await db.ticketRepository.listClosedTicketWorktrees())
+    tickets.add(row.ticketId)
   if (!tickets.size)
     return
   for (const ticketId of tickets) {
@@ -803,20 +787,22 @@ export const worker = defineService({
           }))
           const dispatched = Boolean(existing) && await session.dispatched(workerRow.id)
           const uiVideoDemo = setting.resolveUiVideoDemo(project, settings)
+          const promptRepositories = await Promise.all(latestRepos.map(async repo => ({
+            name: repo.repositoryName,
+            slug: repo.repositorySlug,
+            branch: repo.branch,
+            baseBranch: repo.baseBranch ?? repo.defaultBranch,
+            remoteUrl: repo.remoteUrl,
+            worktreePath: repo.worktreePath,
+            monorepo: await detectMonorepo(repo.worktreePath ?? repo.directory).catch(() => null),
+          })))
           const prompt = formatWorkerDispatchPrompt({
             ticket: { ...ticket, workspaceDir: targetDir },
             worktree: !direct,
             plainDirectory: direct && (await Promise.all(latestRepos.map(repo => repositoryService.gitAvailable(repo.repositoryId)))).some(available => !available),
             settings: { ...settings, uiVideoDemo },
             sources,
-            repositories: latestRepos.map(repo => ({
-              name: repo.repositoryName,
-              slug: repo.repositorySlug,
-              branch: repo.branch,
-              baseBranch: repo.baseBranch ?? repo.defaultBranch,
-              remoteUrl: repo.remoteUrl,
-              worktreePath: repo.worktreePath,
-            })),
+            repositories: promptRepositories,
             inputMedia: inputMedia.map(item => ({
               name: item.name,
               path: item.path,

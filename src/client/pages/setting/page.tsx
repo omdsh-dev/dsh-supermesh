@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { PatchApiSupermeshSettingBody } from '@/client/apis/index.type'
 import type { RuntimeSettings } from '@/client/store/setting'
 import type { InferredMode } from '@/types/admission'
+import type { WorktreeHooksConfig } from '@/types/worktree-hooks'
 import {
   IconAgentPresetOutlineRegular,
   IconBranchOutlineRegular,
@@ -22,6 +23,7 @@ import { General } from '@/client/pages/setting/components/general'
 import { MainAgents } from '@/client/pages/setting/components/main-agents'
 import { Runtime } from '@/client/pages/setting/components/runtime'
 import { administratorSignature, GROUPS, LIMITS } from '@/client/store/setting'
+import { DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS } from '@/types/worktree-hooks'
 
 export type SettingNotice = 'saved' | 'refreshed'
 type EditableSection = 'general' | 'runtime'
@@ -30,6 +32,7 @@ function toRuntime(value: {
   administrators: string[]
   inferred: InferredMode
   publicBaseUrl?: string | null
+  reposBaseDir?: string | null
   maxWorkers: number
   humanReservedSlots: number
   backgroundLimitMinutes: number
@@ -40,12 +43,14 @@ function toRuntime(value: {
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
   memoryLimits?: { maxTotalChars: number, maxEntries: number, maxEntryChars: number }
+  worktreeHooks?: WorktreeHooksConfig
 }): RuntimeSettings {
-  const { administrators, inferred, publicBaseUrl, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, uiVideoDemo, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits } = value
+  const { administrators, inferred, publicBaseUrl, reposBaseDir, maxWorkers, humanReservedSlots, backgroundLimitMinutes, autoMerge, autoMergeMaxLines, uiVideoDemo, autoArchiveWorkers, deliveryMaxAttempts, deliveryRetryCeilingSeconds, memoryLimits, worktreeHooks } = value
   return {
     administrators,
     inferred,
     publicBaseUrl: publicBaseUrl ?? '',
+    reposBaseDir: reposBaseDir ?? '',
     maxWorkers,
     humanReservedSlots,
     backgroundLimitMinutes,
@@ -58,6 +63,12 @@ function toRuntime(value: {
     memoryMaxTotalChars: memoryLimits?.maxTotalChars ?? 8000,
     memoryMaxEntries: memoryLimits?.maxEntries ?? 40,
     memoryMaxEntryChars: memoryLimits?.maxEntryChars ?? 500,
+    worktreeStartCommand: worktreeHooks?.start?.command ?? '',
+    worktreeStartTimeoutSeconds: worktreeHooks?.start?.timeoutSeconds ?? DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS,
+    worktreeEndCommand: worktreeHooks?.end?.command ?? '',
+    worktreeEndTimeoutSeconds: worktreeHooks?.end?.timeoutSeconds ?? DEFAULT_WORKTREE_HOOK_TIMEOUT_SECONDS,
+    worktreeEndOnlyWhenChanged: worktreeHooks?.end?.onlyWhenChanged ?? true,
+    worktreeEndOnFailure: worktreeHooks?.end?.onFailure ?? 'keep',
   }
 }
 
@@ -131,6 +142,7 @@ export function Setting(): ReactNode {
     administratorSignature(draft.administrators) !== administratorSignature(baseline.administrators)
     || draft.inferred !== baseline.inferred
     || draft.publicBaseUrl.trim() !== baseline.publicBaseUrl.trim()
+    || draft.reposBaseDir.trim() !== baseline.reposBaseDir.trim()
     || draft.autoArchiveWorkers !== baseline.autoArchiveWorkers
   )
   const runtimeDirty = draft !== null && baseline !== null && GROUPS.runtime.some(key => draft[key] !== baseline[key])
@@ -164,7 +176,7 @@ export function Setting(): ReactNode {
   else {
     content = (
       <Switch value={activeSection}>
-        <Case cond="general"><General value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
+        <Case cond="general"><General value={draft} baseline={baseline} defaultReposBaseDir={setting.data?.defaultReposBaseDir} pending={saveSetting.isPending} failed={failed === 'general'} onChange={change} onDiscard={() => discard('general')} onSave={patch => save(patch, 'general')} /></Case>
         <Case cond="runtime"><Runtime value={draft} baseline={baseline} pending={saveSetting.isPending} failed={failed === 'runtime'} onChange={change} onDiscard={() => discard('runtime')} onSave={patch => save(patch, 'runtime')} /></Case>
       </Switch>
     )

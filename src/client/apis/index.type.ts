@@ -1,27 +1,33 @@
 export type GetApiSupermeshProjectResponse = {
+  monitorEnabled: false | true;
+  worktreeHooks: null | { mode: "disabled" | "inherit" | "override"; start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
+  repositories: { monitorEnabled: false | true; available: false | true; gitAvailable: false | true; monorepo: null | { tool: "pnpm" | "npm" | "yarn" | "cargo" | "go" | "turbo" | "nx" | "lerna" | "uv" | "git-submodules"; tools: ("pnpm" | "npm" | "yarn" | "cargo" | "go" | "turbo" | "nx" | "lerna" | "uv" | "git-submodules")[]; packages: { path: string; name: null | string }[]; totalPackages: number; truncated: false | true }; id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" }[];
   uiVideoDemo: null | false | true;
   session: { sessionId: null | string; status: "queued" | "running" | "background" | "idle" | "not_created" };
   available: false | true;
-  repositories: { available: false | true; gitAvailable: false | true; id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" }[];
   collection: null | { ok: false | true; reasons: string[]; collectedAt: string };
+  visibleMainAgentIds: string[];
+  monitorEffective: { accountId: null | string; login: null | string; source: "project" | "none" | "group" | "global"; sourceProjectId?: undefined | string; sourceProjectName?: undefined | string } & { enabled: false | true };
   id: string;
   createdAt: string;
   updatedAt: string;
   name: string;
   enabled: number;
+  monitorAccountId: null | string;
   isDefault: number;
   isGroup: number;
   orchestratorSessionId: null | string;
   defaultMainAgentId: null | string;
 }[];
-export type PostApiSupermeshProjectResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; isDefault: number; isGroup: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string } & { uiVideoDemo: null | false | true };
-export type PostApiSupermeshProjectSyncResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string }[];
-export type PatchApiSupermeshProjectidResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; isDefault: number; isGroup: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string } & { uiVideoDemo: null | false | true };
+export type PostApiSupermeshProjectResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorAccountId: null | string; isDefault: number; isGroup: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string } & { uiVideoDemo: null | false | true; monitorEnabled: false | true; worktreeHooks: null | { mode: "disabled" | "inherit" | "override"; start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } } };
+export type PostApiSupermeshProjectSyncResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorEnabled: number; monitorAccountId: null | string; worktreeHooks: null | string; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string }[];
+export type PatchApiSupermeshProjectidResponse = { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorAccountId: null | string; isDefault: number; isGroup: number; orchestratorSessionId: null | string; defaultMainAgentId: null | string } & { uiVideoDemo: null | false | true; monitorEnabled: false | true; worktreeHooks: null | { mode: "disabled" | "inherit" | "override"; start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } } };
 export type DeleteApiSupermeshProjectidResponse = { ok: true; id: string };
 export type PutApiSupermeshProjectidSessionResponse = { sessionId: string };
-export type PostApiSupermeshRepositoryResponse = { project: { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string }; repository: { id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" } };
-export type PatchApiSupermeshRepositoryidResponse = { id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" };
-export type DeleteApiSupermeshRepositoryidResponse = { ok: true; id: string };
+export type PostApiSupermeshRepositoryResponse = { project: { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorEnabled: number; monitorAccountId: null | string; worktreeHooks: null | string; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string }; repository: { id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorEnabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" }; reused?: undefined | false | true };
+export type PatchApiSupermeshRepositoryidResponse = { id: string; projectId: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorEnabled: number; standaloneProjectId: null | string; slug: string; workspaceId: null | string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init" };
+export type DeleteApiSupermeshRepositoryidResponse = { ok: true; id: string; deletedProjectId: null | string; directoryDeleted: false | true };
+export type DeleteApiSupermeshRepositoryidQueryDeleteDirectory = undefined | string;
 export type GetApiSupermeshTicketResponse = {
   data: {
     timeline: null | { available: false | true; activeTreeId: null | string; progress: [number, number]; tasks: { id: string; parent: null | string; title: string; status: "pending" | "done" | "active" | "paused" | "blocked" | "retired"; priority: null | "P0" | "P1" | "P2" | "P3"; note: string; done: [number, number] }[]; activeTask: null | { id: string; title: string; status: "pending" | "done" | "active" | "paused" | "blocked" | "retired"; priority: null | "P0" | "P1" | "P2" | "P3" }; latestReport: null | { id: string; end: number; progress: string[]; uncertainties: string[]; userActions: string[] } };
@@ -87,7 +93,7 @@ export type GetApiSupermeshTicketidResponse = {
   needsHuman: false | true;
   pendingAsk: false | true;
   prSummary: { prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; prCount: number };
-  project: null | { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string };
+  project: null | { id: string; createdAt: string; updatedAt: string; name: string; enabled: number; monitorEnabled: number; monitorAccountId: null | string; worktreeHooks: null | string; isDefault: number; isGroup: number; uiVideoDemo: null | number; orchestratorSessionId: null | string; defaultMainAgentId: null | string };
   repositories: { repositoryName: string; repositorySlug: string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init"; status: "pending" | "ready" | "merged" | "closed" | "rejected"; createdAt: string; ticketId: string; updatedAt: string; repositoryId: string; worktreePath: null | string; branch: null | string; baseBranch: null | string; prUrl: null | string; prState: null | "open" | "merged" | "closed"; ciState: null | "pending" | "running" | "passing" | "failing"; mergeMethod: null | string; mergedAt: null | string; mergeError: null | string }[];
   media: { id: string; role: "input" | "output"; kind: "image" | "file"; name: string; mimeType: null | string; caption: null | string; url: string; createdAt: string }[];
   timeline: null | {
@@ -413,7 +419,7 @@ export type GetApiSupermeshPendingResponse = {
           adminNotices?: undefined | { userId: string; remoteMessageId: string }[];
           createdAt: string;
         };
-    repoAction?: undefined | null | { sourceKind: "local" | "clone" | "init"; projectId?: undefined | string; projectName?: undefined | string; directory?: undefined | string; url?: undefined | string; name?: undefined | string; slug?: undefined | string; defaultBranch?: undefined | string };
+    repoAction?: undefined | null | { sourceKind: "local" | "clone" | "init"; projectId?: undefined | string; projectName?: undefined | string; directory?: undefined | string; url?: undefined | string; name?: undefined | string; slug?: undefined | string; defaultBranch?: undefined | string; mainAgentId?: undefined | null | string };
     ticketTitle?: undefined | null | string;
     projectName?: undefined | null | string;
     answer: null | string;
@@ -696,7 +702,7 @@ export type GetApiSupermeshChannelResponse = {
   appId?: undefined | string;
   dsBotAvailable?: undefined | false | true;
   meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-  knownRooms?: undefined | { chatId: string; name: string }[];
+  knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
   chatConfig?:
     | undefined
     | {
@@ -709,7 +715,7 @@ export type GetApiSupermeshChannelResponse = {
           scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
           directEnabled?: undefined | false | true;
           publicGroupChatEnabled?: undefined | false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
           passiveGroupEnabled?: undefined | false | true;
           passiveIntervalSeconds?: undefined | number;
           passiveMessageCount?: undefined | number;
@@ -729,7 +735,7 @@ export type GetApiSupermeshChannelResponse = {
         updatedAt?: undefined | string;
         directEnabled: false | true;
         publicGroupChatEnabled: false | true;
-        memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+        memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
         passiveGroupEnabled: false | true;
         passiveIntervalSeconds: number;
         passiveMessageCount: number;
@@ -781,7 +787,7 @@ export type PostApiSupermeshChannelResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -794,7 +800,7 @@ export type PostApiSupermeshChannelResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -814,7 +820,7 @@ export type PostApiSupermeshChannelResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -868,7 +874,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -881,7 +887,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -901,7 +907,7 @@ export type PutApiSupermeshChannelidConfigurationResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -955,7 +961,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -968,7 +974,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -988,7 +994,7 @@ export type DeleteApiSupermeshChannelidCredentialResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -1041,7 +1047,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -1054,7 +1060,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -1074,7 +1080,7 @@ export type DeleteApiSupermeshChannelDsBotRolebotIdResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -1130,7 +1136,7 @@ export type PostApiSupermeshChannelidAccountImportHostResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -1143,7 +1149,7 @@ export type PostApiSupermeshChannelidAccountImportHostResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -1163,7 +1169,7 @@ export type PostApiSupermeshChannelidAccountImportHostResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -1217,7 +1223,7 @@ export type DeleteApiSupermeshChannelidAccountaccountIdResponse = {
     appId?: undefined | string;
     dsBotAvailable?: undefined | false | true;
     meshRooms?: undefined | { chatId: string; name: string; directories: string[]; projectSource: "none" | "override" | "workspace"; projects: { id: string; name: string }[]; defaultProjectId?: undefined | string; projectStatus: "none" | "disabled" | "matched" | "ambiguous" | "unregistered" | "unmatched" }[];
-    knownRooms?: undefined | { chatId: string; name: string }[];
+    knownRooms?: undefined | { chatId: string; name: string; chatMode?: undefined | "group" | "topic" }[];
     chatConfig?:
       | undefined
       | {
@@ -1230,7 +1236,7 @@ export type DeleteApiSupermeshChannelidAccountaccountIdResponse = {
             scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
             directEnabled?: undefined | false | true;
             publicGroupChatEnabled?: undefined | false | true;
-            memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+            memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
             passiveGroupEnabled?: undefined | false | true;
             passiveIntervalSeconds?: undefined | number;
             passiveMessageCount?: undefined | number;
@@ -1250,7 +1256,7 @@ export type DeleteApiSupermeshChannelidAccountaccountIdResponse = {
           updatedAt?: undefined | string;
           directEnabled: false | true;
           publicGroupChatEnabled: false | true;
-          memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+          memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
           passiveGroupEnabled: false | true;
           passiveIntervalSeconds: number;
           passiveMessageCount: number;
@@ -1622,13 +1628,15 @@ export type PatchApiSupermeshChatObserverCriteriaResponse = {
   recentChanges: { id: string; channelId: "ds-bot" | `ds-bot:${string}` | "feishu" | "qq" | "wechat" | `feishu:${string}` | `qq:${string}` | `wechat:${string}`; chatId?: undefined | string; scope: "channel" | "group"; actor: "reception" | "human" | "orchestrator"; reason: string; at: string; before: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[]; triggerKeywords?: undefined | string[] }; after: { instructions?: undefined | string; focusTopics?: undefined | string[]; ignoreTopics?: undefined | string[]; triggerKeywords?: undefined | string[] } }[];
 };
 export type GetApiSupermeshSettingResponse = {
+  defaultReposBaseDir: string;
   defaultModel: null | { provider: string; model: string; reasoningEffort?: undefined | string };
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   memoryLimits: { maxEntries: number; maxEntryChars: number; maxTotalChars: number };
   workerPreset: null | string;
   publicBaseUrl: null | string;
+  reposBaseDir: null | string;
   administrators: string[];
-  inferred: "auto" | "off" | "observe";
+  inferred: "auto" | "observe" | "off";
   maxWorkers: number;
   humanReservedSlots: number;
   backgroundLimitMinutes: number;
@@ -1640,6 +1648,7 @@ export type GetApiSupermeshSettingResponse = {
   deliveryMaxAttempts: number;
   deliveryRetryCeilingSeconds: number;
   collectIntervalSeconds: number;
+  worktreeHooks: { start: null | { command: string; timeoutSeconds: number }; end: null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
   updatedAt: string;
 };
 export type PatchApiSupermeshSettingResponse = {
@@ -1648,8 +1657,9 @@ export type PatchApiSupermeshSettingResponse = {
   memoryLimits: { maxEntries: number; maxEntryChars: number; maxTotalChars: number };
   workerPreset: null | string;
   publicBaseUrl: null | string;
+  reposBaseDir: null | string;
   administrators: string[];
-  inferred: "auto" | "off" | "observe";
+  inferred: "auto" | "observe" | "off";
   maxWorkers: number;
   humanReservedSlots: number;
   backgroundLimitMinutes: number;
@@ -1661,11 +1671,12 @@ export type PatchApiSupermeshSettingResponse = {
   deliveryMaxAttempts: number;
   deliveryRetryCeilingSeconds: number;
   collectIntervalSeconds: number;
+  worktreeHooks: { start: null | { command: string; timeoutSeconds: number }; end: null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
   updatedAt: string;
 };
-export type GetApiSupermeshMainAgentResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; createdAt: string; updatedAt: string }[];
-export type PostApiSupermeshMainAgentResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; createdAt: string; updatedAt: string };
-export type PatchApiSupermeshMainAgentidResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; createdAt: string; updatedAt: string };
+export type GetApiSupermeshMainAgentResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; visibleProjectIds: string[]; createdAt: string; updatedAt: string }[];
+export type PostApiSupermeshMainAgentResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; visibleProjectIds: string[]; createdAt: string; updatedAt: string };
+export type PatchApiSupermeshMainAgentidResponse = { id: string; name: string; description: string; isDefault: false | true; enabled: false | true; persona: string; orchestratorSessionId: null | string; receptionSessionId: null | string; modelOverrides: { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } }; channelIds: string[]; visibleProjectIds: string[]; createdAt: string; updatedAt: string };
 export type DeleteApiSupermeshMainAgentidResponse = { removed: false | true };
 export type GetApiSupermeshMainAgentidMemoryResponse = { mainAgentId: string; filePath: string; markdown: string; entries: { id: string; section: "groups" | "facts" | "people" | "decisions"; content: string; updatedAt: string }[]; quota: { entries: number; maxEntries: number; totalChars: number; maxTotalChars: number; maxEntryChars: number }; limitsSource: "override" | "global" };
 export type PutApiSupermeshMainAgentidMemoryResponse = { mainAgentId: string; filePath: string; markdown: string; entries: { id: string; section: "groups" | "facts" | "people" | "decisions"; content: string; updatedAt: string }[]; quota: { entries: number; maxEntries: number; totalChars: number; maxTotalChars: number; maxEntryChars: number }; limitsSource: "override" | "global" };
@@ -1683,7 +1694,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@15126": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@15432": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
@@ -1693,7 +1704,7 @@ export type GetApiSupermeshSessionidMailboxResponse = {
   mailbox: null | {
     sessionId: string;
     role: "reception" | "orchestrator" | "manager";
-    projects: { id: string; name: string; directory: string; remoteUrl: null | string; repository: null | string; repositories: { id: string; name: string; slug: string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init"; repository: null | string }[] }[];
+    projects: { id: string; name: string; directory: string; remoteUrl: null | string; repository: null | string; repositories: { monorepo?: undefined | string; id: string; name: string; slug: string; directory: string; remoteUrl: null | string; defaultBranch: null | string; sourceKind: "local" | "clone" | "init"; repository: null | string }[] }[];
     pendingCount: number;
     messages: {
       followup?: undefined | { relation: null | "context" | "source" | "followed"; state: "claimed" | "context" | "delivered" | "released" | "read" | "handed-back" | "returned" | "resolved"; read: false | true; claimed: false | true; owners: { ticketId: string; role: "manager"; read: false | true; claimed: false | true }[]; owner: null | { role: "orchestrator" | "manager"; ticketId: null | string }; ownerRole: null | "orchestrator" | "manager"; ownerTicketId: null | string; needsAction: false | true };
@@ -1770,13 +1781,21 @@ export interface PostApiSupermeshProjectBody {
   name: string;
   defaultMainAgentId?: undefined | null | string;
   enabled?: undefined | false | true;
+  monitorEnabled?: undefined | false | true;
+  monitorAccountId?: undefined | null | string;
+  worktreeHooks?: undefined | null | { mode: "disabled" | "inherit" | "override"; start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
   uiVideoDemo?: undefined | null | false | true;
+  visibleMainAgentIds?: undefined | string[];
 }
 export interface PatchApiSupermeshProjectidBody {
   name?: undefined | string;
   enabled?: undefined | false | true;
+  monitorEnabled?: undefined | false | true;
+  monitorAccountId?: undefined | null | string;
+  worktreeHooks?: undefined | null | { mode: "disabled" | "inherit" | "override"; start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
   defaultMainAgentId?: undefined | null | string;
   uiVideoDemo?: undefined | null | false | true;
+  visibleMainAgentIds?: undefined | string[];
 }
 export interface PostApiSupermeshRepositoryBody {
   sourceKind?: undefined | "local" | "clone" | "init";
@@ -1792,6 +1811,7 @@ export interface PostApiSupermeshRepositoryBody {
 export interface PatchApiSupermeshRepositoryidBody {
   name?: undefined | string;
   enabled?: undefined | false | true;
+  monitorEnabled?: undefined | false | true;
   projectId?: undefined | null | string;
   addProjectId?: undefined | string;
   removeProjectId?: undefined | string;
@@ -1879,7 +1899,7 @@ export interface PutApiSupermeshChannelidConfigurationBody {
               scenarioPreset?: undefined | "inherit" | "quiet" | "smart" | "active" | "custom";
               directEnabled?: undefined | false | true;
               publicGroupChatEnabled?: undefined | false | true;
-              memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
+              memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose" | "inherit";
               passiveGroupEnabled?: undefined | false | true;
               passiveIntervalSeconds?: undefined | number;
               passiveMessageCount?: undefined | number;
@@ -1896,7 +1916,7 @@ export interface PutApiSupermeshChannelidConfigurationBody {
         quietHours?: undefined | { enabled: false | true; start: string; end: string };
         directEnabled?: undefined | false | true;
         publicGroupChatEnabled?: undefined | false | true;
-        memberPermission?: undefined | "disabled" | "chat_only" | "readonly" | "propose";
+        memberPermission?: undefined | "admin" | "disabled" | "chat_only" | "readonly" | "propose";
         passiveGroupEnabled?: undefined | false | true;
         passiveIntervalSeconds?: undefined | number;
         passiveMessageCount?: undefined | number;
@@ -1947,8 +1967,9 @@ export interface PatchApiSupermeshSettingBody {
   memoryLimits?: undefined | { maxEntries?: undefined | number; maxEntryChars?: undefined | number; maxTotalChars?: undefined | number };
   workerPreset?: undefined | null | string;
   publicBaseUrl?: undefined | null | string;
+  reposBaseDir?: undefined | null | string;
   administrators?: undefined | string[];
-  inferred?: undefined | "auto" | "off" | "observe";
+  inferred?: undefined | "auto" | "observe" | "off";
   maxWorkers?: undefined | number;
   humanReservedSlots?: undefined | number;
   backgroundLimitMinutes?: undefined | number;
@@ -1960,6 +1981,7 @@ export interface PatchApiSupermeshSettingBody {
   deliveryMaxAttempts?: undefined | number;
   deliveryRetryCeilingSeconds?: undefined | number;
   collectIntervalSeconds?: undefined | number;
+  worktreeHooks?: undefined | { start?: undefined | null | { command: string; timeoutSeconds: number }; end?: undefined | null | { onlyWhenChanged: false | true; onFailure: "keep" | "continue"; command: string; timeoutSeconds: number } };
 }
 export interface PostApiSupermeshMainAgentBody {
   id?: undefined | string;
@@ -1968,6 +1990,7 @@ export interface PostApiSupermeshMainAgentBody {
   persona?: undefined | string;
   enabled?: undefined | false | true;
   modelOverrides?: undefined | { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } };
+  visibleProjectIds?: undefined | string[];
 }
 export interface PatchApiSupermeshMainAgentidBody {
   name?: undefined | string;
@@ -1975,6 +1998,7 @@ export interface PatchApiSupermeshMainAgentidBody {
   persona?: undefined | string;
   enabled?: undefined | false | true;
   modelOverrides?: undefined | { reception?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator?: undefined | null | { provider: string; model: string; reasoningEffort?: undefined | string } };
+  visibleProjectIds?: undefined | string[];
 }
 export interface PutApiSupermeshMainAgentidMemoryBody {
   markdown?: undefined | string;
@@ -2009,6 +2033,9 @@ export interface PutApiSupermeshProjectidSessionPath {
 }
 export interface DeleteApiSupermeshRepositoryidPath {
   id: string;
+}
+export interface DeleteApiSupermeshRepositoryidQuery {
+  deleteDirectory?: DeleteApiSupermeshRepositoryidQueryDeleteDirectory;
 }
 export interface PatchApiSupermeshRepositoryidPath {
   id: string;

@@ -271,7 +271,7 @@ export function serializeDraftSignature(form: ChatConfigFormDraft): string {
       defaultProjectId: group.defaultProjectId.trim(),
       chatPersonaMode: group.chatPersonaMode,
       chatPersona: group.chatPersona.trim(),
-      quietHoursEnabled: group.quietHoursEnabled,
+      quietHoursMode: group.quietHoursMode,
       quietHoursStart: group.quietHoursStart.trim(),
       quietHoursEnd: group.quietHoursEnd.trim(),
       observerInstructions: group.observerInstructions.trim(),

@@ -1,7 +1,9 @@
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
+import type { MonorepoInfo } from '@/utils/monorepo'
 import type { ShortIds } from '@/utils/short-ids'
 import { formatChannelName, isOpaqueIdentifier, middleEllipsis, parseThreadTarget, sanitizeChatTitle } from '@/utils/display'
+import { formatMonorepoSummary } from '@/utils/monorepo'
 
 const REVISION_SUFFIX_RE = /:revision:(\d+)$/
 const SOURCE_ID_RE = /\b(?:th|tr):[a-f0-9]+\b/g
@@ -26,6 +28,7 @@ export interface WorkerPromptRepository {
   baseBranch: string | null
   remoteUrl: string | null
   worktreePath: string | null
+  monorepo?: MonorepoInfo | null
 }
 
 export interface WorkerPromptMedia {
@@ -150,6 +153,17 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
         ...input.repositories.map(repo => `- ${repo.slug} (${repo.name}) | path=${repo.worktreePath ?? '-'} | branch=${repo.branch ?? '-'} | base=${repo.baseBranch ?? '-'} | mode=${repo.remoteUrl ? 'remote' : 'local'}`),
       ].join('\n')
     : ''
+  const monorepoRepos = !input.dispatched && input.repositories?.length
+    ? input.repositories.filter(repo => Boolean(repo.monorepo))
+    : []
+  const hasGitSubmodules = monorepoRepos.some(repo => repo.monorepo?.tools.includes('git-submodules'))
+  const monorepoLines = monorepoRepos.length
+    ? [
+        'Monorepo 工作区结构（请聚焦任务涉及的子包改动并优先运行对应子包的检查/测试，避免无关修改其他子包）：',
+        ...monorepoRepos.map(repo => `- ${repo.slug}: ${formatMonorepoSummary(repo.monorepo!, 20)}`),
+        ...(hasGitSubmodules ? ['提示：仓库包含 Git 子模块（.gitmodules）；若目标子模块目录为空，请先执行 `git submodule update --init --recursive` 初始化后再查看与修改。'] : []),
+      ].join('\n')
+    : ''
   const modeLine = !input.dispatched && input.ticket.deliveryMode === 'task'
     ? '交付模式：task（非代码执行，如 OPS 运维/排障/调研/报告/评审）。挂载仓库仅作工作区与参考，不要提交代码或开 PR，完成后通过 report(ready) 交付摘要与 deliverables 产物即可自动收口。'
     : ''
@@ -165,6 +179,7 @@ export function formatWorkerDispatchPrompt(input: WorkerDispatchPromptInput, ref
     modeLine,
     mediaLines,
     repoLines,
+    monorepoLines,
     !input.dispatched && formatWorkerExecutionConfig(input.settings, { deliveryMode: input.ticket.deliveryMode }),
     !input.dispatched && checkout,
     input.dispatched && (input.recoveryNote ?? input.resumeNote),

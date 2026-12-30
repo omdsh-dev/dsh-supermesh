@@ -26,12 +26,26 @@ model MainAgent {
   createdAt             String
   updatedAt             String
 
-  channels Channel[]
-  projects Project[]
-  threads  Thread[]
-  tickets  Ticket[]
-  inboxes  Inbox[]
+  channels        Channel[]
+  projects        Project[]
+  visibleProjects MainAgentProject[]
+  threads         Thread[]
+  tickets         Ticket[]
+  inboxes         Inbox[]
 
   @@index([isDefault])
   @@map("main_agent")
+}
+
+model MainAgentProject {
+  mainAgentId String
+  projectId   String
+  createdAt   String
+
+  mainAgent MainAgent @relation(fields: [mainAgentId], references: [id], onDelete: Cascade)
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([mainAgentId, projectId])
+  @@index([projectId])
+  @@map("main_agent_project")
 }

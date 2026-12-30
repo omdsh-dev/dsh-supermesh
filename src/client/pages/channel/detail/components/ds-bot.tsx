@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshChannelResponse } from '@/client/apis/index.type'
 import type { ChatMemberOption } from '@/client/pages/channel/detail/components/chat-user-list'
-import { Button, IconChevronDownOutlineRegular, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Menu, StateDot, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
@@ -49,28 +49,18 @@ interface DsBotDraft {
 
 function roomDrafts(channel: Channel | undefined): RoomDraft[] {
   const config = channel?.chatConfig
-  const saved = new Map((config?.groups ?? []).map(group => [group.chatId, group]))
-  const rooms: RoomDraft[] = (channel?.meshRooms ?? []).map(room => ({
-    chatId: room.chatId,
-    name: room.name,
-    enabled: saved.get(room.chatId)?.enabled !== false,
-    defaultProjectId: saved.get(room.chatId)?.defaultProjectId ?? '',
-    joined: true,
-    projectStatus: room.projectStatus,
-    directories: [...room.directories],
-  }))
-  const listed = new Set(rooms.map(room => room.chatId))
+  const joinedById = new Map((channel?.meshRooms ?? []).map(room => [room.chatId, room]))
+  const rooms: RoomDraft[] = []
   for (const group of config?.groups ?? []) {
-    if (listed.has(group.chatId))
-      continue
+    const joined = joinedById.get(group.chatId)
     rooms.push({
       chatId: group.chatId,
-      name: group.name ?? group.chatId,
+      name: group.name ?? joined?.name ?? group.chatId,
       enabled: group.enabled !== false,
       defaultProjectId: group.defaultProjectId ?? '',
-      joined: false,
-      projectStatus: 'unmatched',
-      directories: [],
+      joined: Boolean(joined),
+      projectStatus: joined?.projectStatus ?? 'unmatched',
+      directories: joined ? [...joined.directories] : [],
     })
   }
   return rooms
@@ -135,6 +125,7 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [roomPickerOpen, setRoomPickerOpen] = useState(false)
 
   const projects = useQuery({
     queryKey: keys.project,
@@ -185,6 +176,43 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
     setSaved((current) => {
       const base = current ?? baseline
       return { ...base, rooms: base.rooms.map(room => room.chatId === chatId ? { ...room, ...patch } : room) }
+    })
+    setNotice(null)
+    setErrorMessage(null)
+  }
+
+  const addRoomOverride = (chatId: string): void => {
+    const joined = (channel?.meshRooms ?? []).find(room => room.chatId === chatId)
+    if (!joined)
+      return
+    setSaved((current) => {
+      const base = current ?? baseline
+      if (base.rooms.some(room => room.chatId === chatId))
+        return base
+      return {
+        ...base,
+        rooms: [
+          ...base.rooms,
+          {
+            chatId: joined.chatId,
+            name: joined.name,
+            enabled: true,
+            defaultProjectId: '',
+            joined: true,
+            projectStatus: joined.projectStatus,
+            directories: [...joined.directories],
+          },
+        ],
+      }
+    })
+    setNotice(null)
+    setErrorMessage(null)
+  }
+
+  const removeRoomOverride = (chatId: string): void => {
+    setSaved((current) => {
+      const base = current ?? baseline
+      return { ...base, rooms: base.rooms.filter(room => room.chatId !== chatId) }
     })
     setNotice(null)
     setErrorMessage(null)
@@ -255,7 +283,11 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
     })
   }
 
-  const joinedCount = draft.rooms.filter(room => room.joined).length
+  const joinedRooms = channel?.meshRooms ?? []
+  const joinedCount = joinedRooms.length
+  const availableRoomItems = joinedRooms
+    .filter(room => !draft.rooms.some(item => item.chatId === room.chatId))
+    .map(room => ({ id: room.chatId, label: room.name }))
 
   return (
     <>
@@ -365,7 +397,32 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
               </Section>
 
               <Section title={t('channelDsBotRoomsTitle')} description={joinedCount ? `${t('channelDsBotRoomCount', { count: joinedCount })} · ${t('channelDsBotRoomsHelp')}` : t('channelDsBotRoomsHelp')}>
-                {!joinedCount && <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotNoJoinedRooms')}</p>}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!joinedCount
+                    ? <p className="m-0 text-xs leading-5 text-(--dsw-alias-label-secondary)">{t('channelDsBotNoJoinedRooms')}</p>
+                    : <span className="text-xs text-(--dsw-alias-label-tertiary)">{draft.rooms.length === 0 ? t('channelDsBotGroupsEmpty') : ''}</span>}
+                  {availableRoomItems.length > 0 && (
+                    <Menu
+                      open={roomPickerOpen}
+                      onClose={() => setRoomPickerOpen(false)}
+                      items={availableRoomItems}
+                      onSelect={(chatId) => {
+                        setRoomPickerOpen(false)
+                        addRoomOverride(chatId)
+                      }}
+                      align="end"
+                      side="bottom"
+                      portal
+                      dense
+                      anchor={(
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setRoomPickerOpen(prev => !prev)}>
+                          <span>{t('channelDsBotAddRoomOverride')}</span>
+                          <IconChevronDownOutlineRegular size={13} />
+                        </Button>
+                      )}
+                    />
+                  )}
+                </div>
                 {draft.rooms.length > 0 && (
                   <ul className="@container m-0 min-w-0 list-none divide-y divide-(--dsw-alias-border-l3) p-0">
                     {draft.rooms.map((room) => {
@@ -413,13 +470,22 @@ export function DsBotDetail({ channelId = 'ds-bot' }: { channelId?: string }): R
                               onChange={defaultProjectId => editRoom(room.chatId, { defaultProjectId })}
                             />
                           </div>
-                          <div className="col-start-2 row-start-1 flex items-center @min-[480px]:col-start-3">
+                          <div className="col-start-2 row-start-1 flex items-center gap-2 @min-[480px]:col-start-3">
                             <Switch
                               checked={room.enabled}
                               disabled={disabled}
                               label={`${room.name} · ${t('channelChatGroupEnabled')}`}
                               onChange={enabled => editRoom(room.chatId, { enabled })}
                             />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-(--dsw-alias-state-error-primary)!"
+                              disabled={busy}
+                              onClick={() => removeRoomOverride(room.chatId)}
+                            >
+                              {t('channelChatGroupRemove')}
+                            </Button>
                           </div>
                         </li>
                       )

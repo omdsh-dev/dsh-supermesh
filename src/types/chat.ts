@@ -28,7 +28,7 @@ export type ChatScope = 'group' | 'direct'
 
 export type ChatActorRole = 'admin' | 'member'
 
-export type ChatMemberPermission = 'disabled' | 'chat_only' | 'readonly' | 'propose'
+export type ChatMemberPermission = 'disabled' | 'chat_only' | 'readonly' | 'propose' | 'admin'
 
 export type ChatGroupMemberPermission = 'inherit' | ChatMemberPermission
 
@@ -122,9 +122,12 @@ export interface ChatObserverCriteriaChangeRecord {
   after: Partial<ChatObserverCriteria>
 }
 
+export type ChatGroupMode = 'group' | 'topic'
+
 export interface ChatRoomMeta {
   chatId: string
   scope: ChatScope
+  chatMode?: ChatGroupMode
   title?: string
   lastMessageAt?: string
   lastMessagePreview?: string

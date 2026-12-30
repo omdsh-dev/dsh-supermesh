@@ -36,6 +36,7 @@ export interface GitRequest {
   headers?: Record<string, string>
   withEtag?: boolean
   authRole?: 'bot' | 'monitor'
+  accountId?: string
   signal?: AbortSignal
 }
 

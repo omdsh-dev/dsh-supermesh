@@ -1,17 +1,22 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Selectable } from 'kysely'
 import type { DB } from '@/database/types'
+import type { ProjectMonitorAccountResolution } from '@/service/git'
+import type { MonorepoInfo } from '@/utils/monorepo'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { getServerContext } from 'dsh-h3/utils'
 import { DSH_PLUGIN_HOME, DSH_TICKET_WORKSPACES_HOME, DSH_WORKSPACE_HOME, isForbiddenRepoPath } from '@/config/paths'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { normalizeRepositorySlug } from '@/database/models/repository'
 import { server } from '@/server'
 import { bot } from '@/service/bot'
+import { git } from '@/service/git'
 import { repository } from '@/service/repository'
 import { worktree } from '@/service/worktree'
+import { detectMonorepo } from '@/utils/monorepo'
 import { tryParseGitRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 import { isWorkspaceAvailable, workspaceDirectory } from '@/utils/workspace'
@@ -33,12 +38,15 @@ export interface CollectionStatus {
 export interface ProjectRepositoryView extends Selectable<DB['repository']> {
   available: boolean
   gitAvailable: boolean
+  monorepo: MonorepoInfo | null
 }
 
 export interface ProjectListItem extends Selectable<DB['project']> {
   available: boolean
   repositories: ProjectRepositoryView[]
   collection: CollectionStatus | null
+  visibleMainAgentIds: string[]
+  monitorEffective: ProjectMonitorAccountResolution & { enabled: boolean }
 }
 
 function encodeNullableBoolean(value: boolean | null): number | null {
@@ -60,20 +68,31 @@ export const project = defineService({
     }
   },
   async list(): Promise<ProjectListItem[]> {
-    const [rows, gitlabHost, statuses] = await Promise.all([
+    const [rows, gitlabHost, statuses, agentBindings] = await Promise.all([
       db.project.listVisible(),
       gitlabChannelHost(),
       db.sourceState.listBySuffix(COLLECTION_STATE),
+      db.mainAgent.listAllVisibleProjectBindings(),
     ])
     const allRepos = await db.repository.listByProjectIds(rows.map(row => row.id))
     const collection = new Map(statuses.map(row => [row.name.slice(0, row.name.length - COLLECTION_STATE.length - 1), collectionStatus(row.value)]))
+    const visibleAgentsByProject = new Map<string, string[]>()
+    for (const binding of agentBindings) {
+      const list = visibleAgentsByProject.get(binding.projectId) ?? []
+      list.push(binding.mainAgentId)
+      visibleAgentsByProject.set(binding.projectId, list)
+    }
     const reposByProject = new Map<string, Selectable<DB['repository']>[]>()
-    const availability = new Map<string, Promise<{ available: boolean, gitAvailable: boolean }>>()
+    const availability = new Map<string, Promise<{ available: boolean, gitAvailable: boolean, monorepo: MonorepoInfo | null }>>()
     for (const repo of allRepos) {
       if (!availability.has(repo.id)) {
         availability.set(repo.id, repositoryFacts(repo.directory, gitlabHost, true)
-          .then(facts => ({ available: Boolean(facts && samePath(facts.directory, repo.directory)), gitAvailable: Boolean(facts?.isGit) }))
-          .catch(() => ({ available: false, gitAvailable: false })))
+          .then(async (facts) => {
+            const available = Boolean(facts && samePath(facts.directory, repo.directory))
+            const monorepo = available ? await detectMonorepo(repo.directory).catch(() => null) : null
+            return { available, gitAvailable: Boolean(facts?.isGit), monorepo }
+          })
+          .catch(() => ({ available: false, gitAvailable: false, monorepo: null })))
       }
       const list = reposByProject.get(repo.projectId)
       if (list)
@@ -85,43 +104,88 @@ export const project = defineService({
       const projectRepos = reposByProject.get(current.id) ?? []
       const repositories = await Promise.all(projectRepos.map(async (repo): Promise<ProjectRepositoryView> => {
         const state = await availability.get(repo.id)!
-        return { ...repo, available: state.available, gitAvailable: state.gitAvailable }
+        return { ...repo, available: state.available, gitAvailable: state.gitAvailable, monorepo: state.monorepo }
       }))
       const available = repositories.length === 0 || repositories.some(repo => repo.available)
+      const resolvedMonitor = await git.resolveProjectMonitorAccount(current.id)
+      const monitorEffectiveEnabled = Boolean(current.enabled && current.monitorEnabled)
+        && (repositories.length === 0 || repositories.some(repo => Boolean(repo.enabled && repo.monitorEnabled)))
       return {
         ...current,
         available,
         repositories,
         collection: collection.get(current.id) ?? null,
+        visibleMainAgentIds: visibleAgentsByProject.get(current.id) ?? [],
+        monitorEffective: {
+          ...resolvedMonitor,
+          enabled: monitorEffectiveEnabled,
+        },
       }
     }))
   },
-  async create(input: { name: string, defaultMainAgentId?: string | null, enabled?: boolean, uiVideoDemo?: boolean | null }): Promise<Selectable<DB['project']>> {
+  async create(input: {
+    name: string
+    defaultMainAgentId?: string | null
+    enabled?: boolean
+    monitorEnabled?: boolean
+    monitorAccountId?: string | null
+    worktreeHooks?: string | null
+    uiVideoDemo?: boolean | null
+    visibleMainAgentIds?: string[]
+  }): Promise<Selectable<DB['project']>> {
     const name = input.name.trim()
     if (!name || name.length > 200)
       throw new Error('invalid_project_name')
     const id = `proj_${randomUUID().replaceAll('-', '').slice(0, 12)}`
-    return db.project.createProject({
+    const created = await db.project.createProject({
       id,
       name,
       isGroup: 1,
       enabled: input.enabled === false ? 0 : 1,
+      monitorEnabled: input.monitorEnabled === false ? 0 : 1,
+      monitorAccountId: input.monitorAccountId?.trim() || null,
+      worktreeHooks: input.worktreeHooks ?? null,
       uiVideoDemo: encodeNullableBoolean(input.uiVideoDemo ?? null),
       defaultMainAgentId: input.defaultMainAgentId ?? null,
     })
+    if (input.visibleMainAgentIds !== undefined) {
+      await db.mainAgent.setProjectVisibleMainAgents(created.id, input.visibleMainAgentIds)
+    }
+    else {
+      const targetAgent = input.defaultMainAgentId?.trim() || DEFAULT_MAIN_AGENT_ID
+      if (targetAgent === DEFAULT_MAIN_AGENT_ID)
+        await db.mainAgent.ensureDefault()
+      if (await db.mainAgent.findById(targetAgent))
+        await db.mainAgent.grantProject(targetAgent, created.id)
+    }
+    return created
   },
-  async update(id: string, patch: { name?: string, enabled?: boolean, defaultMainAgentId?: string | null, uiVideoDemo?: boolean | null }): Promise<Selectable<DB['project']>> {
+  async update(id: string, patch: {
+    name?: string
+    enabled?: boolean
+    monitorEnabled?: boolean
+    monitorAccountId?: string | null
+    worktreeHooks?: string | null
+    defaultMainAgentId?: string | null
+    uiVideoDemo?: boolean | null
+    visibleMainAgentIds?: string[]
+  }): Promise<Selectable<DB['project']>> {
     const current = await db.project.findById(id)
     if (!current)
       throw new Error('project_not_found')
     const updated = await db.project.save(id, {
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled ? 1 : 0 } : {}),
+      ...(patch.monitorEnabled !== undefined ? { monitorEnabled: patch.monitorEnabled ? 1 : 0 } : {}),
+      ...(patch.monitorAccountId !== undefined ? { monitorAccountId: patch.monitorAccountId?.trim() || null } : {}),
+      ...(patch.worktreeHooks !== undefined ? { worktreeHooks: patch.worktreeHooks } : {}),
       ...(patch.uiVideoDemo !== undefined ? { uiVideoDemo: encodeNullableBoolean(patch.uiVideoDemo) } : {}),
       ...(patch.defaultMainAgentId !== undefined ? { defaultMainAgentId: patch.defaultMainAgentId } : {}),
     })
     if (!updated)
       throw new Error('project_not_found')
+    if (patch.visibleMainAgentIds !== undefined)
+      await db.mainAgent.setProjectVisibleMainAgents(id, patch.visibleMainAgentIds)
     return updated
   },
   async remove(id: string): Promise<boolean> {
@@ -198,6 +262,8 @@ async function synchronize(): Promise<Selectable<DB['project']>[]> {
           updatedAt: now,
         })
         projectId = created.id
+        const defaultAgent = await db.mainAgent.ensureDefault()
+        await db.mainAgent.grantProject(defaultAgent.id, created.id, now)
       }
     }
     const slugBase = existingRepo?.slug ?? normalizeRepositorySlug(workspace.title || basename(facts.directory), workspace.id)

@@ -5,7 +5,7 @@ import type { AuthorizationBasis, AuthorizationReason, AuthorizationScope } from
 import type { ChatScope, MessagingChannelId } from '@/types/chat'
 import { createHash, randomUUID } from 'node:crypto'
 import { extractBotScopeAndId, isBotChannelId } from '@/channel/bot'
-import { checkUserAccess, evaluateChatAccess, extractChatScopeAndId, isGroupListened, normalizeChatConfig, resolveGroupPolicy } from '@/channel/chat/config'
+import { evaluateChatAccess, extractChatScopeAndId, isGroupListened, normalizeChatConfig, resolveEffectiveMemberPermission, resolveGroupPolicy } from '@/channel/chat/config'
 import { isChatChannelId, isPrivateChatChannel } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { administrator } from '@/service/administrator'
@@ -105,11 +105,12 @@ async function actorIsAdmin(trigger: Selectable<DB['trigger']>, scope: Authoriza
     return false
   const config = await loadChatConfig(channelId)
   const administrators = await chatAdminsFor(channelId, sender)
-  if ((scope.chatScope ?? 'group') === 'group' && scope.chatId && !isGroupListened(config, scope.chatId))
+  const chatScope = scope.chatScope ?? 'group'
+  if (chatScope === 'group' && scope.chatId && !isGroupListened(config, scope.chatId))
     return false
   return isBotChannelId(channelId)
     ? bot.checkAccess(config, sender, administrators, channelId).isAdmin
-    : checkUserAccess(config, sender, administrators, channelId).isAdmin
+    : evaluateChatAccess(config, { channelId, userId: sender, scope: chatScope, chatId: scope.chatId, administrators }).role === 'admin'
 }
 
 async function policyDigest(channelId: string, scope: AuthorizationScope): Promise<string> {
@@ -119,9 +120,10 @@ async function policyDigest(channelId: string, scope: AuthorizationScope): Promi
     return sha256({ version: 1, inferred: settings.inferred, admins })
   const config = await loadChatConfig(channelId)
   const chatId = scope.chatId ?? ''
+  const chatScope = scope.chatScope ?? 'group'
   const group = chatId ? resolveGroupPolicy(config, chatId) : null
   return sha256({
-    version: 1,
+    version: 2,
     inferred: settings.inferred,
     admins,
     channelId,
@@ -129,14 +131,17 @@ async function policyDigest(channelId: string, scope: AuthorizationScope): Promi
     chatId: chatId || null,
     directEnabled: config.directEnabled,
     publicGroupChatEnabled: config.publicGroupChatEnabled,
+    memberPermission: config.memberPermission ?? null,
+    effectiveMemberPermission: resolveEffectiveMemberPermission(config, chatScope, chatId || undefined),
     passiveGroupEnabled: config.passiveGroupEnabled,
     passiveTicketPolicy: config.passiveTicketPolicy,
     groupListenMode: config.groupListenMode,
-    groupListened: chatId && (scope.chatScope ?? 'group') === 'group' ? isGroupListened(config, chatId) : null,
+    groupListened: chatId && chatScope === 'group' ? isGroupListened(config, chatId) : null,
     effective: group
       ? {
           directEnabled: group.directEnabled,
           publicGroupChatEnabled: group.publicGroupChatEnabled,
+          memberPermission: group.memberPermission ?? null,
           passiveGroupEnabled: group.passiveGroupEnabled,
           passiveTicketPolicy: group.passiveTicketPolicy,
         }
@@ -259,12 +264,24 @@ async function evaluateChatAdmin(channelId: MessagingChannelId, actorId: string 
   if (!sender)
     return 'actor_mismatch'
   const administrators = await chatAdminsFor(channelId, sender)
-  const decision = isBotChannelId(channelId)
-    ? bot.checkAccess(config, sender, administrators, channelId)
-    : checkUserAccess(config, sender, administrators, channelId)
+  if (isBotChannelId(channelId)) {
+    const decision = bot.checkAccess(config, sender, administrators, channelId)
+    if (decision.denied)
+      return 'permission_denied'
+    if (!decision.isAdmin)
+      return 'administrator_removed'
+    return null
+  }
+  const decision = evaluateChatAccess(config, {
+    channelId,
+    userId: sender,
+    scope: scope.chatScope ?? 'group',
+    chatId: scope.chatId,
+    administrators,
+  })
   if (decision.denied)
     return 'permission_denied'
-  if (!decision.isAdmin)
+  if (decision.role !== 'admin')
     return 'administrator_removed'
   return null
 }

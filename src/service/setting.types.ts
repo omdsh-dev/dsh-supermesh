@@ -1,6 +1,7 @@
 import type { MemoryLimits } from '@/service/memory.types'
 import type { RoleModel, RoleModels } from '@/service/role-model.types'
 import type { InferredMode } from '@/types/admission'
+import type { WorktreeHooksConfig } from '@/types/worktree-hooks'
 
 export interface Settings {
   defaultModel: RoleModel | null
@@ -8,6 +9,7 @@ export interface Settings {
   memoryLimits: MemoryLimits
   workerPreset: string | null
   publicBaseUrl: string | null
+  reposBaseDir: string | null
   administrators: string[]
   inferred: InferredMode
   maxWorkers: number
@@ -21,6 +23,7 @@ export interface Settings {
   deliveryMaxAttempts: number
   deliveryRetryCeilingSeconds: number
   collectIntervalSeconds: number
+  worktreeHooks: WorktreeHooksConfig
   updatedAt: string
 }
 
@@ -30,6 +33,7 @@ export interface SettingsPatch {
   memoryLimits?: Partial<MemoryLimits>
   workerPreset?: string | null
   publicBaseUrl?: string | null
+  reposBaseDir?: string | null
   administrators?: string[]
   inferred?: InferredMode
   maxWorkers?: number
@@ -43,4 +47,5 @@ export interface SettingsPatch {
   deliveryMaxAttempts?: number
   deliveryRetryCeilingSeconds?: number
   collectIntervalSeconds?: number
+  worktreeHooks?: Partial<WorktreeHooksConfig>
 }

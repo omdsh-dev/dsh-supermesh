@@ -439,10 +439,18 @@ export type MainAgent = {
     createdAt: string;
     updatedAt: string;
 };
+export type MainAgentProject = {
+    mainAgentId: string;
+    projectId: string;
+    createdAt: string;
+};
 export type Project = {
     id: string;
     name: string;
     enabled: Generated<number>;
+    monitorEnabled: Generated<number>;
+    monitorAccountId: string | null;
+    worktreeHooks: string | null;
     isDefault: Generated<number>;
     isGroup: Generated<number>;
     uiVideoDemo: number | null;
@@ -469,6 +477,7 @@ export type Repository = {
     defaultBranch: string | null;
     sourceKind: Generated<RepositorySourceKind>;
     enabled: Generated<number>;
+    monitorEnabled: Generated<number>;
     createdAt: string;
     updatedAt: string;
 };
@@ -774,6 +783,7 @@ export type DB = {
     ci_watch: CiWatch;
     inbox: Inbox;
     main_agent: MainAgent;
+    main_agent_project: MainAgentProject;
     project: Project;
     project_repository: ProjectRepository;
     repository: Repository;

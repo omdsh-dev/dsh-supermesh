@@ -35,6 +35,7 @@ export const store = defineStore({
       administrators: [],
       inferred: 'observe',
       publicBaseUrl: '',
+      reposBaseDir: '',
       maxWorkers: 10,
       humanReservedSlots: 1,
       backgroundLimitMinutes: 30,
@@ -47,6 +48,12 @@ export const store = defineStore({
       memoryMaxTotalChars: 8000,
       memoryMaxEntries: 40,
       memoryMaxEntryChars: 200,
+      worktreeStartCommand: '',
+      worktreeStartTimeoutSeconds: 120,
+      worktreeEndCommand: '',
+      worktreeEndTimeoutSeconds: 120,
+      worktreeEndOnlyWhenChanged: true,
+      worktreeEndOnFailure: 'keep',
     }
     const route = initialRoute()
     const initialActivitySubTab: ActivitySubTab = route.page === 'chat' ? 'chat' : 'trigger'

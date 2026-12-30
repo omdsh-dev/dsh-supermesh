@@ -2,6 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
+import type { WorktreeCloseReason } from '@/types/worktree-hooks'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -14,7 +16,9 @@ import { singlet } from '@/runtime/singlet'
 import { server } from '@/server'
 import { git as gitService } from '@/service/git'
 import { shell } from '@/service/shell'
+import { worktreeHooks } from '@/service/worktree-hooks'
 import { worktreeBranch } from '@/utils/branch'
+import { detectMonorepo } from '@/utils/monorepo'
 import { parseCloneRemote } from '@/utils/repository'
 import { defineService } from '@/utils/service'
 
@@ -66,10 +70,32 @@ export interface PreparedRepoWorktree {
   worktreePath: string
   branch: string
   baseBranch: string
+  reused?: boolean
+}
+
+export interface RepoChangeState {
+  hasChanges: boolean
+  changedFilesCount: number
+  commitCount: number
+  uncommittedChanges: boolean
+  headSha: string | null
+}
+
+export interface WorktreeRemoveHookContext {
+  ticketId?: string | null
+  projectId?: string | null
+  repositoryId?: string | null
+  branch?: string | null
+  baseBranch?: string | null
+  closeReason?: WorktreeCloseReason | null
+  mergeMethod?: string | null
+  mergeCommit?: string | null
+  prUrl?: string | null
 }
 
 const execute = promisify(execFile)
 const repoQueues = new Map<string, Promise<void>>()
+const activeRepoLocks = new AsyncLocalStorage<Set<string>>()
 const TRANSIENT_MAX_ATTEMPTS = 3
 const TRANSIENT_BACKOFF_MS = [150, 400]
 const TRANSIENT_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EMFILE', 'ENFILE', 'EAGAIN'])
@@ -131,6 +157,72 @@ export const worktree = defineService({
   },
   async detectDefaultBranch(directory: string): Promise<string> {
     return detectDefaultBranch(directory)
+  },
+  serializeRepoOperation<T>(repoDirectory: string, fn: () => Promise<T>): Promise<T> {
+    return serializeRepo(repoDirectory, fn)
+  },
+  async inspectChangeState(repo: {
+    directory: string
+    worktreePath?: string | null
+    branch?: string | null
+    baseBranch?: string | null
+    defaultBranch?: string | null
+    mergeCommit?: string | null
+  }): Promise<RepoChangeState> {
+    const hasWorktree = Boolean(repo.worktreePath && await pathExists(repo.worktreePath))
+    const cwd = hasWorktree ? repo.worktreePath! : repo.directory
+    if (!(await pathExists(cwd))) {
+      return {
+        hasChanges: Boolean(repo.mergeCommit),
+        changedFilesCount: 0,
+        commitCount: repo.mergeCommit ? 1 : 0,
+        uncommittedChanges: false,
+        headSha: repo.mergeCommit ?? null,
+      }
+    }
+    const headSha = await git(cwd, ['rev-parse', 'HEAD']).catch(() => null)
+    const statusOut = await git(cwd, ['status', '--porcelain=v1', '-uall']).catch(() => '')
+    const dirtyLines = statusOut ? statusOut.split('\n').map(line => line.trim()).filter(Boolean) : []
+    const uncommittedChanges = dirtyLines.length > 0
+
+    let commitCount = 0
+    let committedFiles: string[] = []
+    const baseBranch = repo.baseBranch?.trim() || repo.defaultBranch?.trim() || await detectDefaultBranch(cwd).catch(() => null)
+    if (baseBranch) {
+      const baseRef = await resolveBaseRef(cwd, baseBranch, { preferRemote: true }).catch(() => null)
+      const compareTarget = hasWorktree ? 'HEAD' : (repo.branch?.trim() || 'HEAD')
+      if (baseRef) {
+        const aheadRaw = await git(cwd, ['rev-list', '--count', `${baseRef}..${compareTarget}`]).catch(() => null)
+        if (aheadRaw !== null)
+          commitCount = Number.parseInt(aheadRaw, 10) || 0
+        const diffNames = await git(cwd, ['diff', '--name-only', `${baseRef}...${compareTarget}`]).catch(() => '')
+        committedFiles = diffNames ? diffNames.split('\n').map(item => item.trim()).filter(Boolean) : []
+      }
+    }
+
+    if (repo.mergeCommit) {
+      const mergedNames = await git(repo.directory, ['diff-tree', '--no-commit-id', '--name-only', '-r', repo.mergeCommit]).catch(() => '')
+      const mergeFiles = mergedNames ? mergedNames.split('\n').map(item => item.trim()).filter(Boolean) : []
+      const uniqueFiles = new Set([...committedFiles, ...mergeFiles, ...dirtyLines])
+      return {
+        hasChanges: true,
+        changedFilesCount: uniqueFiles.size,
+        commitCount: Math.max(1, commitCount),
+        uncommittedChanges,
+        headSha: headSha || repo.mergeCommit,
+      }
+    }
+
+    const dirtyPaths = dirtyLines.map(line => line.slice(3).trim()).filter(Boolean)
+    const uniqueFiles = new Set([...committedFiles, ...dirtyPaths])
+    const hasChanges = uncommittedChanges || commitCount > 0 || uniqueFiles.size > 0
+    return {
+      hasChanges,
+      changedFilesCount: uniqueFiles.size,
+      commitCount,
+      uncommittedChanges,
+      headSha,
+    }
   },
   clone: singlet(
     (remoteUrl, target) => `worktree:clone:${process.platform === 'win32' ? resolve(target).toLowerCase() : resolve(target)}:${remoteUrl}`,
@@ -238,11 +330,58 @@ export const worktree = defineService({
     if (!repos.length)
       throw new Error('no_repositories')
     const entries: PreparedRepoWorktree[] = []
-    for (const repo of repos) {
-      controller.signal.throwIfAborted()
-      const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? '', options?.agent, options?.enterReused === true)
-      entries.push(prepared)
+    const createdForRollback: { directory: string, worktreePath: string, branch: string }[] = []
+    try {
+      for (const repo of repos) {
+        controller.signal.throwIfAborted()
+        const prepared = await prepareSingleRepoWorktree(ticketId, repo, options?.branch, options?.title ?? '', options?.agent, options?.enterReused === true)
+        entries.push(prepared)
+        if (!prepared.reused)
+          createdForRollback.push({ directory: repo.directory, worktreePath: prepared.worktreePath, branch: prepared.branch })
+      }
     }
+    catch (error) {
+      for (const item of createdForRollback.reverse()) {
+        await worktree.removeRepoWorktree(item.directory, item.worktreePath, {
+          deleteBranch: item.branch,
+          force: true,
+          skipEndHook: true,
+        }).catch(() => undefined)
+      }
+      throw error
+    }
+
+    const ticket = await db.ticket.findById(ticketId).catch(() => undefined)
+    const project = ticket ? await db.project.findById(ticket.projectId).catch(() => undefined) : undefined
+    for (const entry of entries) {
+      const repoRow = await db.repository.findById(entry.repositoryId).catch(() => undefined)
+      const [headSha, monorepo] = await Promise.all([
+        git(entry.worktreePath, ['rev-parse', 'HEAD']).catch(() => null),
+        detectMonorepo(entry.worktreePath).catch(() => null),
+      ])
+      await worktreeHooks.runStart({
+        ticketId,
+        ticketTitle: ticket?.title ?? options?.title ?? null,
+        ticketStatus: ticket?.status ?? null,
+        projectId: ticket?.projectId ?? null,
+        projectName: project?.name ?? null,
+        repositoryId: entry.repositoryId,
+        repositoryName: repoRow?.name ?? null,
+        repositorySlug: repoRow?.slug ?? null,
+        repoDir: repoRow?.directory ?? repos.find(item => item.repositoryId === entry.repositoryId)?.directory ?? entry.worktreePath,
+        remoteUrl: repoRow?.remoteUrl ?? null,
+        sourceKind: repoRow?.sourceKind ?? null,
+        worktreePath: entry.worktreePath,
+        branch: entry.branch,
+        baseBranch: entry.baseBranch,
+        headSha,
+        reused: Boolean(entry.reused),
+        isMonorepo: Boolean(monorepo),
+        monorepoTool: monorepo ? monorepo.tools.join('+') : null,
+        monorepoPackages: monorepo ? monorepo.packages.map(pkg => pkg.path) : [],
+      }).catch(() => undefined)
+    }
+
     const legacyRoot = await realpath(ticketWorkspaceDir(ticketId)).catch(() => undefined)
     const allLegacy = Boolean(legacyRoot) && entries.every(entry => isInside(legacyRoot!, entry.worktreePath))
     const workspaceDir = allLegacy ? legacyRoot! : entries[0]!.worktreePath
@@ -254,11 +393,30 @@ export const worktree = defineService({
     }
     return { workspaceDir, entries }
   },
-  async removeRepoWorktree(repoDir: string, worktreePath: string, options?: { deleteBranch?: string | null }): Promise<{ path: string | null, missing: boolean }> {
+  async removeRepoWorktree(
+    repoDir: string,
+    worktreePath: string,
+    options?: {
+      deleteBranch?: string | null
+      force?: boolean
+      skipEndHook?: boolean
+      hookContext?: WorktreeRemoveHookContext
+    },
+  ): Promise<{ path: string | null, missing: boolean, hookBlocked?: boolean }> {
     const root = await worktreeRoot(repoDir)
     const actual = resolve(worktreePath)
-    if (!(await pathExists(actual)))
+    if (!(await pathExists(actual))) {
+      if (root && options?.deleteBranch?.trim()) {
+        await serializeRepo(root, async () => {
+          await git(root, ['worktree', 'prune']).catch(() => undefined)
+          const branch = options.deleteBranch!.trim()
+          const current = await git(root, ['branch', '--show-current']).catch(() => '')
+          if (current !== branch && await refExists(root, branch))
+            await git(root, ['branch', '-D', branch]).catch(() => undefined)
+        })
+      }
       return { path: null, missing: true }
+    }
     const entryStat = await lstat(actual).catch(() => undefined)
     if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isDirectory())
       return { path: null, missing: false }
@@ -267,17 +425,88 @@ export const worktree = defineService({
       return { path: null, missing: false }
     return serializeRepo(root || realActual, async () => {
       const registration = root && !samePath(root, realActual) ? await worktreeEntry(root, realActual).catch(() => undefined) : undefined
-      if (registration && registration.some(field => field === 'locked' || field.startsWith('locked ')))
+      if (registration && registration.some(field => field === 'locked' || field.startsWith('locked '))) {
+        console.warn(`[supermesh:worktree] skip removing locked worktree: ${realActual}`)
         return { path: null, missing: false }
+      }
+
+      if (!options?.skipEndHook) {
+        const hookContext = options?.hookContext
+        const ticket = hookContext?.ticketId ? await db.ticket.findById(hookContext.ticketId).catch(() => undefined) : undefined
+        const projectId = hookContext?.projectId ?? ticket?.projectId ?? null
+        const project = projectId ? await db.project.findById(projectId).catch(() => undefined) : undefined
+        const repoRow = hookContext?.repositoryId ? await db.repository.findById(hookContext.repositoryId).catch(() => undefined) : undefined
+        const branch = hookContext?.branch ?? options?.deleteBranch ?? await git(realActual, ['branch', '--show-current']).catch(() => null)
+        const baseBranch = hookContext?.baseBranch ?? repoRow?.defaultBranch ?? null
+        const [changes, monorepo] = await Promise.all([
+          worktree.inspectChangeState({
+            directory: root || repoDir,
+            worktreePath: realActual,
+            branch,
+            baseBranch,
+            defaultBranch: repoRow?.defaultBranch ?? null,
+            mergeCommit: hookContext?.mergeCommit ?? null,
+          }),
+          detectMonorepo(realActual).catch(() => null),
+        ])
+        const endResult = await worktreeHooks.runEnd({
+          ticketId: hookContext?.ticketId ?? null,
+          ticketTitle: ticket?.title ?? null,
+          ticketStatus: ticket?.status ?? null,
+          projectId,
+          projectName: project?.name ?? null,
+          repositoryId: hookContext?.repositoryId ?? repoRow?.id ?? null,
+          repositoryName: repoRow?.name ?? null,
+          repositorySlug: repoRow?.slug ?? null,
+          repoDir: root || repoDir,
+          remoteUrl: repoRow?.remoteUrl ?? null,
+          sourceKind: repoRow?.sourceKind ?? null,
+          worktreePath: realActual,
+          branch,
+          baseBranch,
+          headSha: changes.headSha,
+          hasChanges: changes.hasChanges,
+          changedFilesCount: changes.changedFilesCount,
+          commitCount: changes.commitCount,
+          uncommittedChanges: changes.uncommittedChanges,
+          closeReason: hookContext?.closeReason ?? 'gc',
+          mergeMethod: hookContext?.mergeMethod ?? null,
+          mergeCommit: hookContext?.mergeCommit ?? null,
+          prUrl: hookContext?.prUrl ?? null,
+          isMonorepo: Boolean(monorepo),
+          monorepoTool: monorepo ? monorepo.tools.join('+') : null,
+          monorepoPackages: monorepo ? monorepo.packages.map(pkg => pkg.path) : [],
+        })
+        if (endResult.shouldKeepWorktree)
+          return { path: null, missing: false, hookBlocked: true }
+      }
+
       if (root) {
         let removed = false
+        let removeError: unknown
         if (registration) {
-          removed = await git(root, ['worktree', 'remove', '--', realActual]).then(() => true, () => false)
+          const removeArgs = options?.force
+            ? ['worktree', 'remove', '--force', '--', realActual]
+            : ['worktree', 'remove', '--', realActual]
+          removed = await git(root, removeArgs).then(() => true, (err: unknown) => {
+            removeError = err
+            return false
+          })
+        }
+        if (!removed && options?.force && !registration) {
+          removed = await removeTree(realActual).then(() => true, (err: unknown) => {
+            removeError = err
+            return false
+          })
         }
         if (!removed)
           removed = await removeEmptyDirectoryTree(realActual)
-        if (!removed)
+        if (!removed) {
+          console.warn(
+            `[supermesh:worktree] failed to remove worktree ${realActual}: ${removeError instanceof Error ? removeError.message : 'non_empty_or_dirty'}`,
+          )
           return { path: null, missing: false }
+        }
         await git(root, ['worktree', 'prune']).catch(() => undefined)
         if (options?.deleteBranch?.trim()) {
           const branch = options.deleteBranch.trim()
@@ -287,18 +516,52 @@ export const worktree = defineService({
         }
         return { path: realActual, missing: !registration }
       }
-      const removed = await removeEmptyDirectoryTree(realActual)
+      const removed = options?.force
+        ? await removeTree(realActual).then(() => true, () => false)
+        : await removeEmptyDirectoryTree(realActual)
       return { path: removed ? realActual : null, missing: false }
     })
   },
   async cleanupTicketWorkspace(
     ticketId: string,
-    repos: readonly { directory: string, worktreePath?: string | null, branch?: string | null, slug?: string | null, repositorySlug?: string | null }[] = [],
+    repos: readonly {
+      repositoryId?: string
+      directory: string
+      worktreePath?: string | null
+      branch?: string | null
+      baseBranch?: string | null
+      slug?: string | null
+      repositorySlug?: string | null
+      mergeMethod?: string | null
+      prUrl?: string | null
+    }[] = [],
+    options?: { closeReason?: WorktreeCloseReason, forceDirty?: boolean },
   ): Promise<void> {
     const ctx = serverContext()
-    const candidates: { directory: string, path: string }[] = []
+    const ticket = await db.ticket.findById(ticketId).catch(() => undefined)
+    const closeReason: WorktreeCloseReason = options?.closeReason ?? (ticket?.status === 'cancelled' ? 'cancelled' : 'gc')
+    const forceDirty = options?.forceDirty ?? (closeReason === 'dismissed')
+    const candidates: {
+      directory: string
+      path: string
+      repositoryId?: string
+      branch?: string | null
+      baseBranch?: string | null
+      mergeMethod?: string | null
+      prUrl?: string | null
+    }[] = []
     const seen = new Set<string>()
-    const addCandidate = (directory: string, path: string | null | undefined) => {
+    const addCandidate = (
+      repo: {
+        repositoryId?: string
+        directory: string
+        branch?: string | null
+        baseBranch?: string | null
+        mergeMethod?: string | null
+        prUrl?: string | null
+      },
+      path: string | null | undefined,
+    ) => {
       if (!path)
         return
       const resolved = resolve(path)
@@ -306,14 +569,22 @@ export const worktree = defineService({
       if (seen.has(key))
         return
       seen.add(key)
-      candidates.push({ directory, path: resolved })
+      candidates.push({
+        directory: repo.directory,
+        path: resolved,
+        repositoryId: repo.repositoryId,
+        branch: repo.branch,
+        baseBranch: repo.baseBranch,
+        mergeMethod: repo.mergeMethod,
+        prUrl: repo.prUrl,
+      })
     }
     for (const repo of repos) {
-      addCandidate(repo.directory, repo.worktreePath)
+      addCandidate(repo, repo.worktreePath)
       const slug = repo.repositorySlug ?? repo.slug
       if (slug) {
         try {
-          addCandidate(repo.directory, ticketRepoWorktreeDir(ticketId, slug))
+          addCandidate(repo, ticketRepoWorktreeDir(ticketId, slug))
         }
         catch {}
       }
@@ -329,7 +600,21 @@ export const worktree = defineService({
             continue
           if (await isWorktreeReferenced(ctx, candidate.path))
             continue
-          await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => undefined)
+          await worktree.removeRepoWorktree(candidate.directory, candidate.path, {
+            force: forceDirty,
+            hookContext: {
+              ticketId,
+              projectId: ticket?.projectId ?? null,
+              repositoryId: candidate.repositoryId ?? null,
+              branch: candidate.branch ?? null,
+              baseBranch: candidate.baseBranch ?? null,
+              closeReason,
+              mergeMethod: candidate.mergeMethod ?? null,
+              prUrl: candidate.prUrl ?? null,
+            },
+          }).catch((error: unknown) => {
+            console.warn(`[supermesh:worktree] cleanup failed ticket=${ticketId} path=${candidate.path}: ${error instanceof Error ? error.message : String(error)}`)
+          })
         }
       }
     }
@@ -337,7 +622,21 @@ export const worktree = defineService({
       for (const candidate of candidates) {
         if (!(await pathExists(candidate.path)))
           continue
-        await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => undefined)
+        await worktree.removeRepoWorktree(candidate.directory, candidate.path, {
+          force: forceDirty,
+          hookContext: {
+            ticketId,
+            projectId: ticket?.projectId ?? null,
+            repositoryId: candidate.repositoryId ?? null,
+            branch: candidate.branch ?? null,
+            baseBranch: candidate.baseBranch ?? null,
+            closeReason,
+            mergeMethod: candidate.mergeMethod ?? null,
+            prUrl: candidate.prUrl ?? null,
+          },
+        }).catch((error: unknown) => {
+          console.warn(`[supermesh:worktree] cleanup failed ticket=${ticketId} path=${candidate.path}: ${error instanceof Error ? error.message : String(error)}`)
+        })
       }
     }
     const legacyRoot = ticketWorkspaceDir(ticketId)
@@ -459,7 +758,7 @@ async function reuseExistingWorktree(
   }
   if (enterReused)
     await enterExistingWorktree(agent, root, actual)
-  return { repositoryId: repo.repositoryId, worktreePath: actual, branch, baseBranch }
+  return { repositoryId: repo.repositoryId, worktreePath: actual, branch, baseBranch, reused: true }
 }
 
 async function enterExistingWorktree(agent: Agent | undefined, root: string, target: string): Promise<void> {
@@ -954,8 +1253,22 @@ function isTransientError(error: unknown): boolean {
 
 function serializeRepo<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const normalizedKey = process.platform === 'win32' ? resolve(key).toLowerCase() : resolve(key)
+  const held = activeRepoLocks.getStore()
+  if (held?.has(normalizedKey))
+    return fn()
   const previous = repoQueues.get(normalizedKey) ?? Promise.resolve()
-  const run = previous.then(fn, fn)
+  const run = previous.then(
+    () => {
+      const nextHeld = new Set(held)
+      nextHeld.add(normalizedKey)
+      return activeRepoLocks.run(nextHeld, fn)
+    },
+    () => {
+      const nextHeld = new Set(held)
+      nextHeld.add(normalizedKey)
+      return activeRepoLocks.run(nextHeld, fn)
+    },
+  )
   const tail = run.then(() => undefined, () => undefined)
   repoQueues.set(normalizedKey, tail)
   tail.finally(() => {

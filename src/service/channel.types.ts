@@ -104,7 +104,7 @@ export interface ChannelView {
   appId?: string
   dsBotAvailable?: boolean
   meshRooms?: ChannelMeshRoom[]
-  knownRooms?: { chatId: string, name: string }[]
+  knownRooms?: { chatId: string, name: string, chatMode?: 'group' | 'topic' }[]
   chatConfig?: ChatChannelConfig
   connectionStatus?: ChatConnectionStatus
   connectionError?: string | null

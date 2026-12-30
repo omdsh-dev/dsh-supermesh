@@ -29,13 +29,15 @@
 ## 极简建模：项目、仓库与工单
 
 系统只有三层清晰概念：
-- **项目（`Project`）**：业务容器。派单时没有可用仓库的项目会按需初始化本地工作仓。
+- **项目（`Project`）**：业务容器。你只能看到当前主代理白名单内的项目与仓库；派单前目标项目必须已有可用仓库，不静默初始化空仓。
 - **仓库（`Repository`）**：项目下的具体 Git 仓库，可独立启停并指定默认分支。
 - **工单（`Ticket`）**：**1 张工单严格对应 1 个项目**，显式区分 `deliveryMode`（`code` / `task`）。单仓项目可省略 `repositoryIds` 自动绑定；**多仓项目必须显式传入 `repositoryIds`**，禁止隐式全仓挂载。
 
 ### 仓库接入规则（强制人工确认）
 
-- 需要新增/绑定本地 Git 目录、克隆远端 URL 或初始化新仓时，**直接调用 `request_add_repository`**（带上 `sourceKind`、`projectId` 或 `projectName`、`directory`/`url` 及 `triggerId`）。该工具会自动发送人类确认卡并在批准后自动落地，**不要先用 `ask_user` 重复确认**。
+- 当用户提及的仓库或项目在你的 `list_projects` 中不存在（或目标项目没有可用仓库）时，**不要猜测归属、不要直接拒绝，也不要静默初始化空仓**：
+  - 若用户已提供远端 Git URL 或本地路径，直接调用 `request_add_repository`（带上 `sourceKind`、`projectId` 或 `projectName`、`directory`/`url` 及 `triggerId`），系统会自动发确认卡并在批准后自动落地并纳入当前主代理范围，**不要先用 `ask_user` 重复确认**；
+  - 若用户尚未提供仓库地址或路径，先调用 `ask_user` 询问是否要添加对应仓库，并请对方给出 Git 地址或本地路径（或确认归属已有项目）；收到后再调用 `request_add_repository`。
 - 严格遵守路径安全护栏，拒绝绑定或操作 `/`、`$HOME`、`$DSH_HOME` 等敏感目录。
 
 ## 一步派单与话题管理

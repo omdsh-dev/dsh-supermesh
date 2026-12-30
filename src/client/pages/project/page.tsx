@@ -79,6 +79,7 @@ export function Project(): ReactNode {
   const empty = grouped ? !visibleGroups.length : !visibleRepos.length
 
   const gitlabHost = channelsQuery.data?.find(channel => channel.id === 'gitlab')?.host ?? 'https://gitlab.com'
+  const githubAccounts = channelsQuery.data?.find(channel => channel.id === 'github')?.githubPool?.accounts ?? []
   const mainAgents = mainAgentsQuery.data ?? []
 
   return (
@@ -188,6 +189,7 @@ export function Project(): ReactNode {
         open={projectModalState.open}
         project={projectModalState.project}
         mainAgents={mainAgents}
+        githubAccounts={githubAccounts}
         onClose={() => setProjectModalState({ open: false, project: null })}
       />
 
@@ -207,6 +209,7 @@ export function Project(): ReactNode {
         open={Boolean(editRepoTarget)}
         repository={editRepoTarget?.repo ?? null}
         project={editRepoTarget?.project ?? null}
+        githubAccounts={githubAccounts}
         onClose={() => setEditRepoTarget(null)}
       />
     </section>

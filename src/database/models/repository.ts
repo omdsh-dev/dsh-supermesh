@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { Model } from 'kysely-model'
 import { storedRole } from '@/database/inbox-roles'
 import { Project } from '@/database/models/project'
-import { parseRepositoryRemote } from '@/utils/repository'
+import { normalizeGitRemoteKey, parseRepositoryRemote } from '@/utils/repository'
 
 export function normalizeRepositorySlug(raw: string, fallback = 'repo'): string {
   const cleaned = raw
@@ -62,6 +62,7 @@ export class Repository extends Model<DB, 'repository'> {
         'repository.defaultBranch',
         'repository.sourceKind',
         'repository.enabled',
+        'repository.monitorEnabled',
         'repository.createdAt',
         'repository.updatedAt',
       ])
@@ -130,6 +131,7 @@ export class Repository extends Model<DB, 'repository'> {
     await this.db
       .insertInto('repository')
       .values({
+        monitorEnabled: 1,
         ...value,
         slug,
         workspaceId,
@@ -234,9 +236,64 @@ export class Repository extends Model<DB, 'repository'> {
       .execute()
   }
 
+  async hasActiveTickets(repositoryId: string): Promise<boolean> {
+    const active = await this.db
+      .selectFrom('ticket_repository')
+      .innerJoin('ticket', 'ticket.id', 'ticket_repository.ticketId')
+      .select('ticket.id')
+      .where('ticket_repository.repositoryId', '=', repositoryId)
+      .where('ticket.status', 'in', ['queued', 'running', 'ready'])
+      .limit(1)
+      .executeTakeFirst()
+    return Boolean(active)
+  }
+
   async remove(id: string): Promise<boolean> {
     const result = await this.db.deleteFrom('repository').where('id', '=', id).executeTakeFirst()
     return Number(result.numDeletedRows ?? 0) > 0
+  }
+
+  async removeWithStandaloneCleanup(id: string): Promise<{
+    deleted: boolean
+    deletedProjectId: string | null
+    worktrees: { worktreePath: string, branch: string | null }[]
+    repository: Selectable<DB['repository']> | null
+  }> {
+    return this.db.transaction().execute(async (trx) => {
+      const repos = new Repository(trx)
+      const current = await repos.findById(id)
+      if (!current)
+        return { deleted: false, deletedProjectId: null, worktrees: [], repository: null }
+      if (await repos.hasActiveTickets(id))
+        throw new Error('repository_in_use')
+
+      const owner = await new Project(trx).findById(current.projectId)
+      const standaloneId = owner && !owner.isGroup
+        ? owner.id
+        : current.standaloneProjectId
+
+      const worktreeRows = await trx
+        .selectFrom('ticket_repository')
+        .select(['worktreePath', 'branch'])
+        .where('repositoryId', '=', id)
+        .where('worktreePath', 'is not', null)
+        .execute()
+      const worktrees = worktreeRows
+        .filter((row): row is { worktreePath: string, branch: string | null } => Boolean(row.worktreePath))
+
+      const deleted = await repos.remove(id)
+      if (!deleted)
+        return { deleted: false, deletedProjectId: null, worktrees: [], repository: null }
+
+      let deletedProjectId: string | null = null
+      if (standaloneId) {
+        const cleaned = await new Project(trx).removeStandalone(standaloneId)
+        if (cleaned)
+          deletedProjectId = standaloneId
+      }
+
+      return { deleted: true, deletedProjectId, worktrees, repository: current }
+    })
   }
 
   async disableUnavailableWorkspaces(workspaceIds: readonly string[], updatedAt: string): Promise<void> {
@@ -261,7 +318,7 @@ export class Repository extends Model<DB, 'repository'> {
     const preferred = new Set(previouslyEnabledIds)
     const keep = new Map<string, Selectable<DB['repository']>>()
     for (const row of enabled) {
-      const remote = row.remoteUrl?.trim()
+      const remote = normalizeGitRemoteKey(row.remoteUrl)
       if (!remote)
         continue
       const current = keep.get(remote)
@@ -269,7 +326,10 @@ export class Repository extends Model<DB, 'repository'> {
         keep.set(remote, row)
     }
     const disabled = enabled
-      .filter(row => row.remoteUrl?.trim() && keep.get(row.remoteUrl.trim())!.id !== row.id)
+      .filter((row) => {
+        const remote = normalizeGitRemoteKey(row.remoteUrl)
+        return Boolean(remote) && keep.get(remote!)!.id !== row.id
+      })
       .map(row => row.id)
     if (!disabled.length)
       return
@@ -379,6 +439,7 @@ export class Repository extends Model<DB, 'repository'> {
         defaultBranch: value.defaultBranch?.trim() || null,
         sourceKind,
         enabled: 1,
+        monitorEnabled: 1,
         createdAt: updatedAt,
         updatedAt,
       })

@@ -10,7 +10,7 @@ import type {
 import { answerLines } from '@/channel/_shared/answers'
 import { now } from '@/channel/_shared/primitives'
 import { isBotChannelId } from '@/channel/bot/registry'
-import { CHAT_SCENARIO_PRESET_LABELS, checkUserAccess, extractChatScopeAndId, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
+import { CHAT_SCENARIO_PRESET_LABELS, evaluateChatAccess, extractChatScopeAndId, resolveBoundAccount, resolveGroupPolicy } from '@/channel/chat/config'
 import { getChatDriver, isChatChannelId, listChatChannelIds } from '@/channel/chat/registry'
 import { db } from '@/database'
 import { isOpenAsk } from '@/database/inbox-roles'
@@ -532,12 +532,26 @@ export async function decideTicketApproval(input: DecideTicketApprovalInput): Pr
     if (input.origin === 'channel' && input.config) {
       const actorId = input.actorId ?? ''
       const administrators = await chatAdministratorsFor(summary.channelId, actorId)
-      const check = isBotChannelId(summary.channelId)
-        ? (await import('@/service/bot')).bot.checkAccess(input.config, actorId, administrators, summary.channelId)
-        : checkUserAccess(input.config, actorId, administrators, summary.channelId)
-      if (!check.isAdmin) {
-        await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? 'user_not_allowed', check.account || input.actorName || actorId || 'unknown', now())
-        return { ok: false, status: 'denied', summary, reason: check.reason ?? 'user_not_allowed' }
+      if (isBotChannelId(summary.channelId)) {
+        const check = (await import('@/service/bot')).bot.checkAccess(input.config, actorId, administrators, summary.channelId)
+        if (!check.isAdmin) {
+          await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? 'user_not_allowed', check.account || input.actorName || actorId || 'unknown', now())
+          return { ok: false, status: 'denied', summary, reason: check.reason ?? 'user_not_allowed' }
+        }
+      }
+      else {
+        const extracted = extractChatScopeAndId(summary.channelId, summary.threadId)
+        const check = evaluateChatAccess(input.config, {
+          channelId: summary.channelId,
+          userId: actorId,
+          scope: summary.scope ?? extracted.scope,
+          chatId: summary.chatId ?? extracted.chatId,
+          administrators,
+        })
+        if (check.role !== 'admin') {
+          await triggerRouting.recordApprovalDenied(summary.triggerId, check.reason ?? 'user_not_allowed', check.account || input.actorName || actorId || 'unknown', now())
+          return { ok: false, status: 'denied', summary, reason: check.reason ?? 'user_not_allowed' }
+        }
       }
     }
 

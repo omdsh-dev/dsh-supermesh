@@ -16,6 +16,7 @@ model Repository {
   defaultBranch String?
   sourceKind    RepositorySourceKind @default(local)
   enabled       Boolean              @default(true)
+  monitorEnabled Boolean             @default(true)
   createdAt     String
   updatedAt     String
 

@@ -97,9 +97,13 @@ export const references = defineService({
       }
       triggerCursor = Math.max(triggerCursor, trigger.cursor)
     }
-    const global = !identity || identity.role === 'orchestrator' || identity.role === 'reception'
+    const mainAgentVisibleProjects = identity && (identity.role === 'orchestrator' || identity.role === 'reception')
+      ? new Set(await db.mainAgent.listVisibleProjectIds(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID))
+      : null
+    const global = !identity
     for (const project of projects) {
-      const own = global || project.id === identity?.projectId
+      const own = global
+        || (mainAgentVisibleProjects ? mainAgentVisibleProjects.has(project.id) : project.id === identity?.projectId)
       refs.add('p', project.id, own)
       if (project.orchestratorSessionId)
         refs.add('s', project.orchestratorSessionId, own)

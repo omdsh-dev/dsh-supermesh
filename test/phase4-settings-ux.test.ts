@@ -20,6 +20,7 @@ describe('phase 4: settings UX, presets, group overrides & i18n parity', () => {
       administrators: ['alice'],
       inferred: 'observe',
       publicBaseUrl: '',
+      reposBaseDir: '',
       autoArchiveWorkers: false,
       ...RECOMMENDED_RUNTIME_DEFAULTS,
     })).toBe(true)

@@ -38,6 +38,7 @@ export function ChatAccessTab({
     chat_only: t('channelChatMemberPermissionChatOnly'),
     readonly: t('channelChatMemberPermissionReadonly'),
     propose: t('channelChatMemberPermissionPropose'),
+    admin: t('channelChatMemberPermissionAdmin'),
   }
 
   return (
@@ -56,11 +57,12 @@ export function ChatAccessTab({
               { id: 'chat_only', label: permissionLabel.chat_only },
               { id: 'readonly', label: permissionLabel.readonly },
               { id: 'propose', label: permissionLabel.propose },
+              { id: 'admin', label: permissionLabel.admin },
             ]}
             selectedId={form.memberPermission}
             onSelect={(selected) => {
               setMemberPermissionMenuOpen(false)
-              if (selected === 'disabled' || selected === 'chat_only' || selected === 'readonly' || selected === 'propose')
+              if (selected === 'disabled' || selected === 'chat_only' || selected === 'readonly' || selected === 'propose' || selected === 'admin')
                 onEditForm({ memberPermission: selected })
             }}
             align="end"

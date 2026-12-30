@@ -12,6 +12,7 @@ describe('client UI demo video settings, project override, and artifact detectio
       administrators: ['alice'],
       inferred: 'observe' as const,
       publicBaseUrl: '',
+      reposBaseDir: '',
       autoArchiveWorkers: false,
       ...RECOMMENDED_RUNTIME_DEFAULTS,
     }

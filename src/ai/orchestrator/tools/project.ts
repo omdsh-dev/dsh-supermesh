@@ -11,12 +11,15 @@ import { isBotChannelId } from '@/channel/bot'
 import { isChatChannelId } from '@/channel/chat'
 import { isForbiddenRepoPath } from '@/config/paths'
 import { db } from '@/database'
+import { DEFAULT_MAIN_AGENT_ID } from '@/database/models/main-agent'
 import { bot } from '@/service/bot'
 import { chat } from '@/service/chat'
 import { references } from '@/service/references'
 import { repository } from '@/service/repository'
 import { session } from '@/service/session'
+import { setting } from '@/service/setting'
 import { worktree } from '@/service/worktree'
+import { detectMonorepo, formatMonorepoSummary } from '@/utils/monorepo'
 
 const REMOTE_URL_PATTERN = /^(?:https?:\/\/|ssh:\/\/|git:\/\/|git@[\w.-]+:)\S+$/i
 
@@ -52,8 +55,9 @@ export const list_projects = defineTool({
       throw new Error('仅前台接待或主编排可调用')
 
     const refs = await references.load(identity)
+    const mainAgentId = identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const projectId = args.projectId?.trim() ? refs.resolve('p', args.projectId.trim()) : undefined
-    const visible = await db.project.listVisible(Boolean(args.enabledOnly))
+    const visible = await db.project.listVisibleForMainAgent(mainAgentId, Boolean(args.enabledOnly))
     const projects = projectId ? visible.filter(project => project.id === projectId) : visible
 
     if (projectId && !projects.length)
@@ -77,17 +81,24 @@ export const list_projects = defineTool({
       isGroup: Boolean(project.isGroup),
       enabled: Boolean(project.enabled),
       defaultMainAgentId: project.defaultMainAgentId,
-      repositories: await Promise.all((byProject.get(project.id) ?? []).map(async repo => ({
-        id: repo.id,
-        name: repo.name,
-        slug: repo.slug,
-        directory: repo.directory,
-        remoteUrl: repo.remoteUrl,
-        defaultBranch: repo.defaultBranch,
-        sourceKind: repo.sourceKind,
-        enabled: Boolean(repo.enabled),
-        gitAvailable: await worktree.isGitRepository(repo.directory),
-      }))),
+      repositories: await Promise.all((byProject.get(project.id) ?? []).map(async (repo) => {
+        const [gitAvailable, monorepo] = await Promise.all([
+          worktree.isGitRepository(repo.directory),
+          detectMonorepo(repo.directory).catch(() => null),
+        ])
+        return {
+          id: repo.id,
+          name: repo.name,
+          slug: repo.slug,
+          directory: repo.directory,
+          remoteUrl: repo.remoteUrl,
+          defaultBranch: repo.defaultBranch,
+          sourceKind: repo.sourceKind,
+          enabled: Boolean(repo.enabled),
+          gitAvailable,
+          monorepo,
+        }
+      })),
     })))
 
     if (wantsDetailed(args.response_format as ResponseFormat | undefined))
@@ -119,6 +130,7 @@ export const list_projects = defineTool({
           directory: repo.directory,
           remoteUrl: repo.remoteUrl ?? null,
           gitAvailable: repo.gitAvailable,
+          ...(repo.monorepo ? { monorepo: formatMonorepoSummary(repo.monorepo, 8) } : {}),
         })),
       }))
     }
@@ -155,13 +167,17 @@ export const create_project = defineTool({
     if (!name)
       throw new Error('项目名称不能为空')
 
+    const ownerMainAgentId = args.defaultMainAgentId?.trim() || identity.mainAgentId || DEFAULT_MAIN_AGENT_ID
     const project = await db.project.createProject({
       id: randomUUID(),
       name,
       isGroup: 1,
       enabled: 1,
-      defaultMainAgentId: args.defaultMainAgentId?.trim() || identity.mainAgentId || null,
+      defaultMainAgentId: ownerMainAgentId,
     })
+    await db.mainAgent.grantProject(identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID, project.id)
+    if (ownerMainAgentId !== (identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID))
+      await db.mainAgent.grantProject(ownerMainAgentId, project.id)
     const refs = await references.load(identity)
     return line(`created project=${refs.short('p', project.id)}`, `name=${project.name}`, 'enabled=true')
   },
@@ -226,6 +242,7 @@ export const request_add_repository = defineTool({
       throw new Error('仅主编排可调用')
 
     const refs = await references.load(identity)
+    const requesterMainAgentId = identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const sourceKind = args.sourceKind as RepositorySourceKind
     const rawProjectId = args.projectId?.trim()
     const projectName = args.projectName?.trim()
@@ -233,7 +250,7 @@ export const request_add_repository = defineTool({
       throw new Error('必须提供 projectId 或 projectName 之一')
 
     const project = rawProjectId ? await db.project.findById(refs.resolve('p', rawProjectId)) : undefined
-    if (rawProjectId && !project)
+    if (rawProjectId && (!project || !(await db.mainAgent.isProjectVisible(requesterMainAgentId, project.id))))
       throw new Error('目标项目不存在')
 
     const rawDirectory = args.directory?.trim()
@@ -242,7 +259,8 @@ export const request_add_repository = defineTool({
       if (!isAbsolute(rawDirectory))
         throw new Error('directory 必须是绝对路径')
       normalizedDirectory = resolve(rawDirectory)
-      if (isForbiddenRepoPath(normalizedDirectory))
+      const reposBaseDir = (await setting.load()).reposBaseDir
+      if (isForbiddenRepoPath(normalizedDirectory, reposBaseDir))
         throw new Error(`禁止绑定或操作敏感目录：${normalizedDirectory}`)
     }
 
@@ -259,8 +277,15 @@ export const request_add_repository = defineTool({
         throw new Error(`目录不存在或不是有效文件夹：${normalizedDirectory}`)
       normalizedDirectory = facts.directory
       const existing = await db.repository.findByDirectory(normalizedDirectory)
-      if (existing)
-        throw new Error(`目录 ${normalizedDirectory} 已绑定到仓库 ${existing.name}（${existing.id}）`)
+      if (existing) {
+        const visibleIds = new Set(await db.mainAgent.listVisibleProjectIds(requesterMainAgentId))
+        const existingGroups = await db.repository.listGroupIds(existing.id)
+        const alreadyVisible = visibleIds.has(existing.projectId)
+          || Boolean(existing.standaloneProjectId && visibleIds.has(existing.standaloneProjectId))
+          || existingGroups.some(groupId => visibleIds.has(groupId))
+        if (alreadyVisible && (!project || existing.projectId === project.id || existingGroups.includes(project.id)))
+          throw new Error(`目录 ${normalizedDirectory} 已在当前主代理范围内绑定到仓库 ${existing.name}（${existing.id}）`)
+      }
     }
     else if (sourceKind === 'clone') {
       if (!url || !REMOTE_URL_PATTERN.test(url))
@@ -279,6 +304,7 @@ export const request_add_repository = defineTool({
     if (trigger && (!thread || thread.kind === 'ci' || (thread.kind !== 'chat' && !thread.url)))
       throw new Error('该触发没有可回复地址')
 
+    const mainAgentId = identity.mainAgentId ?? thread?.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const payload: RepoActionPayload = {
       sourceKind,
       ...(project ? { projectId: project.id, projectName: project.name } : { projectName }),
@@ -287,6 +313,7 @@ export const request_add_repository = defineTool({
       ...(name ? { name } : {}),
       ...(slug ? { slug } : {}),
       ...(defaultBranch ? { defaultBranch } : {}),
+      mainAgentId,
     }
 
     const targetProjectLabel = project ? `${project.name}（已有项目）` : `${projectName}（将新建项目）`
@@ -302,7 +329,6 @@ export const request_add_repository = defineTool({
       ...(args.reason?.trim() ? [`- 说明：${args.reason.trim()}`] : []),
     ]
     const message = detailLines.join('\n')
-    const mainAgentId = identity.mainAgentId ?? thread?.mainAgentId ?? null
     const dedupeKey = `repo_add:${digest([mainAgentId, trigger?.id ?? null, JSON.stringify(payload)])}`
 
     const row = await db.inbox.enqueueAsk({
@@ -337,11 +363,19 @@ export const request_add_repository = defineTool({
 
 export const update_project_repository = defineTool({
   name: 'update_project_repository',
-  description: '更新已有项目或已有仓库的启用状态、名称、默认分支或所属项目绑定。仅改已有数据库记录，绝不新建、克隆或删除磁盘目录。',
+  description: '更新当前主代理可见的已有项目或已有仓库的启用状态、名称、默认分支，或将仓库加入/移出仓库组。仅改已有数据库记录，绝不新建、克隆或删除磁盘目录。',
   parameters: {
     projectId: {
       type: 'string',
-      description: '要更新的项目 ID；当同时传入 repositoryId 时，表示将该仓库改绑到此项目。',
+      description: '要更新的项目 ID；当同时传入 repositoryId 且未传 addProjectId/removeProjectId 时，表示将该仓库加入此仓库组。',
+    },
+    addProjectId: {
+      type: 'string',
+      description: '将 repositoryId 加入该目标仓库组（保留原独立身份与其他组归属）。',
+    },
+    removeProjectId: {
+      type: 'string',
+      description: '将 repositoryId 从指定仓库组移出（不再属于任何组时自动恢复为独立项目）。',
     },
     repositoryId: {
       type: 'string',
@@ -372,21 +406,39 @@ export const update_project_repository = defineTool({
       throw new Error('仅主编排可调用')
 
     const refs = await references.load(identity)
+    const mainAgentId = identity.mainAgentId ?? DEFAULT_MAIN_AGENT_ID
     const repositoryId = args.repositoryId?.trim()
     const projectId = args.projectId?.trim() ? refs.resolve('p', args.projectId.trim()) : undefined
+    const addProjectId = args.addProjectId?.trim() ? refs.resolve('p', args.addProjectId.trim()) : undefined
+    const removeProjectId = args.removeProjectId?.trim() ? refs.resolve('p', args.removeProjectId.trim()) : undefined
 
     if (!repositoryId && !projectId)
       throw new Error('必须提供 projectId 或 repositoryId 之一')
 
     if (repositoryId) {
-      if (args.name === undefined && args.enabled === undefined && projectId === undefined && args.defaultBranch === undefined)
-        throw new Error('至少需要提供 name、enabled、projectId 或 defaultBranch 中的一项')
-      if (projectId && !(await db.project.findById(projectId)))
+      const existingRepo = await db.repository.findById(repositoryId)
+      if (!existingRepo)
+        throw new Error('仓库不存在')
+      const visibleIds = new Set(await db.mainAgent.listVisibleProjectIds(mainAgentId))
+      const repoGroups = await db.repository.listGroupIds(existingRepo.id)
+      const repoVisible = visibleIds.has(existingRepo.projectId)
+        || Boolean(existingRepo.standaloneProjectId && visibleIds.has(existingRepo.standaloneProjectId))
+        || repoGroups.some(groupId => visibleIds.has(groupId))
+      if (!repoVisible)
+        throw new Error('仓库不存在')
+
+      const targetAdd = addProjectId ?? (removeProjectId ? undefined : projectId)
+      if (args.name === undefined && args.enabled === undefined && targetAdd === undefined && removeProjectId === undefined && args.defaultBranch === undefined)
+        throw new Error('至少需要提供 name、enabled、addProjectId、removeProjectId 或 defaultBranch 中的一项')
+      if (targetAdd && (!(await db.project.findById(targetAdd)) || !visibleIds.has(targetAdd)))
+        throw new Error('目标项目不存在')
+      if (removeProjectId && (!(await db.project.findById(removeProjectId)) || !visibleIds.has(removeProjectId)))
         throw new Error('目标项目不存在')
       const updated = await repository.update(repositoryId, {
         ...(args.name !== undefined ? { name: args.name.trim() } : {}),
         ...(args.enabled !== undefined ? { enabled: args.enabled } : {}),
-        ...(projectId !== undefined ? { projectId } : {}),
+        ...(targetAdd !== undefined ? { addProjectId: targetAdd } : {}),
+        ...(removeProjectId !== undefined ? { removeProjectId } : {}),
         ...(args.defaultBranch !== undefined ? { defaultBranch: args.defaultBranch.trim() || null } : {}),
       })
       return line(
@@ -398,12 +450,12 @@ export const update_project_repository = defineTool({
       )
     }
 
-    if (args.defaultBranch !== undefined)
-      throw new Error('defaultBranch 仅适用于更新仓库（需提供 repositoryId）')
+    if (args.defaultBranch !== undefined || addProjectId !== undefined || removeProjectId !== undefined)
+      throw new Error('defaultBranch / addProjectId / removeProjectId 仅适用于更新仓库（需提供 repositoryId）')
     if (args.name === undefined && args.enabled === undefined)
       throw new Error('至少需要提供 name 或 enabled 中的一项')
     const existing = await db.project.findById(projectId!)
-    if (!existing)
+    if (!existing || !(await db.mainAgent.isProjectVisible(mainAgentId, existing.id)))
       throw new Error('项目不存在')
     const nextName = args.name !== undefined ? args.name.trim() : undefined
     if (nextName !== undefined && !nextName)

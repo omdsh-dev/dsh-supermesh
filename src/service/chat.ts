@@ -1383,8 +1383,12 @@ export const chat = defineService({
       ...archivedIds.filter(chatId => metaById.get(chatId)?.scope !== 'direct'),
     ])
     const { names: platformNames, listed } = await resolvePlatformGroupNames(id, [...groupIds])
-    for (const item of listed)
+    const listedModeById = new Map<string, 'group' | 'topic'>()
+    for (const item of listed) {
       groupIds.add(item.chatId)
+      if (item.chatMode)
+        listedModeById.set(item.chatId, item.chatMode)
+    }
 
     const result: ChatGroupInfo[] = []
     for (const chatId of groupIds) {
@@ -1393,8 +1397,9 @@ export const chat = defineService({
         platformName: platformNames.get(chatId),
         metaTitle: metaById.get(chatId)?.title,
       })
+      const chatMode = listedModeById.get(chatId) ?? metaById.get(chatId)?.chatMode
       if (name && !isOpaqueIdentifier(name) && !isSyntheticChatTitle(name))
-        result.push({ chatId, name })
+        result.push({ chatId, name, ...(chatMode ? { chatMode } : {}) })
     }
     result.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.chatId.localeCompare(b.chatId))
     return result
@@ -1570,6 +1575,8 @@ export const chat = defineService({
         const priorPolicy = resolveGroupPolicy(current, targetChatId)
         const nextGroups: ChatGroupOverride[] = current.groups.map(group => ({ ...group }))
         const idx = nextGroups.findIndex(group => group.chatId === targetChatId)
+        if (idx < 0 && current.groupListenMode === 'allowlist' && input.actor !== 'human')
+          throw new Error('group_not_listened')
         const priorCriteria: Partial<ChatObserverCriteria> = idx >= 0
           ? { ...nextGroups[idx]!.observerCriteria }
           : {}
@@ -1628,7 +1635,10 @@ export const chat = defineService({
 
         const nextGroup: ChatGroupOverride = idx >= 0
           ? { ...nextGroups[idx]! }
-          : { chatId: targetChatId }
+          : {
+              chatId: targetChatId,
+              ...(current.groupListenMode === 'allowlist' ? { enabled: false } : {}),
+            }
         if (hasCriteriaMutation)
           nextGroup.observerCriteria = mergedGroupCriteria
 
@@ -2497,9 +2507,16 @@ export const chat = defineService({
     return serializeConfigWrite(channelId, async () => {
       const current = await loadStoredConfig(channelId, key)
       const existing = current.groups.find(item => item.chatId === trimmedChatId)
+      const actor = options?.actor ?? 'reception'
+      if (!existing && current.groupListenMode === 'allowlist' && actor !== 'human')
+        throw new Error('group_not_listened')
       const nextGroup: ChatGroupOverride = existing
         ? { ...existing }
-        : { chatId: trimmedChatId, ...(options?.chatName?.trim() ? { name: options.chatName.trim() } : {}) }
+        : {
+            chatId: trimmedChatId,
+            ...(current.groupListenMode === 'allowlist' ? { enabled: false } : {}),
+            ...(options?.chatName?.trim() ? { name: options.chatName.trim() } : {}),
+          }
       if (targetPreset === 'inherit') {
         delete nextGroup.scenarioPreset
         delete nextGroup.passiveGroupEnabled

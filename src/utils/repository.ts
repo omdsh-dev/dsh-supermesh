@@ -127,6 +127,35 @@ export function tryParseGitRemote(value: string | null | undefined, site?: strin
   }
 }
 
+export function normalizeGitRemoteKey(value: string | null | undefined, site?: string): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed)
+    return null
+  const known = tryParseGitRemote(trimmed, site)
+  if (known)
+    return `${known.host.toLowerCase()}/${known.owner.toLowerCase()}/${known.name.toLowerCase()}`
+  try {
+    const parsed = parseCloneRemote(trimmed, site)
+    const owner = parsed.owner.toLowerCase()
+    const name = parsed.name.toLowerCase()
+    const host = parsed.host.toLowerCase()
+    return owner === host ? `${host}/${name}` : `${host}/${owner}/${name}`
+  }
+  catch {
+    if (/^file:\/\//i.test(trimmed)) {
+      try {
+        const fileUrl = new URL(trimmed)
+        const normalizedPath = decodeURIComponent(fileUrl.pathname).replace(/\/+$/, '').replace(/\.git$/i, '')
+        return normalizedPath ? `file://${normalizedPath.toLowerCase()}` : null
+      }
+      catch {
+        // Fall back to generic normalization below.
+      }
+    }
+    return trimmed.replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase() || null
+  }
+}
+
 export function parseRepositoryRemote(value: string, gitlabHost = 'https://gitlab.com'): GitRemote & {
   platform: 'github' | 'gitlab'
   defaultName: string

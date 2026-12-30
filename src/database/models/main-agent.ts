@@ -151,4 +151,92 @@ export class MainAgent extends Model<DB, 'main_agent'> {
     const result = await this.db.deleteFrom('main_agent').where('id', '=', id).executeTakeFirst()
     return Number(result.numDeletedRows ?? 0) > 0
   }
+
+  async listVisibleProjectIds(mainAgentId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('main_agent_project')
+      .select('projectId')
+      .where('mainAgentId', '=', mainAgentId)
+      .orderBy('createdAt')
+      .orderBy('projectId')
+      .execute()
+    return rows.map(row => row.projectId)
+  }
+
+  async listAllVisibleProjectBindings(): Promise<{ mainAgentId: string, projectId: string }[]> {
+    return this.db
+      .selectFrom('main_agent_project')
+      .select(['mainAgentId', 'projectId'])
+      .orderBy('mainAgentId')
+      .orderBy('createdAt')
+      .orderBy('projectId')
+      .execute()
+  }
+
+  async listVisibleMainAgentIds(projectId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('main_agent_project')
+      .select('mainAgentId')
+      .where('projectId', '=', projectId)
+      .orderBy('createdAt')
+      .orderBy('mainAgentId')
+      .execute()
+    return rows.map(row => row.mainAgentId)
+  }
+
+  async isProjectVisible(mainAgentId: string, projectId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('main_agent_project')
+      .select('projectId')
+      .where('mainAgentId', '=', mainAgentId)
+      .where('projectId', '=', projectId)
+      .executeTakeFirst()
+    return Boolean(row)
+  }
+
+  async grantProject(mainAgentId: string, projectId: string, createdAt = new Date().toISOString()): Promise<void> {
+    await this.db
+      .insertInto('main_agent_project')
+      .values({ mainAgentId, projectId, createdAt })
+      .onConflict(oc => oc.columns(['mainAgentId', 'projectId']).doNothing())
+      .execute()
+  }
+
+  async revokeProject(mainAgentId: string, projectId: string): Promise<void> {
+    await this.db
+      .deleteFrom('main_agent_project')
+      .where('mainAgentId', '=', mainAgentId)
+      .where('projectId', '=', projectId)
+      .execute()
+  }
+
+  async setVisibleProjects(mainAgentId: string, projectIds: readonly string[], now = new Date().toISOString()): Promise<string[]> {
+    const unique = [...new Set(projectIds.map(id => id.trim()).filter(Boolean))]
+    await this.db.transaction().execute(async (trx) => {
+      await trx.deleteFrom('main_agent_project').where('mainAgentId', '=', mainAgentId).execute()
+      for (const projectId of unique) {
+        await trx
+          .insertInto('main_agent_project')
+          .values({ mainAgentId, projectId, createdAt: now })
+          .onConflict(oc => oc.columns(['mainAgentId', 'projectId']).doNothing())
+          .execute()
+      }
+    })
+    return this.listVisibleProjectIds(mainAgentId)
+  }
+
+  async setProjectVisibleMainAgents(projectId: string, mainAgentIds: readonly string[], now = new Date().toISOString()): Promise<string[]> {
+    const unique = [...new Set(mainAgentIds.map(id => id.trim()).filter(Boolean))]
+    await this.db.transaction().execute(async (trx) => {
+      await trx.deleteFrom('main_agent_project').where('projectId', '=', projectId).execute()
+      for (const mainAgentId of unique) {
+        await trx
+          .insertInto('main_agent_project')
+          .values({ mainAgentId, projectId, createdAt: now })
+          .onConflict(oc => oc.columns(['mainAgentId', 'projectId']).doNothing())
+          .execute()
+      }
+    })
+    return this.listVisibleMainAgentIds(projectId)
+  }
 }
