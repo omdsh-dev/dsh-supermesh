@@ -1257,16 +1257,18 @@ export const worker = defineService({
       if (ticket && closed(ticket))
         staleTickets.add(ticket.id)
     }
-    for (const ticketId of staleTickets)
-      await archiveEndedWorkers(ticketId)
-    for (const ticketId of await worktree.legacyTicketDirectories()) {
-      if (stopped)
-        break
-      const ticket = await db.ticket.findById(ticketId).catch(() => undefined)
-      if (ticket && closed(ticket))
-        await archiveEndedWorkers(ticket.id).catch(() => undefined)
-    }
-    await sweepClosedWorkers()
+    await worktree.withReferenceCache(async () => {
+      for (const ticketId of staleTickets)
+        await archiveEndedWorkers(ticketId)
+      for (const ticketId of await worktree.legacyTicketDirectories()) {
+        if (stopped)
+          break
+        const ticket = await db.ticket.findById(ticketId).catch(() => undefined)
+        if (ticket && closed(ticket))
+          await archiveEndedWorkers(ticket.id).catch(() => undefined)
+      }
+      await sweepClosedWorkers()
+    })
   }),
   async recoverDeferred(): Promise<void> {
     if (stopped || !recoveryRetryAt || Date.now() < recoveryRetryAt)

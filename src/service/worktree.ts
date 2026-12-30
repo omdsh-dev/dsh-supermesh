@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -83,7 +84,17 @@ const TRANSIENT_ERROR_PATTERNS = [
   /unable to create .*\.lock/i,
   /\b(?:eperm|ebusy|eacces)\b/i,
 ]
+interface ColdReferencedPaths {
+  workingDirs: string[]
+  worktreePaths: string[]
+}
+
+interface ReferenceScanScope {
+  cold?: Promise<ColdReferencedPaths>
+}
+
 const OFFICIAL_POOL = ['.agents', 'worktrees']
+const referenceScanStore = new AsyncLocalStorage<ReferenceScanScope>()
 let controller = new AbortController()
 
 export const worktree = defineService({
@@ -324,13 +335,15 @@ export const worktree = defineService({
       const workers = await db.worker.listByTicket(ticketId).catch(() => [])
       retained = workers.some(worker => worker.status === 'running' || worker.status === 'queued' || (Boolean(worker.startedAt) && !archived.has(worker.id as SessionId)))
       if (!retained) {
-        for (const candidate of candidates) {
-          if (!(await pathExists(candidate.path)))
-            continue
-          if (await isWorktreeReferenced(ctx, candidate.path))
-            continue
-          await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => undefined)
-        }
+        await worktree.withReferenceCache(async () => {
+          for (const candidate of candidates) {
+            if (!(await canRemoveWorktreeCandidate(candidate.directory, candidate.path)))
+              continue
+            if (await isWorktreeReferenced(ctx, candidate.path))
+              continue
+            await worktree.removeRepoWorktree(candidate.directory, candidate.path).catch(() => undefined)
+          }
+        })
       }
     }
     else {
@@ -357,6 +370,11 @@ export const worktree = defineService({
   async legacyTicketDirectories(): Promise<string[]> {
     const entries = await readdir(DSH_TICKET_WORKSPACES_HOME, { withFileTypes: true }).catch(() => [])
     return entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink()).map(entry => entry.name)
+  },
+  async withReferenceCache<T>(action: () => Promise<T>): Promise<T> {
+    if (referenceScanStore.getStore())
+      return action()
+    return referenceScanStore.run({}, action)
   },
   verify: singlet(
     (_directory, target) => `worktree:verify:${resolve(target)}`,
@@ -696,6 +714,108 @@ function worktreeCreateFailure(
   return new Error(`worktree.create(${branch}, from ${baseRef}) failed${suffix}: ${parts.join(' | ')}`, { cause: error })
 }
 
+async function canRemoveWorktreeCandidate(repoDir: string, worktreePath: string): Promise<boolean> {
+  const root = await worktreeRoot(repoDir)
+  const actual = resolve(worktreePath)
+  if (!(await pathExists(actual)))
+    return false
+  const entryStat = await lstat(actual).catch(() => undefined)
+  if (!entryStat || entryStat.isSymbolicLink() || !entryStat.isDirectory())
+    return false
+  const realActual = await realpath(actual).catch(() => undefined)
+  if (!realActual || !(await isManagedExistingWorktree(root, realActual)))
+    return false
+  if (root) {
+    const registration = !samePath(root, realActual)
+      ? await worktreeEntry(root, realActual).catch(() => undefined)
+      : undefined
+    if (registration) {
+      if (registration.some(field => field === 'locked' || field.startsWith('locked ')))
+        return false
+      const status = await git(realActual, ['status', '--porcelain', '--untracked-files=normal']).catch(() => null)
+      if (status === null || status.trim() !== '')
+        return false
+      return true
+    }
+  }
+  return isEmptyDirectoryTree(realActual)
+}
+
+async function isEmptyDirectoryTree(target: string): Promise<boolean> {
+  const entry = await lstat(target).catch(() => undefined)
+  if (!entry)
+    return true
+  if (entry.isSymbolicLink() || !entry.isDirectory())
+    return false
+  let entries: string[]
+  try {
+    entries = await readdir(target)
+  }
+  catch {
+    return false
+  }
+  for (const child of entries) {
+    if (!(await isEmptyDirectoryTree(join(target, child))))
+      return false
+  }
+  return true
+}
+
+async function collectColdReferencedPaths(ctx: Context): Promise<ColdReferencedPaths> {
+  const workingDirs: string[] = []
+  const worktreePaths: string[] = []
+  if (typeof ctx.sessionQuery?.listSessions !== 'function')
+    return { workingDirs, worktreePaths }
+  const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
+  let records: SessionRecord[] = []
+  try {
+    records = await ctx.sessionQuery.listSessions(controller.signal)
+  }
+  catch {
+    records = []
+  }
+  for (const record of records) {
+    const id = record.header.id
+    if (archived.has(id) || record.header.origin === 'subagent' || record.header.parentSession)
+      continue
+    let observation
+    try {
+      observation = await ctx.sessionQuery.observeSession(id, { signal: controller.signal, projectionMode: 'all' })
+    }
+    catch {
+      continue
+    }
+    try {
+      const values = (observation.projections?.values ?? {}) as Record<string, unknown>
+      if (typeof values.workingDirectory === 'string' && values.workingDirectory)
+        workingDirs.push(resolve(values.workingDirectory))
+      const creationState = values.worktree as {
+        created?: { worktree?: { path?: string } }[]
+        entered?: { path?: string }[]
+      } | undefined
+      if (creationState?.created) {
+        for (const item of creationState.created) {
+          if (item.worktree?.path)
+            worktreePaths.push(resolve(item.worktree.path))
+        }
+      }
+      if (creationState?.entered) {
+        for (const item of creationState.entered) {
+          if (item.path)
+            worktreePaths.push(resolve(item.path))
+        }
+      }
+    }
+    finally {
+      try {
+        (observation as unknown as { [Symbol.dispose]?: () => void })[Symbol.dispose]?.()
+      }
+      catch {}
+    }
+  }
+  return { workingDirs, worktreePaths }
+}
+
 async function isWorktreeReferenced(ctx: Context, candidate: string): Promise<boolean> {
   const realTarget = await realpath(candidate).catch(() => undefined)
   if (!realTarget)
@@ -713,45 +833,15 @@ async function isWorktreeReferenced(ctx: Context, candidate: string): Promise<bo
     if (contains(ctx.workingDirectory?.get?.(agent.session) ?? agent.session.header.cwd))
       return true
   }
-  if (ctx.sessionQuery?.listSessions) {
-    let records: SessionRecord[] = []
-    try {
-      records = await ctx.sessionQuery.listSessions(controller.signal)
-    }
-    catch {
-      records = []
-    }
-    for (const record of records) {
-      const id = record.header.id
-      if (archived.has(id) || record.header.origin === 'subagent' || record.header.parentSession)
-        continue
-      let observation
-      try {
-        observation = await ctx.sessionQuery.observeSession(id, { signal: controller.signal, projectionMode: 'all' })
-      }
-      catch {
-        continue
-      }
-      try {
-        const values = (observation.projections?.values ?? {}) as Record<string, unknown>
-        if (contains(typeof values.workingDirectory === 'string' ? values.workingDirectory : undefined))
-          return true
-        const creationState = values.worktree as {
-          created?: { worktree?: { path?: string } }[]
-          entered?: { path?: string }[]
-        } | undefined
-        if (creationState?.created?.some(item => item.worktree?.path && samePath(resolve(item.worktree.path), realTarget)))
-          return true
-        if (creationState?.entered?.some(item => item.path && samePath(resolve(item.path), realTarget)))
-          return true
-      }
-      finally {
-        try {
-          (observation as unknown as { [Symbol.dispose]?: () => void })[Symbol.dispose]?.()
-        }
-        catch {}
-      }
-    }
+  if (typeof ctx.sessionQuery?.listSessions === 'function') {
+    const scope = referenceScanStore.getStore()
+    const cold = scope
+      ? await (scope.cold ??= collectColdReferencedPaths(ctx))
+      : await collectColdReferencedPaths(ctx)
+    if (cold.workingDirs.some(dir => samePath(dir, realTarget) || isInside(realTarget, dir)))
+      return true
+    if (cold.worktreePaths.some(path => samePath(path, realTarget)))
+      return true
   }
   return false
 }
