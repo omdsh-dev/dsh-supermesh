@@ -1,4 +1,4 @@
-import { $ as ticketAuthorizationRequired, A as askScopeKeyOf, At as Thread, B as worktree, Bt as ChannelError, C as authorization, Ct as resolveGroupPolicy, D as references, Dt as Ticket, E as inbox, Et as db, F as hasGitCapability, Ft as now, G as resolveChatTriggerAuthority, H as isChannelAdministrator, I as isGitChannelId, It as number, J as roleModel, K as triggerStrength, L as githubResource, Lt as record, M as git, Mt as DSH_PLUGIN_HOME, N as shell, Nt as isForbiddenRepoPath, O as chatEnvironment, Ot as summarizeTicketPullRequests, P as getGitProvider, Pt as digest, Q as ticketAllowed, R as project, Rt as text, S as triggerRouting, St as resolveEffectivePersona, T as bot, Tt as listChatChannelIds, U as latestTriggerStrength, V as courier, W as registerMissingThreads, X as auxiliary, Y as setting, Z as addressedToBot, _ as hasTicketApprovalGrant, _t as ticketMedia, a as worker$1, at as looksLikeUncardedQuestion, b as resolveEffectiveTicketPolicy, bt as extractChatScopeAndId, c as notifyTicketReady, ct as relayChatReplyToReception, d as server, dt as shortKind, et as assertRoleCanReadThread, f as isMemorySection, ft as questionParameters, g as findTicketApprovalGrant, gt as deliverable, h as consumeTicketApprovalGrant, ht as singlet, i as extractBotScopeAndId, it as isThreadSubscribedForTrigger, j as askWait, jt as isOpenAsk, k as internalRoleOf, kt as TicketRepository, l as result, lt as replyKey, m as channel, mt as readChatArchive, n as formatRoundContext, nt as filterContextThreadsForRole, o as notifyFeishuTicketCreated, ot as markThread, p as memory, pt as processing, q as chat, r as enqueueQuestion, rt as filterTicketThreadsForRole, s as syncRunningFeishuProgressCards, st as relayChatAskToReception, t as registerDsBot, tt as channelResource, u as session, ut as requireObserved, v as normalizeAndValidateTicketApproval, vt as defineService, w as authorizationDenialMessage, wt as isChatChannelId, x as isBotChannelId, xt as isGroupListened, y as registerTicketApproval, yt as CHAT_SCENARIO_PRESET_LABELS, z as repository, zt as timestamp } from "./room-BlRv_0gb.js";
+import { $ as markThread, A as bot, At as Thread, B as worktree, Bt as ChannelError, C as normalizeAndValidateTicketApproval, Ct as resolveGroupPolicy, D as triggerRouting, Dt as Ticket, E as isBotChannelId, Et as db, F as memory, Ft as now, G as chat, H as references, I as channel, It as number, J as channelResource, K as auxiliary, L as session, Lt as record, M as project, Mt as DSH_PLUGIN_HOME, N as enqueueQuestion, Nt as isForbiddenRepoPath, O as authorization, Ot as summarizeTicketPullRequests, P as isMemorySection, Pt as digest, Q as looksLikeUncardedQuestion, R as inbox, Rt as text, S as hasTicketApprovalGrant, St as resolveEffectivePersona, T as resolveEffectiveTicketPolicy, Tt as listChatChannelIds, U as chatEnvironment, V as shell, W as internalRoleOf, X as filterTicketThreadsForRole, Y as filterContextThreadsForRole, Z as isThreadSubscribedForTrigger, _ as registerMissingThreads, _t as ticketMedia, a as notifyFeishuTicketCreated, at as questionParameters, b as consumeTicketApprovalGrant, bt as extractChatScopeAndId, c as result, ct as roleModel, d as hasGitCapability, dt as readChatArchive, et as relayChatAskToReception, f as isGitChannelId, ft as singlet, g as latestTriggerStrength, gt as deliverable, h as isChannelAdministrator, ht as ticketAuthorizationRequired, i as worker$1, it as shortKind, j as server, jt as isOpenAsk, k as authorizationDenialMessage, kt as TicketRepository, l as git, lt as setting, m as courier, mt as ticketAllowed, n as formatRoundContext, nt as replyKey, o as syncRunningFeishuProgressCards, ot as askScopeKeyOf, p as githubResource, pt as addressedToBot, q as assertRoleCanReadThread, r as extractBotScopeAndId, rt as requireObserved, s as notifyTicketReady, st as askWait, t as registerDsBot, tt as relayChatReplyToReception, u as getGitProvider, ut as processing, v as resolveChatTriggerAuthority, vt as defineService, w as registerTicketApproval, wt as isChatChannelId, x as findTicketApprovalGrant, xt as isGroupListened, y as triggerStrength, yt as CHAT_SCENARIO_PRESET_LABELS, z as repository, zt as timestamp } from "./room-DIxfBBmb.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolve$1 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -3593,6 +3593,7 @@ const ask_user = defineTool({
 				triggerId: trigger.id,
 				threadId: thread.id,
 				question,
+				summary: args.summary,
 				detail: relayDetail,
 				options: args.options,
 				multiSelect: args.multiSelect,
@@ -4281,7 +4282,10 @@ const request_add_repository = defineTool({
 			message,
 			dedupeKey,
 			actionKind: "repo_add",
-			actionPayload: JSON.stringify(payload)
+			actionPayload: JSON.stringify({
+				...payload,
+				reason: args.reason?.trim()
+			})
 		});
 		if (trigger && thread?.kind === "chat") {
 			if (isBotChannelId(thread.channelId)) bot.getChannel(thread.channelId)?.publish(row.id).catch(() => void 0);

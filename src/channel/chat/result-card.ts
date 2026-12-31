@@ -95,6 +95,7 @@ export function parseRepoActionPayload(raw: string | null | undefined): RepoActi
       return null
     return {
       sourceKind: obj.sourceKind,
+      ...(typeof obj.reason === 'string' && obj.reason.trim() ? { reason: obj.reason.trim() } : {}),
       ...(typeof obj.projectId === 'string' && obj.projectId.trim() ? { projectId: obj.projectId.trim() } : {}),
       ...(typeof obj.projectName === 'string' && obj.projectName.trim() ? { projectName: obj.projectName.trim() } : {}),
       ...(typeof obj.directory === 'string' && obj.directory.trim() ? { directory: obj.directory.trim() } : {}),

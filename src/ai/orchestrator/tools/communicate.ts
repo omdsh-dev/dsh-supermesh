@@ -163,6 +163,7 @@ export const ask_user = defineTool({
         triggerId: trigger.id,
         threadId: thread.id,
         question,
+        summary: args.summary,
         detail: relayDetail,
         options: args.options,
         multiSelect: args.multiSelect,

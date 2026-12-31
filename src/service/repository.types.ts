@@ -48,6 +48,7 @@ export interface RepositoryMutationResult {
 
 export interface RepoActionPayload {
   sourceKind: RepositorySourceKind
+  reason?: string
   projectId?: string
   projectName?: string
   directory?: string

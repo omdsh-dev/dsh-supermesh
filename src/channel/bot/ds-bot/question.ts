@@ -11,10 +11,10 @@ const prefix = 'ask_question:'
 
 export async function enqueueQuestion(
   target: Pick<InboxRow, 'threadId' | 'triggerId' | 'projectId'> & { origin?: 'orchestrator' | 'reception', mainAgentId?: string | null },
-  { question, detail, options, multiSelect, allowCustom }: UserQuestion,
+  { question, summary, detail, options, multiSelect, allowCustom }: UserQuestion,
 ) {
   const origin = target.origin ?? 'orchestrator'
-  const prompt = { question, detail, options, multiSelect, allowCustom }
+  const prompt = { question, summary, detail, options, multiSelect, allowCustom }
   const message = formatQuestion(prompt)
   const group = target.threadId?.startsWith('ds-bot:group:')
   const dedupeKey = `ask:${digest([origin, target.triggerId, group ? target.projectId : null, message])}`
@@ -33,6 +33,8 @@ export async function enqueueQuestion(
         type: 'user',
         origin,
         message,
+        actionKind: 'question',
+        actionPayload: JSON.stringify(prompt),
         dedupeKey,
       })
       if (options?.length && target.threadId?.startsWith('ds-bot:') && !group)
@@ -54,10 +56,17 @@ function isQuestion(value: unknown): value is UserQuestion {
 
 export async function loadQuestion(askId: string): Promise<UserQuestion | undefined> {
   const row = await db.sourceState.find('ds-bot', `${prefix}${askId}`)
-  if (!row)
+  if (row?.value)
+    return parseQuestion(row.value)
+  const inbox = await db.inbox.findById(askId)
+  return inbox?.actionKind === 'question' ? parseQuestion(inbox.actionPayload) : undefined
+}
+
+export function parseQuestion(raw: string | null | undefined): UserQuestion | undefined {
+  if (!raw)
     return
   try {
-    const value: unknown = JSON.parse(row.value)
+    const value: unknown = JSON.parse(raw)
     if (isQuestion(value))
       return value
   }
