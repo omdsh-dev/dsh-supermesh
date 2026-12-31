@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { migrations } from '@/database/migrations'
 import { Ticket } from '@/database/models/ticket'
 import { Worker } from '@/database/models/worker'
+import { createMigrator } from '@/database/utils/migration'
 import { decideTransientRetry, isTransientFailure, MAX_TRANSIENT_RETRIES, retryDelayMs } from '@/utils/worker-retry'
 
 const at = '2026-01-01T00:00:00.000Z'
@@ -22,12 +23,12 @@ afterEach(async () => {
 
 async function openDatabase(file = ':memory:', seed = true) {
   const native = new DatabaseSync(file)
-  if (seed) {
-    for (const sql of Object.values(migrations))
-      native.exec(sql)
-  }
+  native.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;')
   const connection = new Kysely<DB>({ dialect: new NodeSqliteDialect({ database: native }) })
   if (seed) {
+    const { error } = await createMigrator(connection, native, migrations).migrateToLatest()
+    if (error)
+      throw error
     await connection.insertInto('channel').values({ id: 'github', name: 'GitHub', enabled: 1, host: null, createdAt: at }).execute()
     await connection.insertInto('project').values({ id: 'p1', name: 'p1', enabled: 1, orchestratorSessionId: null, createdAt: at, updatedAt: at }).execute()
     await connection.insertInto('ticket').values([
