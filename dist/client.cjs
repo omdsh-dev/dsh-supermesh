@@ -12351,7 +12351,7 @@ function ObserverTopicList(t0) {
 			return true;
 		}
 		const next = [...items];
-		const seen = new Set(items.map(_temp3$27));
+		const seen = new Set(items.map(_temp3$26));
 		const invalidTokens = [];
 		for (const token_0 of tokens) {
 			if (token_0.length > 100 || next.length >= 50) {
@@ -12480,7 +12480,7 @@ function ObserverTopicList(t0) {
 	} else t10 = $[22];
 	return t10;
 }
-function _temp3$27(entry_0) {
+function _temp3$26(entry_0) {
 	return entry_0.toLowerCase();
 }
 function _temp2$40(token) {
@@ -13256,7 +13256,7 @@ function ObserverRules(t0) {
 				} : { scope: "channel" },
 				instructions: draft.instructions.trim(),
 				replaceFocusTopics: draft.focusTopics.map(_temp2$39).filter(Boolean),
-				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$26).filter(Boolean),
+				replaceIgnoreTopics: draft.ignoreTopics.map(_temp3$25).filter(Boolean),
 				replaceTriggerKeywords: draft.triggerKeywords.map(_temp4$16).filter(Boolean),
 				...draft.reason.trim() ? { reason: draft.reason.trim() } : {}
 			};
@@ -14068,7 +14068,7 @@ function _temp5$13(keyword) {
 function _temp4$16(item_1) {
 	return item_1.trim();
 }
-function _temp3$26(item_0) {
+function _temp3$25(item_0) {
 	return item_0.trim();
 }
 function _temp2$39(item) {
@@ -16549,7 +16549,7 @@ function Trigger() {
 			content = t20;
 		} else if (total) content = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 			className: "m-0 list-none p-0",
-			children: records.map(_temp3$25)
+			children: records.map(_temp3$24)
 		});
 		else {
 			let t20;
@@ -16805,7 +16805,7 @@ function Trigger() {
 	} else t27 = $[111];
 	return t27;
 }
-function _temp3$25(item) {
+function _temp3$24(item) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row$1, { topic: item }, item.latest.thread.id);
 }
 function _temp2$37(t0) {
@@ -21047,7 +21047,7 @@ function Environment(t0) {
 	if ($[18] !== channel?.id || $[19] !== commonPath || $[20] !== locations || $[21] !== t) {
 		t9 = commonPath && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("dt", {
 			className: "text-(--dsw-alias-label-secondary)",
-			children: t(locations.every(_temp3$24) ? "channelCredentialTarget" : "channelCredentialLocation")
+			children: t(locations.every(_temp3$23) ? "channelCredentialTarget" : "channelCredentialLocation")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("dd", {
 			className: "m-0",
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CredentialPath, { path: commonPath }, `${channel?.id}:${commonPath}`)
@@ -21190,7 +21190,7 @@ function Environment(t0) {
 	} else t19 = $[59];
 	return t19;
 }
-function _temp3$24(item_1) {
+function _temp3$23(item_1) {
 	return item_1.source === "unset";
 }
 function _temp2$35(item) {
@@ -21344,7 +21344,7 @@ function ChatDetailForm(t0) {
 	const knownMembers = t12;
 	let t13;
 	if ($[26] !== projects.data) {
-		t13 = (projects.data ?? []).filter(_temp3$23).map(_temp4$15);
+		t13 = (projects.data ?? []).filter(_temp3$22).map(_temp4$15);
 		$[26] = projects.data;
 		$[27] = t13;
 	} else t13 = $[27];
@@ -22331,7 +22331,7 @@ function _temp4$15(project_0) {
 		name: project_0.name
 	};
 }
-function _temp3$23(project) {
+function _temp3$22(project) {
 	return project.available !== false;
 }
 function _temp2$34() {
@@ -23572,7 +23572,7 @@ function GitHubAccountPool(t0) {
 	} else t48 = $[120];
 	let t49;
 	if ($[121] === Symbol.for("react.memo_cache_sentinel")) {
-		t49 = () => setMonitorMenuOpen(_temp3$22);
+		t49 = () => setMonitorMenuOpen(_temp3$21);
 		$[121] = t49;
 	} else t49 = $[121];
 	const t50 = `transition-transform duration-120 ${monitorMenuOpen ? "rotate-180" : ""}`;
@@ -23905,7 +23905,7 @@ function _temp5$11(prev_0) {
 function _temp4$14(acc_4) {
 	return acc_4.hasCredential;
 }
-function _temp3$22(prev) {
+function _temp3$21(prev) {
 	return !prev;
 }
 function _temp2$32(acc_3) {
@@ -25203,7 +25203,7 @@ function Channel() {
 	let t2;
 	if ($[2] !== client) {
 		t2 = {
-			mutationFn: _temp3$21,
+			mutationFn: _temp3$20,
 			onSettled: () => Promise.all([
 				client.invalidateQueries({
 					queryKey: keys.channel,
@@ -25498,7 +25498,7 @@ function _temp5$10(a) {
 function _temp4$13(kind) {
 	return CHANNELS[kind].category === "chat" && isChatPlatformId(kind);
 }
-function _temp3$21(body) {
+function _temp3$20(body) {
 	return postApiSupermeshChannel(body);
 }
 function _temp2$30() {
@@ -76581,7 +76581,7 @@ function RepoDetails(t0) {
 		t1 = repo.projectName && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-tertiary)",
+				className: "shrink-0 text-(--dsw-alias-label-tertiary)",
 				children: "目标项目"
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "font-medium text-(--dsw-alias-label-primary)",
@@ -76596,7 +76596,7 @@ function RepoDetails(t0) {
 		t2 = repo.name && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-tertiary)",
+				className: "shrink-0 text-(--dsw-alias-label-tertiary)",
 				children: "仓库名称"
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "font-mono text-(--dsw-alias-label-primary)",
@@ -76611,7 +76611,7 @@ function RepoDetails(t0) {
 		t3 = repo.directory && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-tertiary)",
+				className: "shrink-0 text-(--dsw-alias-label-tertiary)",
 				children: "目录路径"
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "break-all font-mono text-(--dsw-alias-label-primary)",
@@ -76626,7 +76626,7 @@ function RepoDetails(t0) {
 		t4 = repo.url && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-tertiary)",
+				className: "shrink-0 text-(--dsw-alias-label-tertiary)",
 				children: "远端地址"
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "break-all font-mono text-(--dsw-alias-label-primary)",
@@ -76641,7 +76641,7 @@ function RepoDetails(t0) {
 		t5 = repo.defaultBranch && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "flex gap-2",
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "text-(--dsw-alias-label-tertiary)",
+				className: "shrink-0 text-(--dsw-alias-label-tertiary)",
 				children: "默认分支"
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: "font-mono text-(--dsw-alias-label-primary)",
@@ -76684,10 +76684,9 @@ function RepoDetails(t0) {
 	return t7;
 }
 function RepoCard(t0) {
-	const $ = (0, import_dist.c)(105);
+	const $ = (0, import_dist.c)(83);
 	const { item, onSubmit, busy, failure } = t0;
 	const [detailOpen, setDetailOpen] = (0, react.useState)(false);
-	const [menuOpen, setMenuOpen] = (0, react.useState)(false);
 	const repo = item.repoAction;
 	const { t } = useTranslation();
 	let t1;
@@ -76756,328 +76755,243 @@ function RepoCard(t0) {
 		$[20] = t10;
 	} else t10 = $[20];
 	let t11;
-	if ($[21] !== meta) {
-		t11 = meta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "mb-0 mt-0.5 text-[11px] text-(--dsw-alias-label-tertiary)",
-			children: meta
-		});
-		$[21] = meta;
-		$[22] = t11;
-	} else t11 = $[22];
-	let t12;
-	if ($[23] !== target) {
-		t12 = target && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "mb-0 mt-1 truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)",
+	if ($[21] !== target) {
+		t11 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: "mb-0 mt-0.5 truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)",
 			title: target,
 			children: target
 		});
-		$[23] = target;
-		$[24] = t12;
-	} else t12 = $[24];
-	let t13;
-	if ($[25] !== reason) {
-		t13 = reason && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: "mb-0 mt-1 line-clamp-1 text-xs leading-5 text-(--dsw-alias-label-secondary)",
-			children: reason
-		});
-		$[25] = reason;
-		$[26] = t13;
-	} else t13 = $[26];
-	let t14;
-	if ($[27] !== t10 || $[28] !== t11 || $[29] !== t12 || $[30] !== t13) {
-		t14 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		$[21] = target;
+		$[22] = t11;
+	} else t11 = $[22];
+	let t12;
+	if ($[23] !== t10 || $[24] !== t11) {
+		t12 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "min-w-0 flex-1",
-			children: [
-				t10,
-				t11,
-				t12,
-				t13
-			]
+			children: [t10, t11]
 		});
-		$[27] = t10;
-		$[28] = t11;
-		$[29] = t12;
-		$[30] = t13;
-		$[31] = t14;
-	} else t14 = $[31];
-	const t15 = item.createdAt;
-	let t16;
-	if ($[32] !== item.createdAt) {
-		t16 = new Date(item.createdAt).toLocaleString(void 0, {
+		$[23] = t10;
+		$[24] = t11;
+		$[25] = t12;
+	} else t12 = $[25];
+	const t13 = item.createdAt;
+	let t14;
+	if ($[26] !== item.createdAt) {
+		t14 = new Date(item.createdAt).toLocaleString(void 0, {
 			month: "numeric",
 			day: "numeric",
 			hour: "2-digit",
 			minute: "2-digit"
 		});
-		$[32] = item.createdAt;
-		$[33] = t16;
-	} else t16 = $[33];
-	let t17;
-	if ($[34] !== item.createdAt || $[35] !== t16) {
-		t17 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-			dateTime: t15,
+		$[26] = item.createdAt;
+		$[27] = t14;
+	} else t14 = $[27];
+	let t15;
+	if ($[28] !== item.createdAt || $[29] !== t14) {
+		t15 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+			dateTime: t13,
 			className: "shrink-0 text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)",
-			children: t16
+			children: t14
 		});
-		$[34] = item.createdAt;
-		$[35] = t16;
-		$[36] = t17;
-	} else t17 = $[36];
-	let t18;
-	if ($[37] !== onSubmit) {
-		t18 = () => onSubmit({ decision: "dismiss" });
-		$[37] = onSubmit;
-		$[38] = t18;
-	} else t18 = $[38];
-	let t19;
-	if ($[39] !== t) {
-		t19 = t("askDismissCompact");
-		$[39] = t;
-		$[40] = t19;
-	} else t19 = $[40];
-	let t20;
-	if ($[41] !== busy || $[42] !== t18 || $[43] !== t19) {
-		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[28] = item.createdAt;
+		$[29] = t14;
+		$[30] = t15;
+	} else t15 = $[30];
+	let t16;
+	if ($[31] !== busy || $[32] !== detailOpen || $[33] !== meta || $[34] !== reason || $[35] !== t) {
+		t16 = (reason || meta) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "ghost",
 			disabled: busy,
 			className: "h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!",
-			onClick: t18,
-			children: t19
+			onClick: () => setDetailOpen(_temp2$29),
+			children: t(detailOpen ? "commonCollapse" : "askDetailsButton")
 		});
-		$[41] = busy;
-		$[42] = t18;
-		$[43] = t19;
-		$[44] = t20;
-	} else t20 = $[44];
-	let t21;
-	if ($[45] !== t14 || $[46] !== t17 || $[47] !== t20) {
-		t21 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 items-start gap-3",
-			children: [
-				t14,
-				t17,
-				t20
-			]
-		});
-		$[45] = t14;
-		$[46] = t17;
-		$[47] = t20;
-		$[48] = t21;
-	} else t21 = $[48];
-	let t22;
-	if ($[49] !== detailOpen || $[50] !== reason || $[51] !== repo) {
-		t22 = detailOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: "rounded-lg bg-(--dsw-alias-bg-layer-2) p-2.5",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepoDetails, {
-				repo,
-				reason
-			})
-		});
-		$[49] = detailOpen;
-		$[50] = reason;
-		$[51] = repo;
-		$[52] = t22;
-	} else t22 = $[52];
-	let t23;
-	if ($[53] !== busy || $[54] !== detailOpen || $[55] !== reason || $[56] !== t) {
-		t23 = reason && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[31] = busy;
+		$[32] = detailOpen;
+		$[33] = meta;
+		$[34] = reason;
+		$[35] = t;
+		$[36] = t16;
+	} else t16 = $[36];
+	let t17;
+	if ($[37] !== onSubmit) {
+		t17 = () => onSubmit({ decision: "dismiss" });
+		$[37] = onSubmit;
+		$[38] = t17;
+	} else t17 = $[38];
+	let t18;
+	if ($[39] !== t) {
+		t18 = t("askDismissCompact");
+		$[39] = t;
+		$[40] = t18;
+	} else t18 = $[40];
+	let t19;
+	if ($[41] !== busy || $[42] !== t17 || $[43] !== t18) {
+		t19 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "ghost",
 			disabled: busy,
-			onClick: () => setDetailOpen(_temp2$29),
-			children: t(detailOpen ? "commonCollapse" : "askDetailsButton")
+			className: "h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!",
+			onClick: t17,
+			children: t18
 		});
-		$[53] = busy;
-		$[54] = detailOpen;
-		$[55] = reason;
-		$[56] = t;
-		$[57] = t23;
-	} else t23 = $[57];
+		$[41] = busy;
+		$[42] = t17;
+		$[43] = t18;
+		$[44] = t19;
+	} else t19 = $[44];
+	let t20;
+	if ($[45] !== t12 || $[46] !== t15 || $[47] !== t16 || $[48] !== t19) {
+		t20 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 items-start gap-3",
+			children: [
+				t12,
+				t15,
+				t16,
+				t19
+			]
+		});
+		$[45] = t12;
+		$[46] = t15;
+		$[47] = t16;
+		$[48] = t19;
+		$[49] = t20;
+	} else t20 = $[49];
+	let t21;
+	if ($[50] !== detailOpen || $[51] !== meta || $[52] !== reason || $[53] !== repo) {
+		t21 = detailOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "rounded-lg bg-(--dsw-alias-bg-layer-2) p-2.5",
+			children: [meta && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "m-0 mb-1.5 text-[11px] text-(--dsw-alias-label-tertiary)",
+				children: meta
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RepoDetails, {
+				repo,
+				reason
+			})]
+		});
+		$[50] = detailOpen;
+		$[51] = meta;
+		$[52] = reason;
+		$[53] = repo;
+		$[54] = t21;
+	} else t21 = $[54];
+	let t22;
+	let t23;
+	if ($[55] === Symbol.for("react.memo_cache_sentinel")) {
+		t22 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", { className: "relative" });
+		t23 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: "flex-1" });
+		$[55] = t22;
+		$[56] = t23;
+	} else {
+		t22 = $[55];
+		t23 = $[56];
+	}
 	let t24;
-	if ($[58] === Symbol.for("react.memo_cache_sentinel")) {
-		t24 = () => setMenuOpen(_temp3$20);
+	if ($[57] !== onSubmit) {
+		t24 = () => onSubmit({
+			decision: "reject",
+			answer: "拒绝"
+		});
+		$[57] = onSubmit;
 		$[58] = t24;
 	} else t24 = $[58];
 	let t25;
 	if ($[59] !== t) {
-		t25 = t("askMoreButton");
+		t25 = t("repoAddRejectButton");
 		$[59] = t;
 		$[60] = t25;
 	} else t25 = $[60];
 	let t26;
-	if ($[61] !== busy || $[62] !== menuOpen || $[63] !== t25) {
+	if ($[61] !== busy || $[62] !== t24 || $[63] !== t25) {
 		t26 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-			type: "button",
-			size: "sm",
-			variant: "ghost",
-			disabled: busy,
-			"aria-haspopup": "menu",
-			"aria-expanded": menuOpen,
-			onClick: t24,
-			children: t25
-		});
-		$[61] = busy;
-		$[62] = menuOpen;
-		$[63] = t25;
-		$[64] = t26;
-	} else t26 = $[64];
-	let t27;
-	if ($[65] !== busy || $[66] !== menuOpen || $[67] !== onSubmit || $[68] !== t) {
-		t27 = menuOpen && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			role: "menu",
-			className: "absolute left-0 top-full z-20 mt-1 flex min-w-28 flex-col rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-1 shadow-lg",
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-				type: "button",
-				role: "menuitem",
-				disabled: busy,
-				className: "cursor-pointer rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-xs text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-bg-layer-2)",
-				onClick: () => {
-					setMenuOpen(false);
-					onSubmit({ decision: "dismiss" });
-				},
-				children: t("askDismissButton")
-			})
-		});
-		$[65] = busy;
-		$[66] = menuOpen;
-		$[67] = onSubmit;
-		$[68] = t;
-		$[69] = t27;
-	} else t27 = $[69];
-	let t28;
-	if ($[70] !== t26 || $[71] !== t27) {
-		t28 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "relative",
-			children: [t26, t27]
-		});
-		$[70] = t26;
-		$[71] = t27;
-		$[72] = t28;
-	} else t28 = $[72];
-	let t29;
-	if ($[73] !== t23 || $[74] !== t28) {
-		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center gap-1",
-			children: [t23, t28]
-		});
-		$[73] = t23;
-		$[74] = t28;
-		$[75] = t29;
-	} else t29 = $[75];
-	let t30;
-	if ($[76] !== onSubmit) {
-		t30 = () => onSubmit({
-			decision: "reject",
-			answer: "拒绝"
-		});
-		$[76] = onSubmit;
-		$[77] = t30;
-	} else t30 = $[77];
-	let t31;
-	if ($[78] !== t) {
-		t31 = t("repoAddRejectButton");
-		$[78] = t;
-		$[79] = t31;
-	} else t31 = $[79];
-	let t32;
-	if ($[80] !== busy || $[81] !== t30 || $[82] !== t31) {
-		t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "outline",
 			disabled: busy,
-			onClick: t30,
-			children: t31
+			onClick: t24,
+			children: t25
 		});
-		$[80] = busy;
-		$[81] = t30;
-		$[82] = t31;
-		$[83] = t32;
-	} else t32 = $[83];
-	let t33;
-	if ($[84] !== onSubmit) {
-		t33 = () => onSubmit({
+		$[61] = busy;
+		$[62] = t24;
+		$[63] = t25;
+		$[64] = t26;
+	} else t26 = $[64];
+	let t27;
+	if ($[65] !== onSubmit) {
+		t27 = () => onSubmit({
 			decision: "approve",
 			answer: "批准"
 		});
-		$[84] = onSubmit;
-		$[85] = t33;
-	} else t33 = $[85];
-	let t34;
-	if ($[86] !== t) {
-		t34 = t("repoAddApproveButton");
-		$[86] = t;
-		$[87] = t34;
-	} else t34 = $[87];
-	let t35;
-	if ($[88] !== busy || $[89] !== t33 || $[90] !== t34) {
-		t35 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+		$[65] = onSubmit;
+		$[66] = t27;
+	} else t27 = $[66];
+	let t28;
+	if ($[67] !== t) {
+		t28 = t("repoAddApproveButton");
+		$[67] = t;
+		$[68] = t28;
+	} else t28 = $[68];
+	let t29;
+	if ($[69] !== busy || $[70] !== t27 || $[71] !== t28) {
+		t29 = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
 			type: "button",
 			size: "sm",
 			variant: "primary",
 			disabled: busy,
-			onClick: t33,
-			children: t34
+			onClick: t27,
+			children: t28
 		});
-		$[88] = busy;
-		$[89] = t33;
-		$[90] = t34;
-		$[91] = t35;
-	} else t35 = $[91];
-	let t36;
-	if ($[92] !== t32 || $[93] !== t35) {
-		t36 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex items-center gap-1.5",
-			children: [t32, t35]
+		$[69] = busy;
+		$[70] = t27;
+		$[71] = t28;
+		$[72] = t29;
+	} else t29 = $[72];
+	let t30;
+	if ($[73] !== t26 || $[74] !== t29) {
+		t30 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+			children: [
+				t22,
+				t23,
+				t26,
+				t29
+			]
 		});
-		$[92] = t32;
-		$[93] = t35;
-		$[94] = t36;
-	} else t36 = $[94];
-	let t37;
-	if ($[95] !== t29 || $[96] !== t36) {
-		t37 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1",
-			children: [t29, t36]
-		});
-		$[95] = t29;
-		$[96] = t36;
-		$[97] = t37;
-	} else t37 = $[97];
-	let t38;
-	if ($[98] !== failure) {
-		t38 = failure && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		$[73] = t26;
+		$[74] = t29;
+		$[75] = t30;
+	} else t30 = $[75];
+	let t31;
+	if ($[76] !== failure) {
+		t31 = failure && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: "m-0 text-xs text-(--dsw-alias-state-error-primary)",
 			children: failure
 		});
-		$[98] = failure;
-		$[99] = t38;
-	} else t38 = $[99];
-	let t39;
-	if ($[100] !== t21 || $[101] !== t22 || $[102] !== t37 || $[103] !== t38) {
-		t39 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+		$[76] = failure;
+		$[77] = t31;
+	} else t31 = $[77];
+	let t32;
+	if ($[78] !== t20 || $[79] !== t21 || $[80] !== t30 || $[81] !== t31) {
+		t32 = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 			className: "@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2 [overflow-wrap:anywhere]",
 			children: [
+				t20,
 				t21,
-				t22,
-				t37,
-				t38
+				t30,
+				t31
 			]
 		});
-		$[100] = t21;
-		$[101] = t22;
-		$[102] = t37;
-		$[103] = t38;
-		$[104] = t39;
-	} else t39 = $[104];
-	return t39;
-}
-function _temp3$20(open_0) {
-	return !open_0;
+		$[78] = t20;
+		$[79] = t21;
+		$[80] = t30;
+		$[81] = t31;
+		$[82] = t32;
+	} else t32 = $[82];
+	return t32;
 }
 function _temp2$29(open) {
 	return !open;
