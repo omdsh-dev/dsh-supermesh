@@ -48,26 +48,55 @@ function RepoDetails({ repo, reason }: { repo: RepoAction, reason: string }) {
 
 export function RepoCard({ item, onSubmit, busy, failure }: { item: PendingAskItem, onSubmit: (body: PostApiSupermeshAskidAnswerBody) => void, busy: boolean, failure?: string }): ReactNode {
   const [detailOpen, setDetailOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const repo = item.repoAction!
   const { t } = useTranslation()
   const reason = repo.reason || item.message.split('\n').find(line => line.startsWith('- 说明：'))?.slice(5).trim() || ''
+  const target = repo.directory || repo.url || ''
+  const title = repo.name || repo.projectName || t(SOURCE_KEYS[repo.sourceKind])
+  const meta = [repo.projectName && repo.projectName !== title ? repo.projectName : '', repo.defaultBranch ? `默认分支 ${repo.defaultBranch}` : ''].filter(Boolean).join(' · ')
   return (
-    <li className="@container flex min-w-0 flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4 [overflow-wrap:anywhere]">
-      <header className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-(--dsw-alias-label-tertiary)">
-        <Tag tone="info">{t('askRepoBadge')}</Tag>
-        <span>{t(SOURCE_KEYS[repo.sourceKind])}</span>
-        <span className="ml-auto text-[11px] tabular-nums">{new Date(item.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-      </header>
-      <h3 className="m-0 text-[14px] leading-5 font-medium">{repo.projectName || repo.name || t(SOURCE_KEYS[repo.sourceKind])}</h3>
-      {repo.name && repo.projectName !== repo.name && <p className="m-0 font-mono text-xs text-(--dsw-alias-label-secondary)">{repo.name}</p>}
-      <p className="m-0 truncate font-mono text-xs text-(--dsw-alias-label-secondary)">{repo.directory || repo.url}</p>
-      {!detailOpen && reason && <p className="m-0 line-clamp-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{reason}</p>}
-      {detailOpen && <div className="rounded-lg bg-(--dsw-alias-bg-layer-2) p-3"><RepoDetails repo={repo} reason={reason} /></div>}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDetailOpen(open => !open)}>{t(detailOpen ? 'commonCollapse' : 'commonExpand')}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onSubmit({ decision: 'dismiss' })}>{t('askDismissButton')}</Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSubmit({ decision: 'reject', answer: '拒绝' })}>{t('repoAddRejectButton')}</Button>
-        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => onSubmit({ decision: 'approve', answer: '批准' })}>{t('repoAddApproveButton')}</Button>
+    <li className="@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2.5 [overflow-wrap:anywhere]">
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <h3 className="m-0 text-[14px] leading-5 font-medium">{title}</h3>
+            <Tag tone="info">{t(SOURCE_KEYS[repo.sourceKind])}</Tag>
+          </div>
+          {meta && <p className="mb-0 mt-0.5 text-[11px] text-(--dsw-alias-label-tertiary)">{meta}</p>}
+          {target && <p className="mb-0 mt-1 truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)" title={target}>{target}</p>}
+          {reason && <p className="mb-0 mt-1 line-clamp-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{reason}</p>}
+        </div>
+        <time dateTime={item.createdAt} className="shrink-0 text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">{new Date(item.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+      </div>
+      {detailOpen && <div className="rounded-lg bg-(--dsw-alias-bg-layer-2) p-2.5"><RepoDetails repo={repo} reason={reason} /></div>}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1">
+          {reason && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDetailOpen(open => !open)}>{t(detailOpen ? 'commonCollapse' : 'askDetailsButton')}</Button>}
+          <div className="relative">
+            <Button type="button" size="sm" variant="ghost" disabled={busy} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>{t('askMoreButton')}</Button>
+            {menuOpen && (
+              <div role="menu" className="absolute left-0 top-full z-20 mt-1 flex min-w-28 flex-col rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-1 shadow-lg">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-xs text-(--dsw-alias-label-secondary) hover:bg-(--dsw-alias-bg-layer-2)"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onSubmit({ decision: 'dismiss' })
+                  }}
+                >
+                  {t('askDismissButton')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSubmit({ decision: 'reject', answer: '拒绝' })}>{t('repoAddRejectButton')}</Button>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => onSubmit({ decision: 'approve', answer: '批准' })}>{t('repoAddApproveButton')}</Button>
+        </div>
       </div>
       {failure && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{failure}</p>}
     </li>
