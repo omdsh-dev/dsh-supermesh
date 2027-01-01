@@ -263,6 +263,7 @@ export async function relayChatAskToReception(input: {
   triggerId: string
   threadId: string
   question: string
+  summary?: string
   detail?: string
   options?: { label: string, description?: string }[]
   multiSelect?: boolean
@@ -274,6 +275,7 @@ export async function relayChatAskToReception(input: {
     ? input.question
     : formatQuestion({
         question: input.question,
+        summary: input.summary,
         detail: input.detail,
         options: input.options,
         multiSelect: input.multiSelect,

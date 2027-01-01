@@ -63,14 +63,21 @@ describe('主编排提问', () => {
     expect(await loadQuestion(first.id)).toEqual(input)
   })
 
+  it('保留摘要且旧提问仍可按原文读取', async () => {
+    const row = await enqueueQuestion({ threadId: null, triggerId: null, projectId: null }, { question: '部署采用哪种策略？', summary: '证书过期，当前不会发布。', detail: '任务已通过测试。', options: [{ label: '重试' }, { label: '暂停' }] })
+    expect(row.actionKind).toBe('question')
+    expect((await loadQuestion(row.id))?.summary).toBe('证书过期，当前不会发布。')
+    expect((await loadQuestion(row.id))?.options?.map(option => option.label)).toEqual(['重试', '暂停'])
+  })
+
   it('面板保留全部文字，私聊编号清单仍是普通问题', async () => {
     const panel = await enqueueQuestion({ threadId: null, triggerId: null, projectId: null }, { ...input, question: id })
     expect(panel.message).toBe(`${id}\n下周生效\n单选，也可自填：\n1. 早上：上午九点\n2. 晚上`)
-    expect(await loadQuestion(panel.id)).toBeUndefined()
+    expect((await loadQuestion(panel.id))?.options).toEqual(input.options)
     const question = '请选择？\n1. 早上\n2. 晚上'
     const plain = await enqueueQuestion(target, { question })
     expect(plain.message).toBe(question)
-    expect(await loadQuestion(plain.id)).toBeUndefined()
+    expect(await loadQuestion(plain.id)).toEqual({ question })
   })
 
   it('卡片元数据写入失败时问题不进入可投递队列', async () => {

@@ -1,3 +1,4 @@
+import type { UserQuestion } from '@/channel/_shared/question'
 import type { InboxRow } from '@/database/inbox-roles'
 import type { TicketRepositoryWithRepo } from '@/database/models/ticket-repository'
 import type { CiState, PullRequestState, TicketDeliveryMode } from '@/database/types'
@@ -5,6 +6,7 @@ import type { DeliveryPreviewSummary } from '@/service/deliverable.types'
 import type { RepoActionPayload } from '@/service/repository.types'
 import type { ChatApprovalSummary } from '@/types/chat'
 import { defineHandler } from 'h3'
+import { parseQuestion } from '@/channel/bot/ds-bot/question'
 import { lookupTicketApproval, parseRepoActionPayload } from '@/channel/chat'
 import { db } from '@/database'
 import { deliverable, summarizeDeliveryPreview } from '@/service/deliverable'
@@ -12,6 +14,7 @@ import { result } from '@/service/result'
 import { summarizeTicketPullRequests } from '@/utils/ticket-state'
 
 export interface PendingInboxItem extends InboxRow {
+  prompt?: UserQuestion
   approval?: ChatApprovalSummary
   repoAction?: RepoActionPayload | null
   ticketTitle?: string | null
@@ -72,8 +75,10 @@ export default defineHandler(async (event): Promise<PendingActionCenterResponse>
     const ticketTitle = ticket?.title ?? null
     const repoAction = message.actionKind === 'repo_add' ? parseRepoActionPayload(message.actionPayload) : null
     const approval = message.kind === 'ask' ? await lookupTicketApproval(message.id) : undefined
+    const prompt = message.kind === 'ask' && message.actionKind === 'question' && !approval ? parseQuestion(message.actionPayload) : undefined
     return {
       ...message,
+      ...(prompt ? { prompt } : {}),
       ...(approval ? { approval } : {}),
       ...(repoAction ? { repoAction } : {}),
       ticketTitle,

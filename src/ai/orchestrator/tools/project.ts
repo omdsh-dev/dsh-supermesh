@@ -316,7 +316,7 @@ export const request_add_repository = defineTool({
       message,
       dedupeKey,
       actionKind: 'repo_add',
-      actionPayload: JSON.stringify(payload),
+      actionPayload: JSON.stringify({ ...payload, reason: args.reason?.trim() }),
     })
 
     if (trigger && thread?.kind === 'chat') {

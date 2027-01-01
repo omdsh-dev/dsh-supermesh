@@ -8,24 +8,16 @@ import { channelMeta } from '@/client/config/channels'
 import { refreshAnswer } from '@/client/config/refresh'
 import { useActions } from '@/client/hooks/use-store'
 import { useTranslation } from '@/client/hooks/use-translation'
+import { QuestionCard } from '@/client/pages/overview/components/ask-question-card'
+import { RepoCard } from '@/client/pages/overview/components/ask-repo-card'
 
 type PendingAskItem = GetApiSupermeshPendingResponse['pendingAsks'][number]
 
-const REPO_SOURCE_KEYS = {
-  local: 'repoAddSourceLocal',
-  clone: 'repoAddSourceClone',
-  init: 'repoAddSourceInit',
-} as const
+function fmtDate(value: string): string {
+  return new Date(value).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
 
-export function AskCard({
-  asks,
-  loading,
-  error,
-}: {
-  asks: readonly PendingAskItem[]
-  loading: boolean
-  error: Error | null
-}): ReactNode {
+export function AskCard({ asks, loading, error }: { asks: readonly PendingAskItem[], loading: boolean, error: Error | null }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
   const { openThread, openTicket } = useActions()
@@ -41,7 +33,6 @@ export function AskCard({
     onSettled: () => refreshAnswer(client),
   })
   const submitBody = (id: string, body: PostApiSupermeshAskidAnswerBody) => answer.mutate({ id, body })
-
   return (
     <section className="flex flex-col overflow-hidden rounded-2xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1)" aria-label={t('actionCenterPendingAsks')}>
       <header className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-(--dsw-alias-border-l3) px-5 py-2">
@@ -53,157 +44,73 @@ export function AskCard({
           <p className="mb-0 mt-1 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('actionCenterPendingAsksDesc')}</p>
         </div>
       </header>
-
-      <div className="flex flex-col gap-3 p-5">
+      <div className="flex flex-col gap-3 p-4">
         {answer.error && !asks.some(item => item.id === answer.variables?.id) && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{answer.error.message}</p>}
-        {error && (
-          <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
-            {error.message || t('askLoadFailed')}
-          </p>
-        )}
-
+        {error && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{error.message || t('askLoadFailed')}</p>}
         {loading && !asks.length
           ? <p role="status" className="m-0 text-xs leading-5 text-(--dsw-alias-label-tertiary)">{t('commonLoading')}</p>
           : !asks.length
-              ? (
-                  <Empty
-                    compact
-                    className="!min-h-0 !gap-1 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-4 py-5"
-                    title={t('actionCenterPendingAsksEmpty')}
-                    description={t('actionCenterPendingAsksEmptyDesc')}
-                  />
-                )
+              ? <Empty compact className="!min-h-0 !gap-1 rounded-xl border border-dashed border-(--dsw-alias-border-l3) px-4 py-5" title={t('actionCenterPendingAsksEmpty')} description={t('actionCenterPendingAsksEmptyDesc')} />
               : (
-                  <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                  <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
                     {asks.map((message) => {
-                      const approval = message.approval
-                      const repoAction = message.repoAction
-                      const isRepoAdd = message.actionKind === 'repo_add' || Boolean(repoAction)
                       const busy = answer.isPending
-                      const failure = answer.variables?.id === message.id && answer.error?.message
+                      const failure = answer.variables?.id === message.id && answer.error?.message ? answer.error.message : undefined
+                      const onSubmit = (body: PostApiSupermeshAskidAnswerBody) => submitBody(message.id, body)
+                      if (message.repoAction && message.actionKind === 'repo_add') {
+                        return <RepoCard key={message.id} item={message} busy={busy} failure={failure} onSubmit={onSubmit} />
+                      }
+                      if (message.prompt) {
+                        return <QuestionCard key={message.id} item={message} busy={busy} failure={failure} onSubmit={onSubmit} />
+                      }
+                      const approval = message.approval
                       const ChannelIcon = approval && channelMeta(approval.channelId).icon
                       const channelLabel = approval && t(channelMeta(approval.channelId).label)
-
                       return (
-                        <li key={message.id} className="@container flex min-w-0 flex-col gap-3 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-2)/40 p-4 [overflow-wrap:anywhere]">
-                          <div className="flex min-w-0 flex-col gap-2">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              {message.ticketId && (message.ticketTitle
-                                ? <span className="font-mono text-xs text-(--dsw-alias-label-tertiary)">{message.ticketId}</span>
-                                : <button type="button" className="cursor-pointer border-0 bg-transparent p-0 font-mono text-xs text-(--dsw-alias-state-business-primary) hover:underline" onClick={() => openTicket(message.ticketId!)}>{message.ticketId}</button>)}
-                              {isRepoAdd && <Tag tone="info">{t('repoAddBadge')}</Tag>}
-                              {repoAction && <Tag tone="neutral">{t(REPO_SOURCE_KEYS[repoAction.sourceKind])}</Tag>}
-                              {approval && <Tag tone="warning">{t('askApprovalBadge')}</Tag>}
-                              {ChannelIcon && channelLabel && (
-                                <span className="inline-flex items-center gap-1 text-xs font-medium text-(--dsw-alias-label-primary)">
-                                  <ChannelIcon width={14} height={14} />
-                                  <span>{channelLabel}</span>
-                                </span>
-                              )}
-                              {message.projectName && <span className="min-w-0 truncate text-xs text-(--dsw-alias-label-tertiary)" title={message.projectName}>{message.projectName}</span>}
-                              <time dateTime={message.createdAt} className="ml-auto text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">
-                                {new Date(message.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                              </time>
-                              <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-6! px-1.5! text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => void submitBody(message.id, { decision: 'dismiss' })}>
-                                {t('askDismissButton')}
-                              </Button>
-                            </div>
-                            {message.ticketId && message.ticketTitle && (
-                              <h3 className="m-0 text-[14px] leading-5 font-medium text-(--dsw-alias-label-primary)">
-                                <button type="button" onClick={() => openTicket(message.ticketId!)} className="max-w-full cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-inherit [overflow-wrap:anywhere] hover:underline">
-                                  {message.ticketTitle}
-                                </button>
-                              </h3>
+                        <li key={message.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2 [overflow-wrap:anywhere]">
+                          <header className="flex min-w-0 items-start gap-2 text-xs text-(--dsw-alias-label-tertiary)">
+                            {approval ? <Tag tone="warning">{t('askApprovalBadge')}</Tag> : <Tag tone="info">{t('askPendingTitle')}</Tag>}
+                            {ChannelIcon && channelLabel && (
+                              <span className="inline-flex items-center gap-1 font-medium text-(--dsw-alias-label-primary)">
+                                <ChannelIcon width={14} height={14} />
+                                <span>{channelLabel}</span>
+                              </span>
                             )}
-                          </div>
-
-                          {isRepoAdd && repoAction && (
-                            <dl className="m-0 grid gap-x-4 gap-y-1.5 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2.5 text-xs @min-[540px]:grid-cols-2">
-                              {(repoAction.projectName || repoAction.projectId || message.projectName) && (
-                                <div className="min-w-0">
-                                  <dt className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('repoAddProjectLabel')}</dt>
-                                  <dd className="m-0 truncate font-medium text-(--dsw-alias-label-primary)">{repoAction.projectName ?? message.projectName ?? repoAction.projectId}</dd>
-                                </div>
-                              )}
-                              {repoAction.name && (
-                                <div className="min-w-0">
-                                  <dt className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('repoAddNameLabel')}</dt>
-                                  <dd className="m-0 truncate font-medium text-(--dsw-alias-label-primary)">{repoAction.name}</dd>
-                                </div>
-                              )}
-                              {repoAction.directory && (
-                                <div className="min-w-0 @min-[540px]:col-span-2">
-                                  <dt className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('repoAddDirectoryLabel')}</dt>
-                                  <dd className="m-0 break-all font-mono text-[11px] text-(--dsw-alias-label-primary)">{repoAction.directory}</dd>
-                                </div>
-                              )}
-                              {repoAction.url && (
-                                <div className="min-w-0 @min-[540px]:col-span-2">
-                                  <dt className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('repoAddUrlLabel')}</dt>
-                                  <dd className="m-0 break-all font-mono text-[11px] text-(--dsw-alias-label-primary)">{repoAction.url}</dd>
-                                </div>
-                              )}
-                              {repoAction.defaultBranch && (
-                                <div className="min-w-0">
-                                  <dt className="text-[11px] text-(--dsw-alias-label-tertiary)">{t('repoAddBranchLabel')}</dt>
-                                  <dd className="m-0 font-mono text-[11px] text-(--dsw-alias-label-primary)">{repoAction.defaultBranch}</dd>
-                                </div>
-                              )}
-                            </dl>
-                          )}
-
-                          {approval && (approval.title || approval.summary) && (
-                            <div className="flex flex-col gap-1 rounded-lg border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2.5">
-                              {approval.title && (
-                                <p className="m-0 text-[13px] leading-5 font-medium text-(--dsw-alias-label-primary)">{approval.title}</p>
-                              )}
-                              {approval.summary && (
-                                <p className="m-0 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">{approval.summary}</p>
-                              )}
+                            {message.projectName && <span className="min-w-0 truncate">{message.projectName}</span>}
+                            {message.ticketId && (
+                              <button type="button" onClick={() => openTicket(message.ticketId!)} className="shrink-0 cursor-pointer border-0 bg-transparent p-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary) hover:underline">
+                                工单
+                                {message.ticketId}
+                              </button>
+                            )}
+                            <div className="ml-auto flex shrink-0 items-center gap-1">
+                              <span className="text-[11px] tabular-nums">{fmtDate(message.createdAt)}</span>
+                              {(message.threadId || approval) && <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => submitBody(message.id, { decision: 'dismiss' })}>{t('askDismissCompact')}</Button>}
                             </div>
-                          )}
-
-                          <p className="m-0 whitespace-pre-wrap text-[13px] leading-5 text-(--dsw-alias-label-primary)">{message.message}</p>
-
+                          </header>
+                          {(approval?.title || message.ticketTitle) && <h3 className="m-0 text-[14px] leading-5 font-medium">{approval?.title || message.ticketTitle}</h3>}
+                          <p className="m-0 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">{approval?.summary || message.message}</p>
                           <form
-                            className="flex min-w-0 flex-wrap items-center justify-end gap-2"
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1"
                             onSubmit={(event) => {
                               event.preventDefault()
-                              if (isRepoAdd || busy)
-                                return
                               const form = event.currentTarget
                               const text = String(new FormData(form).get('answer') ?? '').trim()
-                              if (!text)
+                              if (!text || busy)
                                 return
                               answer.mutate({ id: message.id, body: { answer: text } }, { onSuccess: () => form.reset() })
                             }}
                           >
-                            {!isRepoAdd && <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className={`min-w-0 !text-xs ${approval ? 'w-full' : 'flex-[1_1_10rem]'}`} />}
-                            <div className="flex flex-wrap items-center justify-end gap-2">
-                              {!isRepoAdd && message.threadId && (
-                                <Button type="button" size="sm" variant="ghost" onClick={() => openThread(message.threadId!)}>
-                                  {t('askOpenTopic')}
-                                </Button>
-                              )}
-                              {!isRepoAdd && <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>}
-                              {(isRepoAdd || approval) && (
-                                <>
-                                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void submitBody(message.id, { decision: 'reject', answer: isRepoAdd ? '拒绝' : '忽略' })}>
-                                    {t(isRepoAdd ? 'repoAddRejectButton' : 'askRejectButton')}
-                                  </Button>
-                                  <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void submitBody(message.id, { decision: 'approve', answer: isRepoAdd ? '批准' : '允许建单' })}>
-                                    {t(isRepoAdd ? 'repoAddApproveButton' : 'askApproveButton')}
-                                  </Button>
-                                </>
+                            <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className="!h-7 min-w-16 flex-[1_1_5rem] !text-xs" />
+                            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                              {message.threadId && <Button type="button" size="sm" variant="ghost" onClick={() => openThread(message.threadId!)}>{t('askOpenTopic')}</Button>}
+                              <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>
+                              {approval && (
+                                <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => submitBody(message.id, { decision: 'approve', answer: '允许建单' })}>{t('askApproveButton')}</Button>
                               )}
                             </div>
                           </form>
-
-                          {failure && (
-                            <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">
-                              {failure}
-                            </p>
-                          )}
+                          {failure && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{failure}</p>}
                         </li>
                       )
                     })}

@@ -14,15 +14,16 @@ export const questionParameters = {
       },
     },
   },
-  detail: { type: 'string', description: '问题的补充背景。' },
+  summary: { type: 'string', description: '一两句话说明决策依据和影响，授权范围、风险或不可逆操作必须写在问题或摘要里。' },
+  detail: { type: 'string', description: '可折叠的补充背景、命令或验证记录，不重复摘要。' },
   multiSelect: { type: 'boolean', description: '允许多选，默认单选。' },
   allowCustom: { type: 'boolean', description: '允许在选项之外自行填写答案。' },
 } as const satisfies ParameterSchemaSpec
 
 export type UserQuestion = InferArgs<typeof questionParameters>
 
-export function formatQuestion({ question, detail, options, multiSelect, allowCustom }: UserQuestion) {
-  const lines = [question, detail]
+export function formatQuestion({ question, summary, detail, options, multiSelect, allowCustom }: UserQuestion) {
+  const lines = [question, summary, detail]
   if (options?.length) {
     lines.push(`${multiSelect ? '可多选' : '单选'}${allowCustom ? '，也可自填' : ''}：`)
     for (const [index, { label, description }] of options.entries())

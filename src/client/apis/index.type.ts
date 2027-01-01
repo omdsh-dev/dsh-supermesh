@@ -387,6 +387,7 @@ export type GetApiSupermeshMessageResponse = ({
 } & { type: "user" | "reception" | "orchestrator" | "manager"; origin: "reception" | "channel" | "worker" | "system" | "orchestrator" | "manager"; answeredBy: null | "user" | "reception" | "worker" | "orchestrator" | "manager"; replyPurpose: null | "notice" | "ack" | "answer" | "result" | "attention" })[];
 export type GetApiSupermeshPendingResponse = {
   pendingAsks: {
+    prompt?: undefined | { question: string; options?: undefined | { label: string; description?: undefined | string }[]; summary?: undefined | string; detail?: undefined | string; multiSelect?: undefined | false | true; allowCustom?: undefined | false | true };
     approval?:
       | undefined
       | {
@@ -413,7 +414,7 @@ export type GetApiSupermeshPendingResponse = {
           adminNotices?: undefined | { userId: string; remoteMessageId: string }[];
           createdAt: string;
         };
-    repoAction?: undefined | null | { sourceKind: "local" | "clone" | "init"; projectId?: undefined | string; projectName?: undefined | string; directory?: undefined | string; url?: undefined | string; name?: undefined | string; slug?: undefined | string; defaultBranch?: undefined | string };
+    repoAction?: undefined | null | { sourceKind: "local" | "clone" | "init"; reason?: undefined | string; projectId?: undefined | string; projectName?: undefined | string; directory?: undefined | string; url?: undefined | string; name?: undefined | string; slug?: undefined | string; defaultBranch?: undefined | string };
     ticketTitle?: undefined | null | string;
     projectName?: undefined | null | string;
     answer: null | string;
@@ -1683,7 +1684,7 @@ export type PatchApiSupermeshAgentModelResponse = {
   models: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
   effectiveModels: { reception: null | { provider: string; model: string; reasoningEffort?: undefined | string }; worker: null | { provider: string; model: string; reasoningEffort?: undefined | string }; orchestrator: null | { provider: string; model: string; reasoningEffort?: undefined | string }; manager: null | { provider: string; model: string; reasoningEffort?: undefined | string }; observer: null | { provider: string; model: string; reasoningEffort?: undefined | string } };
 };
-export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@15126": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
+export type GetApiSupermeshAgentModelCatalogResponse = { default: { provider: string; model: string; reasoningEffort?: undefined | (string & { "__@BRAND@15131": "ReasoningEffortId" }) }; routableProviders: string[]; groups: { id: string; name: string; models: { id: string; name: string; description?: undefined | string; reasoning?: undefined | { efforts: { id: string; name: string; description?: undefined | string }[]; defaultEffort?: undefined | string }; badge?: undefined | { text: string | { en: string; [key: string]: string }; tone: "neutral" | "info" | "success" | "warning" } }[] }[]; failures: { id: string; name: string; message: string }[] };
 export type GetApiSupermeshAgentPresetResponse = { selected: null | string; defaultId: null | string; presets: { id: string; isDefault: false | true; name?: undefined | string; description?: undefined | string; broken?: undefined | string }[] };
 export type PatchApiSupermeshAgentPresetResponse = { selected: null | string };
 export type PutApiSupermeshSessionOrchestratorResponse = { sessionId: string };
