@@ -106,10 +106,7 @@ export function AskCard({ asks, loading, error }: { asks: readonly PendingAskIte
                               {message.threadId && <Button type="button" size="sm" variant="ghost" onClick={() => openThread(message.threadId!)}>{t('askOpenTopic')}</Button>}
                               <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>
                               {approval && (
-                                <>
-                                  <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => submitBody(message.id, { decision: 'reject', answer: '忽略' })}>{t('askRejectButton')}</Button>
-                                  <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => submitBody(message.id, { decision: 'approve', answer: '允许建单' })}>{t('askApproveButton')}</Button>
-                                </>
+                                <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => submitBody(message.id, { decision: 'approve', answer: '允许建单' })}>{t('askApproveButton')}</Button>
                               )}
                             </div>
                           </form>

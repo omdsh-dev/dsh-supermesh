@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { GetApiSupermeshPendingResponse, PostApiSupermeshAskidAnswerBody } from '@/client/apis/index.type'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useState } from 'react'
 import { useTranslation } from '@/client/hooks/use-translation'
 
@@ -53,22 +53,30 @@ export function RepoCard({ item, onSubmit, busy, failure }: { item: PendingAskIt
   const reason = repo.reason || item.message.split('\n').find(line => line.startsWith('- 说明：'))?.slice(5).trim() || ''
   const target = repo.directory || repo.url || ''
   const title = repo.name || repo.projectName || t(SOURCE_KEYS[repo.sourceKind])
+  const meta = [repo.projectName && repo.projectName !== title ? repo.projectName : '', repo.defaultBranch ? `默认分支 ${repo.defaultBranch}` : ''].filter(Boolean).join(' · ')
   return (
-    <li className="@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2 [overflow-wrap:anywhere]">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h3 className="m-0 shrink-0 text-[14px] leading-5 font-medium">{title}</h3>
-          <span className="shrink-0 rounded-md bg-(--dsw-alias-bg-layer-2) px-1.5 py-0.5 text-[11px] text-(--dsw-alias-label-tertiary)">{t(SOURCE_KEYS[repo.sourceKind])}</span>
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-(--dsw-alias-label-secondary)" title={target}>{target}</span>
+    <li className="@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2.5 [overflow-wrap:anywhere]">
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="m-0 text-[14px] leading-5 font-medium">{title}</h3>
+            <Tag tone="info">{t(SOURCE_KEYS[repo.sourceKind])}</Tag>
+          </div>
+          {meta && <p className="mb-0 mt-0.5 text-[11px] text-(--dsw-alias-label-tertiary)">{meta}</p>}
+          {target && <p className="mb-0 mt-1 break-all font-mono text-[11px] text-(--dsw-alias-label-secondary)">{target}</p>}
+          {reason && <p className="mb-0 mt-1 line-clamp-2 text-xs leading-5 text-(--dsw-alias-label-secondary)">{reason}</p>}
         </div>
         <time dateTime={item.createdAt} className="shrink-0 text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">{new Date(item.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
-        {(reason || repo.projectName || repo.defaultBranch) && <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => setDetailOpen(open => !open)}>{t(detailOpen ? 'commonCollapse' : 'askDetailsButton')}</Button>}
-        <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => onSubmit({ decision: 'dismiss' })}>{t('askDismissCompact')}</Button>
       </div>
       {detailOpen && <div className="rounded-lg bg-(--dsw-alias-bg-layer-2) p-2.5"><RepoDetails repo={repo} reason={reason} /></div>}
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onSubmit({ decision: 'reject', answer: '拒绝' })}>{t('repoAddRejectButton')}</Button>
-        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => onSubmit({ decision: 'approve', answer: '批准' })}>{t('repoAddApproveButton')}</Button>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex items-center gap-1">
+          {(reason || meta) && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDetailOpen(open => !open)}>{t(detailOpen ? 'commonCollapse' : 'askDetailsButton')}</Button>}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onSubmit({ decision: 'reject', answer: '拒绝' })}>{t('repoAddRejectButton')}</Button>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => onSubmit({ decision: 'approve', answer: '批准' })}>{t('repoAddApproveButton')}</Button>
+        </div>
       </div>
       {failure && <p role="alert" className="m-0 text-xs text-(--dsw-alias-state-error-primary)">{failure}</p>}
     </li>
