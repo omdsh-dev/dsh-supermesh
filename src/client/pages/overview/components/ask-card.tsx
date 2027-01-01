@@ -20,7 +20,7 @@ function fmtDate(value: string): string {
 export function AskCard({ asks, loading, error }: { asks: readonly PendingAskItem[], loading: boolean, error: Error | null }): ReactNode {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const { openThread } = useActions()
+  const { openThread, openTicket } = useActions()
   const answer = useMutation({
     mutationFn: async ({ id, body }: { id: string, body: PostApiSupermeshAskidAnswerBody }) => {
       const result = await postApiSupermeshAskIdAnswer({ id: encodeURIComponent(id) }, body)
@@ -67,8 +67,8 @@ export function AskCard({ asks, loading, error }: { asks: readonly PendingAskIte
                       const ChannelIcon = approval && channelMeta(approval.channelId).icon
                       const channelLabel = approval && t(channelMeta(approval.channelId).label)
                       return (
-                        <li key={message.id} className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) p-4 [overflow-wrap:anywhere]">
-                          <header className="flex flex-wrap items-center gap-2 text-xs text-(--dsw-alias-label-tertiary)">
+                        <li key={message.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2 [overflow-wrap:anywhere]">
+                          <header className="flex min-w-0 items-start gap-2 text-xs text-(--dsw-alias-label-tertiary)">
                             {approval ? <Tag tone="warning">{t('askApprovalBadge')}</Tag> : <Tag tone="info">{t('askPendingTitle')}</Tag>}
                             {ChannelIcon && channelLabel && (
                               <span className="inline-flex items-center gap-1 font-medium text-(--dsw-alias-label-primary)">
@@ -76,14 +76,22 @@ export function AskCard({ asks, loading, error }: { asks: readonly PendingAskIte
                                 <span>{channelLabel}</span>
                               </span>
                             )}
-                            {message.projectName && <span className="truncate">{message.projectName}</span>}
-                            {message.ticketId && <span className="font-mono text-[11px]">{message.ticketId}</span>}
-                            <span className="ml-auto text-[11px] tabular-nums">{fmtDate(message.createdAt)}</span>
+                            {message.projectName && <span className="min-w-0 truncate">{message.projectName}</span>}
+                            {message.ticketId && (
+                              <button type="button" onClick={() => openTicket(message.ticketId!)} className="shrink-0 cursor-pointer border-0 bg-transparent p-0 font-mono text-[11px] text-(--dsw-alias-label-tertiary) hover:underline">
+                                工单
+                                {message.ticketId}
+                              </button>
+                            )}
+                            <div className="ml-auto flex shrink-0 items-center gap-1">
+                              <span className="text-[11px] tabular-nums">{fmtDate(message.createdAt)}</span>
+                              {(message.threadId || approval) && <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => submitBody(message.id, { decision: 'dismiss' })}>{t('askDismissCompact')}</Button>}
+                            </div>
                           </header>
                           {(approval?.title || message.ticketTitle) && <h3 className="m-0 text-[14px] leading-5 font-medium">{approval?.title || message.ticketTitle}</h3>}
                           <p className="m-0 whitespace-pre-wrap text-xs leading-5 text-(--dsw-alias-label-secondary)">{approval?.summary || message.message}</p>
                           <form
-                            className="flex flex-wrap items-center justify-end gap-2"
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1"
                             onSubmit={(event) => {
                               event.preventDefault()
                               const form = event.currentTarget
@@ -93,8 +101,8 @@ export function AskCard({ asks, loading, error }: { asks: readonly PendingAskIte
                               answer.mutate({ id: message.id, body: { answer: text } }, { onSuccess: () => form.reset() })
                             }}
                           >
-                            <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className="min-w-0 flex-[1_1_10rem] !text-xs" />
-                            <div className="flex flex-wrap items-center gap-2">
+                            <Input name="answer" required aria-label={t('askInputLabel')} placeholder={t('askInputLabel')} disabled={busy} className="!h-7 min-w-16 flex-[1_1_5rem] !text-xs" />
+                            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                               {message.threadId && <Button type="button" size="sm" variant="ghost" onClick={() => openThread(message.threadId!)}>{t('askOpenTopic')}</Button>}
                               <Button type="submit" size="sm" variant={approval ? 'outline' : 'primary'} disabled={busy}>{t('askSubmit')}</Button>
                               {approval && (

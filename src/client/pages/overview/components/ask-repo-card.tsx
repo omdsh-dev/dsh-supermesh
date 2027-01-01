@@ -56,10 +56,10 @@ export function RepoCard({ item, onSubmit, busy, failure }: { item: PendingAskIt
   const title = repo.name || repo.projectName || t(SOURCE_KEYS[repo.sourceKind])
   const meta = [repo.projectName && repo.projectName !== title ? repo.projectName : '', repo.defaultBranch ? `默认分支 ${repo.defaultBranch}` : ''].filter(Boolean).join(' · ')
   return (
-    <li className="@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2.5 [overflow-wrap:anywhere]">
-      <div className="flex min-w-0 items-start gap-2">
+    <li className="@container flex min-w-0 flex-col gap-2 rounded-xl border border-(--dsw-alias-border-l3) bg-(--dsw-alias-bg-layer-1) px-3.5 py-2 [overflow-wrap:anywhere]">
+      <div className="flex min-w-0 items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
             <h3 className="m-0 text-[14px] leading-5 font-medium">{title}</h3>
             <Tag tone="info">{t(SOURCE_KEYS[repo.sourceKind])}</Tag>
           </div>
@@ -68,9 +68,10 @@ export function RepoCard({ item, onSubmit, busy, failure }: { item: PendingAskIt
           {reason && <p className="mb-0 mt-1 line-clamp-1 text-xs leading-5 text-(--dsw-alias-label-secondary)">{reason}</p>}
         </div>
         <time dateTime={item.createdAt} className="shrink-0 text-[11px] tabular-nums text-(--dsw-alias-label-tertiary)">{new Date(item.createdAt).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} className="h-5! shrink-0 px-1 text-[11px]! text-(--dsw-alias-label-tertiary)!" onClick={() => onSubmit({ decision: 'dismiss' })}>{t('askDismissCompact')}</Button>
       </div>
       {detailOpen && <div className="rounded-lg bg-(--dsw-alias-bg-layer-2) p-2.5"><RepoDetails repo={repo} reason={reason} /></div>}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex items-center gap-1">
           {reason && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDetailOpen(open => !open)}>{t(detailOpen ? 'commonCollapse' : 'askDetailsButton')}</Button>}
           <div className="relative">
